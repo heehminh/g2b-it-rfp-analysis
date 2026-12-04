@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from django.core.management import call_command
+from django.core.management import call_command, load_command_class
 from django.core.management.base import CommandError
 from django.test import TestCase
 
@@ -108,6 +108,16 @@ class CollectDailyTests(StaffMixin, TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(keep.exists())
 
+    def test_step_arguments_match_real_commands(self):
+        """하위 명령이 실제로 받는 옵션인지 (실행하지 않고 인자만 해석)"""
+        cmd = collect_daily.Command()
+        defaults = vars(cmd.create_parser("manage.py", "collect_daily").parse_args([]))
+        steps = cmd.steps(defaults)
+        self.assertEqual(len(steps), 3)
+        for _, _, name, args in steps:
+            parser = load_command_class("pipeline", name).create_parser("manage.py", name)
+            parser.parse_args(args)  # 모르는 옵션이면 SystemExit/CommandError
+
     def test_home_without_runs(self):
         self.assertContains(self.client.get("/"), "아직 실행 기록이 없습니다")
 
@@ -132,6 +142,12 @@ class ScheduleTaskTests(TestCase):
         self.assertNotIn("-Password", script)  # 비밀번호를 저장하지 않음
         self.assertIn("매일 06:45", out)
 
+    def test_print_does_not_register(self):
+        run, out = self.ps("--print", "--time", "08:00")
+        run.assert_not_called()
+        self.assertIn("Register-ScheduledTask", out)
+        self.assertIn("-Daily -At '08:00'", out)
+
     def test_bad_time_rejected_without_calling(self):
         with mock.patch.object(schedule_task.subprocess, "run") as run:
             with self.assertRaises(CommandError):
@@ -143,7 +159,13 @@ class ScheduleTaskTests(TestCase):
 
     def test_not_registered_message(self):
         with self.assertRaisesMessage(CommandError, "등록되어 있지 않습니다"):
-            self.ps("--remove", returncode=1, stderr="No MSFT_ScheduledTask objects found with property 'TaskName'")
+            self.ps("--remove", returncode=1, stderr="Unregister-ScheduledTask : 'RFP-Trend-Daily'... 개체가 없습니다.
+"
+                    "    + CategoryInfo          : ObjectNotFound: (RFP-Trend-Daily:String)
+"
+                    "    + FullyQualifiedErrorId : CmdletizationQuery_NotFound_TaskName,Unregister-ScheduledTask")
+        with self.assertRaisesMessage(CommandError, "작업 스케줄러 오류"):  # 그 밖의 오류는 그대로 보여 줌
+            self.ps("--status", returncode=1, stderr="Access is denied. + FullyQualifiedErrorId : HRESULT 0x80070005")
 
     def test_status_and_run_now(self):
         run, out = self.ps("--status", stdout="상태 : Ready\n")

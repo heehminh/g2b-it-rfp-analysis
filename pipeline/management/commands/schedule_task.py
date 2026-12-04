@@ -6,6 +6,7 @@ Windows 작업 스케줄러에 매일 자동 수집(collect_daily) 등록·확�
     python manage.py schedule_task --status                # 마지막 실행·결과·다음 실행
     python manage.py schedule_task --run-now               # 지금 한 번 실행
     python manage.py schedule_task --remove
+    python manage.py schedule_task --print                 # 등록할 스크립트만 보기
 
 - 창 없이(pythonw) 저장소의 run_daily.py 를 실행합니다. 결과는 05_산출물/logs/daily_YYYYMMDD.log 와
   관리자 화면 '실행 기록'(작업 daily)에서 봅니다.
@@ -67,14 +68,18 @@ class Command(BaseCommand):
         g.add_argument("--status", action="store_true", help="등록 상태와 마지막 실행 결과")
         g.add_argument("--run-now", action="store_true", help="지금 한 번 실행")
         g.add_argument("--remove", action="store_true", help="등록 삭제")
+        g.add_argument("--print", action="store_true", help="등록할 PowerShell 스크립트만 출력 (등록하지 않음)")
         parser.add_argument("--time", default="07:30", help="매일 실행 시각 HH:MM (기본 07:30)")
 
     def handle(self, *args, **o):
         if sys.platform != "win32":
             raise CommandError("Windows 작업 스케줄러용입니다. 다른 OS에서는 cron 으로 collect_daily 를 실행하세요.")
-        if o["install"]:
+        if o["install"] or o["print"]:
             if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", o["time"]):
                 raise CommandError("--time 은 HH:MM 형식입니다 (예: 07:30).")
+            if o["print"]:
+                self.stdout.write(install_script(o["time"]))
+                return
             r = powershell(install_script(o["time"]))
             done = f"등록했습니다: 매일 {o['time']} '{TASK}'"
         elif o["status"]:
@@ -88,7 +93,8 @@ class Command(BaseCommand):
             done = f"삭제했습니다: '{TASK}'"
         if r.returncode != 0:
             msg = (r.stderr or r.stdout).strip()
-            if "No MSFT_ScheduledTask objects found" in msg or "찾을 수 없" in msg:
+            # 오류 문장은 Windows 언어마다 달라서 언어와 무관한 오류 ID로 확인
+            if "CmdletizationQuery_NotFound" in msg or "ObjectNotFound" in msg:
                 raise CommandError(f"'{TASK}' 작업이 등록되어 있지 않습니다. --install 로 등록하세요.")
             raise CommandError(f"작업 스케줄러 오류 (회사 보안 정책으로 막혔을 수 있음):\n{msg[:800]}")
         if r.stdout.strip():
