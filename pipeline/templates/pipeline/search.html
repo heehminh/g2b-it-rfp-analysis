@@ -29,7 +29,7 @@
 {% else %}
 <table><tr><th>ID</th><th>명칭 · 정의</th><th>세부내용</th><th>사업</th></tr>
 {% for r in page %}<tr>
-  <td>{{ r.req_id }}</td>
+  <td class="id">{{ r.req_id }}</td>
   <td style="width:24%"><b>{{ r.name_h }}</b><div class="muted">{{ r.def_h }}</div></td>
   <td>{{ r.snip }}</td>
   <td style="width:22%"><a href="{% url 'pipeline:project_detail' r.project_id %}#req-{{ r.pk }}">{{ r.project.name }}</a><div class="muted">{{ r.project.first_seen|date:"Y-m-d" }}</div></td></tr>

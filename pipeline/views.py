@@ -228,6 +228,7 @@ def item_edit(request, pk, item_pk=None):
     previous_suggestion = item.suggested_detail if item else ""
     profile = style.get(draft.style_ref)
     form = DraftItemForm(request.POST or None, instance=item)
+    form.fields["name"].label = profile.name_label  # 문체 기준의 항목 이름 라벨
     untouched = []
     if request.method == "POST" and form.is_valid():
         it = form.save(commit=False)
