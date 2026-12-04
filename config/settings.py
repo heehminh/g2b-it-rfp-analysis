@@ -1,0 +1,112 @@
+"""
+Django 설정
+
+비밀값(SECRET_KEY, 공공데이터포털 인증키)은 저장소 루트의 .env 에서 읽습니다.
+.env 는 git 에 올리지 않습니다. 형식은 .env.example 참고.
+"""
+import os
+import urllib.parse
+from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _load_env(path: Path) -> None:
+    """KEY=VALUE 형식의 .env 를 읽어 환경변수에 없을 때만 채운다."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_env(BASE_DIR / ".env")
+
+
+def env(name: str, default: str | None = None, required: bool = False) -> str:
+    v = os.environ.get(name, default)
+    if required and not v:
+        raise ImproperlyConfigured(f".env 에 {name} 가 없습니다. .env.example 을 참고하세요.")
+    return v or ""
+
+
+SECRET_KEY = env("DJANGO_SECRET_KEY", required=True)
+DEBUG = env("DJANGO_DEBUG", "1") == "1"
+# 지금은 이 PC에서만 사용
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+
+# 공공데이터포털 인증키: 포털의 Encoding 키를 넣어도 이중 인코딩되지 않도록 디코딩
+DATA_GO_KR_KEY = urllib.parse.unquote(env("DATA_GO_KR_KEY"))
+
+# 데이터 폴더 (모두 git 제외)
+RAW_DIR = BASE_DIR / "01_데이터수집" / "raw"
+RFP_DIR = BASE_DIR / "03_RFP수집"
+REQ_DIR = BASE_DIR / "04_요구사항분석"
+OUTPUT_DIR = BASE_DIR / "05_산출물"
+
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "pipeline",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = "config.wsgi.application"
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": BASE_DIR / "db.sqlite3",
+    }
+}
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+LANGUAGE_CODE = "ko-kr"
+TIME_ZONE = "Asia/Seoul"
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = "static/"
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

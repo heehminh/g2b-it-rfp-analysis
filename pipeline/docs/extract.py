@@ -1,18 +1,17 @@
 """
-HWP(5.x) / HWPX 문서에서 본문 텍스트 추출
-
-사용 예:
-    python -I extract_text.py "<원본폴더 또는 파일>" "<출력폴더>"
+HWP(5.x) / HWPX / PDF 문서에서 본문 텍스트 추출
 
 - HWP: olefile 로 BodyText/Section* 스트림을 읽어 문단 텍스트(PARA_TEXT)만 추출
        표 셀은 '│' 로 구분해서 한 줄로 붙임 (요구사항 표 분석용)
-- HWPX: zip 내부 Contents/section*.xml 의 <hp:t> 텍스트 추출
-- 배포용(암호화) 문서는 추출 불가 -> 메시지만 출력
+- HWPX: zip 내부 Contents/section*.xml 을 토큰 단위로 읽어 HWP 와 같은 형식으로 추출
+- PDF: 페이지별 텍스트 (=== [p.N] === 표시)
+- 배포용(암호화) 문서는 추출 불가 -> 안내 문구 반환
+
+명령: python manage.py extract_text <원본폴더 또는 파일> <출력폴더>
 """
 import html
 import re
 import struct
-import sys
 import zipfile
 import zlib
 from pathlib import Path
@@ -158,25 +157,16 @@ def pdf_to_text(path: Path) -> str:
     return "\n".join(pages).strip()
 
 
-def main():
-    src, dst = Path(sys.argv[1]), Path(sys.argv[2])
-    dst.mkdir(parents=True, exist_ok=True)
-    files = [src] if src.is_file() else sorted(p for p in src.iterdir() if p.is_file())
-    for f in files:
-        ext = f.suffix.lower()
-        if ext == ".hwp":
-            text = hwp_to_text(f)
-        elif ext == ".hwpx":
-            text = hwpx_to_text(f)
-        elif ext == ".pdf":
-            text = pdf_to_text(f)
-        else:
-            print(f"건너뜀(미지원 형식): {f.name}")
-            continue
-        out = dst / (f.stem + ".txt")
-        out.write_text(text, encoding="utf-8")
-        print(f"{f.name} -> {out.name}  ({len(text):,}자, {text.count(chr(10)) + 1:,}줄)")
+SUPPORTED = {".hwp", ".hwpx", ".pdf"}
 
 
-if __name__ == "__main__":
-    main()
+def extract_file(path: Path) -> str | None:
+    """지원 형식이면 텍스트, 아니면 None"""
+    ext = path.suffix.lower()
+    if ext == ".hwp":
+        return hwp_to_text(path)
+    if ext == ".hwpx":
+        return hwpx_to_text(path)
+    if ext == ".pdf":
+        return pdf_to_text(path)
+    return None

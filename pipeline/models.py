@@ -1,0 +1,185 @@
+"""
+정보화사업 동향 DB
+
+- Notice: 공고 1건 (출처별 공고번호·차수 단위). 수집할 때마다 원본 JSON 갱신
+- Project: 사업 단위. 사전규격·입찰공고·재공고·변경공고를 하나로 묶어서 센다
+- Document: 공고 첨부파일
+- Requirement: 제안요청서 요구사항 1행
+- Tag: 요구사항 기능 태그 (규칙 버전 기록, 검수 여부)
+- Run: 실행 기록 (수집 구간, 성공·실패, 건수)
+"""
+from django.db import models
+
+
+class Source(models.TextChoices):
+    G2B_BID = "g2b_bid", "나라장터 입찰공고"
+    G2B_PRESPEC = "g2b_prespec", "나라장터 사전규격"
+    G2B_PLAN = "g2b_plan", "나라장터 발주계획"
+    KORAIL_BID = "korail_bid", "한국철도공사 전자조달 입찰공고"
+    KORAIL_PRESPEC = "korail_prespec", "한국철도공사 전자조달 사전공개"
+
+
+class Project(models.Model):
+    key = models.CharField("묶음 키", max_length=300, unique=True,
+                           help_text="기관 + 정규화한 사업명. 재공고·변경공고를 같은 사업으로 묶는 데 사용")
+    name = models.CharField("사업명", max_length=500)
+    org = models.CharField("발주기관", max_length=200, blank=True)
+    demand_org = models.CharField("수요기관", max_length=200, blank=True)
+    amount = models.BigIntegerField("금액(원)", null=True, blank=True)
+    first_seen = models.DateField("최초 확인일", null=True, blank=True,
+                                  help_text="집계 기준일. 묶인 공고 중 가장 이른 게시일")
+    # 분류 (#3 규칙으로 채움)
+    field = models.CharField("분야", max_length=50, blank=True)
+    biz_type = models.CharField("사업유형", max_length=50, blank=True)
+    org_type = models.CharField("기관유형", max_length=50, blank=True)
+    rule_version = models.CharField("분류 규칙 버전", max_length=20, blank=True)
+    note = models.TextField("메모", blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "사업"
+        ordering = ["-first_seen", "name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Notice(models.Model):
+    class Status(models.TextChoices):
+        COLLECTED = "collected", "수집"
+        CLASSIFIED = "classified", "분류"
+        DOCS = "docs", "문서 수집"
+        PARSED = "parsed", "요구사항 파싱"
+        TAGGED = "tagged", "태깅"
+
+    source = models.CharField("출처", max_length=20, choices=Source.choices)
+    notice_no = models.CharField("공고번호", max_length=50)
+    notice_ord = models.CharField("차수", max_length=10, blank=True, default="")
+    prespec_no = models.CharField("사전규격번호", max_length=50, blank=True,
+                                  help_text="입찰공고가 가리키는 사전규격. 사업 묶기에 사용")
+    project = models.ForeignKey(Project, verbose_name="사업", null=True, blank=True,
+                                on_delete=models.SET_NULL, related_name="notices")
+    title = models.CharField("공고명", max_length=500)
+    org = models.CharField("공고기관", max_length=200, blank=True)
+    demand_org = models.CharField("수요기관", max_length=200, blank=True)
+    posted = models.DateField("게시일", null=True, blank=True)
+    amount = models.BigIntegerField("금액(원)", null=True, blank=True)
+    contract_method = models.CharField("계약방법", max_length=100, blank=True)
+    tech_ratio = models.CharField("기술평가비율", max_length=10, blank=True)
+    price_ratio = models.CharField("가격평가비율", max_length=10, blank=True)
+    detail_url = models.URLField("상세 URL", max_length=1000, blank=True)
+    raw = models.JSONField("원본", default=dict, blank=True)
+    status = models.CharField("처리 상태", max_length=20, choices=Status.choices, default=Status.COLLECTED)
+    first_collected = models.DateTimeField("처음 수집", auto_now_add=True)
+    last_collected = models.DateTimeField("마지막 수집", auto_now=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "공고"
+        ordering = ["-posted"]
+        constraints = [
+            models.UniqueConstraint(fields=["source", "notice_no", "notice_ord"], name="uniq_notice"),
+        ]
+
+    def __str__(self):
+        ord_ = f"-{self.notice_ord}" if self.notice_ord else ""
+        return f"[{self.get_source_display()}] {self.notice_no}{ord_} {self.title}"
+
+
+class Document(models.Model):
+    class Kind(models.TextChoices):
+        RFP = "rfp", "제안요청서"
+        SPEC = "spec", "과업지시서·용역설계서"
+        NOTICE = "notice", "공고문"
+        OTHER = "other", "기타"
+
+    notice = models.ForeignKey(Notice, verbose_name="공고", on_delete=models.CASCADE, related_name="documents")
+    file_name = models.CharField("파일명", max_length=300)
+    kind = models.CharField("종류", max_length=10, choices=Kind.choices, default=Kind.OTHER)
+    path = models.CharField("저장 경로", max_length=500, help_text="프로젝트 폴더 기준 상대 경로")
+    text_path = models.CharField("텍스트 경로", max_length=500, blank=True)
+    sha256 = models.CharField(max_length=64, blank=True, db_index=True)
+    size = models.BigIntegerField("크기", default=0)
+    duplicate_of = models.ForeignKey("self", verbose_name="같은 내용 문서", null=True, blank=True,
+                                     on_delete=models.SET_NULL,
+                                     help_text="재공고 등으로 내용이 같은 문서. 요구사항은 원본 문서 기준으로 한 번만 센다")
+    parsed = models.BooleanField("요구사항 파싱 완료", default=False)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "첨부문서"
+        constraints = [
+            models.UniqueConstraint(fields=["notice", "file_name"], name="uniq_document"),
+        ]
+
+    def __str__(self):
+        return self.file_name
+
+
+class Requirement(models.Model):
+    document = models.ForeignKey(Document, verbose_name="문서", on_delete=models.CASCADE, related_name="requirements")
+    project = models.ForeignKey(Project, verbose_name="사업", on_delete=models.CASCADE, related_name="requirements")
+    seq = models.PositiveIntegerField("순서")
+    req_id = models.CharField("요구사항 ID", max_length=30)
+    category = models.CharField("분류", max_length=100, blank=True)
+    name = models.CharField("명칭", max_length=500, blank=True)
+    definition = models.TextField("정의", blank=True)
+    detail = models.TextField("세부내용", blank=True)
+    detail_count = models.PositiveIntegerField("세부항목 수", default=0)
+    output = models.TextField("산출정보", blank=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "요구사항"
+        ordering = ["project", "seq"]
+        constraints = [
+            models.UniqueConstraint(fields=["document", "seq"], name="uniq_requirement"),
+        ]
+
+    def __str__(self):
+        return f"{self.req_id} {self.name}"
+
+
+class Tag(models.Model):
+    class Method(models.TextChoices):
+        RULE = "rule", "규칙"
+        MANUAL = "manual", "수동"
+
+    requirement = models.ForeignKey(Requirement, verbose_name="요구사항", on_delete=models.CASCADE, related_name="tags")
+    name = models.CharField("기능 태그", max_length=100)
+    method = models.CharField("방식", max_length=10, choices=Method.choices, default=Method.RULE)
+    rule_version = models.CharField("규칙 버전", max_length=20, blank=True)
+    confidence = models.FloatField("신뢰도", default=1.0)
+    reviewed = models.BooleanField("검수 완료", default=False)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "기능 태그"
+        constraints = [
+            models.UniqueConstraint(fields=["requirement", "name"], name="uniq_tag"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class Run(models.Model):
+    class Status(models.TextChoices):
+        RUNNING = "running", "실행 중"
+        OK = "ok", "성공"
+        PARTIAL = "partial", "일부 실패"
+        FAIL = "fail", "실패"
+
+    kind = models.CharField("작업", max_length=30, help_text="weekly / monthly / backfill / import 등")
+    source = models.CharField("출처", max_length=20, blank=True)
+    window_begin = models.DateField("구간 시작", null=True, blank=True)
+    window_end = models.DateField("구간 끝", null=True, blank=True)
+    started = models.DateTimeField("시작", auto_now_add=True)
+    finished = models.DateTimeField("종료", null=True, blank=True)
+    status = models.CharField("결과", max_length=10, choices=Status.choices, default=Status.RUNNING)
+    counts = models.JSONField("건수", default=dict, blank=True)
+    message = models.TextField("메시지", blank=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "실행 기록"
+        ordering = ["-started"]
+
+    def __str__(self):
+        return f"{self.kind} {self.started:%Y-%m-%d %H:%M} {self.get_status_display()}"
