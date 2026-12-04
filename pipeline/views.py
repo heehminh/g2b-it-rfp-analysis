@@ -15,7 +15,6 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
-from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.http import Http404, HttpResponse, JsonResponse
@@ -24,7 +23,7 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
-from . import drafting, store, style
+from . import drafting, listing, store, style
 from .forms import ConvertForm, DraftForm, DraftItemForm, SearchForm, SignupForm, UploadForm
 from .models import Document, Draft, DraftItem, Notice, Project, ReqCategory, Requirement
 
@@ -80,6 +79,10 @@ def home(request):
     return render(request, "pipeline/home.html", ctx)
 
 
+REQ_SORTS = {"first_seen": "project__first_seen", "req_id": "req_id", "name": "name", "project": "project__name"}
+TEXT_SORTS = {"posted": "notice__posted", "project": "notice__project__name", "file": "file_name"}
+
+
 @login_required
 def search(request):
     form = SearchForm(request.GET or None)
@@ -88,11 +91,13 @@ def search(request):
         q, mode, category = form.cleaned_data["q"], form.cleaned_data["mode"] or "req", form.cleaned_data["category"]
     terms = _terms(q)
     page = None
+    sort = ""
     if mode == "text" and terms:
         docs = Document.objects.filter(duplicate_of__isnull=True).exclude(text="").select_related("notice__project")
         for t in terms:
             docs = docs.filter(text__contains=t)
-        page = Paginator(docs.order_by("-notice__posted"), 20).get_page(request.GET.get("page"))
+        sort, order = listing.sort_order(request, TEXT_SORTS, "-posted")
+        page = listing.paginate(request, docs.order_by(*order), listing.per_page(request, 20))
         for d in page:
             d.snip = snippet(d.text, terms)
             d.hits = sum(d.text.count(t) for t in terms)
@@ -102,7 +107,8 @@ def search(request):
             reqs = reqs.filter(Q(name__contains=t) | Q(definition__contains=t) | Q(detail__contains=t))
         if category:
             reqs = reqs.filter(req_id__istartswith=category)
-        page = Paginator(reqs.order_by("-project__first_seen", "seq"), 25).get_page(request.GET.get("page"))
+        sort, order = listing.sort_order(request, REQ_SORTS, "-first_seen")
+        page = listing.paginate(request, reqs.order_by(*order), listing.per_page(request, 20))
         for r in page:
             r.name_h = highlight(r.name, terms)
             r.def_h = highlight(r.definition, terms)
@@ -110,19 +116,38 @@ def search(request):
     categories = (Requirement.objects.values("req_id").annotate(n=Count("id")).values_list("req_id", flat=True))
     cats = sorted({c[:3] for c in categories})
     return render(request, "pipeline/search.html", {
-        "form": form, "q": q, "mode": mode, "category": category, "page": page, "cats": cats,
-        "query": f"q={quote(q)}&mode={mode}&category={quote(category)}"})
+        "form": form, "q": q, "mode": mode, "category": category, "page": page, "cats": cats, "sort": sort})
+
+
+PROJECT_SORTS = {"first_seen": "first_seen", "name": "name", "org": "demand_org", "amount": "amount",
+                 "notices": "n_notices", "reqs": "n_reqs"}
 
 
 @login_required
 def project_list(request):
     q = request.GET.get("q", "").strip()
-    projects = Project.objects.annotate(n_notices=Count("notices", distinct=True),
-                                        n_reqs=Count("requirements", distinct=True))
+    has_reqs = request.GET.get("has_reqs") == "1"
+    projects = Project.objects.all()
     for t in _terms(q):
         projects = projects.filter(Q(name__contains=t) | Q(org__contains=t) | Q(demand_org__contains=t))
-    page = Paginator(projects.order_by("-first_seen", "name"), 30).get_page(request.GET.get("page"))
-    return render(request, "pipeline/project_list.html", {"page": page, "q": q})
+    if has_reqs:
+        projects = projects.filter(requirements__isnull=False).distinct()
+    sort, order = listing.sort_order(request, PROJECT_SORTS, "-first_seen")
+    # 사업이 수만 개라 공고·요구사항 수는 그 열로 정렬할 때만 전체를 세고, 아니면 이 페이지 것만 셈
+    if sort.lstrip("-") == "notices":
+        projects = projects.annotate(n_notices=Count("notices", distinct=True))
+    elif sort.lstrip("-") == "reqs":
+        projects = projects.annotate(n_reqs=Count("requirements", distinct=True))
+    page = listing.paginate(request, projects.order_by(*order), listing.per_page(request, 50))
+    ids = [p.pk for p in page]
+    n_notices = dict(Notice.objects.filter(project_id__in=ids).values("project_id")
+                     .annotate(c=Count("pk")).values_list("project_id", "c"))
+    n_reqs = dict(Requirement.objects.filter(project_id__in=ids).values("project_id")
+                  .annotate(c=Count("pk")).values_list("project_id", "c"))
+    for p in page:
+        p.n_notices, p.n_reqs = n_notices.get(p.pk, 0), n_reqs.get(p.pk, 0)
+    return render(request, "pipeline/project_list.html",
+                  {"page": page, "q": q, "has_reqs": has_reqs, "sort": sort})
 
 
 @login_required

@@ -58,3 +58,16 @@ textarea#result { font-family:inherit; }
 .req-form .rfp-table td.label { width:130px; }
 .detail-lines .item { padding-left:1.1em; text-indent:-1.1em; }
 .detail-lines .sub { padding-left:2.2em; text-indent:-1em; }
+.pager { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; margin:10px 0; font-size:14px; }
+.pager .pages { display:flex; flex-wrap:wrap; gap:2px; }
+.pager .pages a, .pager .pages span { min-width:30px; padding:3px 8px; border:1px solid var(--line); border-radius:5px; text-align:center; text-decoration:none; }
+.pager .pages .current { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:bold; }
+.pager .pages .off { color:var(--muted); opacity:.5; }
+.pager .pages .gap { border-color:transparent; }
+.pager .jump { display:flex; gap:4px; align-items:center; margin:0; }
+.pager .jump input { width:80px; padding:3px 6px; }
+.pager .per a, .pager .per .current { margin-right:6px; } .pager .per .current { font-weight:bold; }
+.pager .count { color:var(--muted); }
+th.sortable a { color:inherit; text-decoration:none; display:block; } th.sortable a:hover { text-decoration:underline; }
+th.sortable.active { background:#e3ecf7; } th.num { text-align:right; }
+label.check { display:flex; gap:4px; align-items:center; font-size:14px; } label.check input, form.inline label.check input { width:auto; min-width:0; margin:0; }

@@ -1,19 +1,32 @@
 {% extends "pipeline/base.html" %}
+{% load listing %}
 {% block title %}사업 목록{% endblock %}
 {% block content %}
 <h1>사업 목록</h1>
-<form class="inline" method="get"><input type="search" name="q" value="{{ q }}" placeholder="사업명·기관명"><button type="submit">찾기</button></form>
-<table><tr><th>최초 확인일</th><th>사업명</th><th>기관</th><th>금액(원)</th><th>공고</th><th>요구사항</th></tr>
+<form class="inline" method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="사업명·기관명">
+  <label class="check"><input type="checkbox" name="has_reqs" value="1" {% if has_reqs %}checked{% endif %}> 요구사항 있는 사업만</label>
+  {% if sort %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+  {% if page.per %}<input type="hidden" name="per" value="{{ page.per }}">{% endif %}
+  <button type="submit">찾기</button>
+</form>
+{% include "pipeline/_pager.html" %}
+<table class="list">
+  <tr>
+    {% sort_th "first_seen" "최초 확인일" True %}
+    {% sort_th "name" "사업명" %}
+    {% sort_th "org" "기관" %}
+    {% sort_th "amount" "금액(원)" True "num" %}
+    {% sort_th "notices" "공고" True "num" %}
+    {% sort_th "reqs" "요구사항" True "num" %}
+  </tr>
 {% for p in page %}<tr>
-  <td>{{ p.first_seen|date:"Y-m-d" }}</td>
+  <td class="id">{{ p.first_seen|date:"Y-m-d" }}</td>
   <td><a href="{% url 'pipeline:project_detail' p.pk %}">{{ p.name }}</a></td>
   <td>{{ p.demand_org|default:p.org }}</td>
-  <td class="num">{{ p.amount|default_if_none:"-" }}</td>
+  <td class="num">{% if p.amount %}{{ p.amount|floatformat:"0g" }}{% else %}-{% endif %}</td>
   <td class="num">{{ p.n_notices }}</td><td class="num">{{ p.n_reqs }}</td></tr>
+{% empty %}<tr><td colspan="6" class="muted">조건에 맞는 사업이 없습니다.</td></tr>
 {% endfor %}</table>
-<div class="pager">
-  {% if page.has_previous %}<a href="?q={{ q|urlencode }}&page={{ page.previous_page_number }}">이전</a>{% endif %}
-  <span class="muted">{{ page.number }} / {{ page.paginator.num_pages }}</span>
-  {% if page.has_next %}<a href="?q={{ q|urlencode }}&page={{ page.next_page_number }}">다음</a>{% endif %}
-</div>
+{% include "pipeline/_pager.html" %}
 {% endblock %}
