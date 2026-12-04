@@ -11,17 +11,56 @@ import csv
 import re
 from pathlib import Path
 
-ROW_SPLIT = re.compile(r"│\s*요구사항 분류\s*│")
+# 양식 A: │ 요구사항 분류 │ 기능요구사항 │ 요구사항 고유번호 │ SFR-001 │ 요구사항 명칭 │ ...
+# 양식 B: │ 고유번호 │ MAR-001 │ 요구사항 명 │ ... │ 세부내용 │ ...   (분류 칸 없음)
+#   (항목명 앞에 ①②③ 번호가 붙는 변형 포함: │ ① 요구사항 분류 │ ...)
+ROW_SPLIT_A = re.compile(r"│\s*(?:[①-⑳]\s*)?요구사항 분류\s*│")
+ROW_SPLIT_B = re.compile(r"│\s*고유번호\s*│(?=\s*[A-Z]{2,4}-\d{3})")
 FIELD = {
     "분류": re.compile(r"^\s*([^│]+?)\s*│"),
-    "ID": re.compile(r"고유번호\s*│\s*([A-Z]{2,4}-\d{3}(?:\s*~\s*\d{3})?)"),
-    "명칭": re.compile(r"요구사항 명칭\s*│\s*([^│]+)"),
+    "ID": re.compile(r"(?:고유번호\s*│\s*|^\s*)([A-Z]{2,4}-\d{3}(?:\s*~\s*\d{3})?)"),
+    "명칭": re.compile(r"요구사항\s*명(?:칭)?\s*│\s*([^│]+)"),
     "정의": re.compile(r"정의\s*│\s*([^│]+)"),
 }
+DETAIL = re.compile(r"세부\s*내용")
+
+# 양식 C (PDF 추출 텍스트, 표 구분선 없음): 줄 단위
+#   요구사항 분류 기능 요구사항
+#   요구사항 고유번호 SFR-001
+#   요구사항 명 ...
+#   정의 ...
+#   세부\n내용 ❍ ...
+ROW_SPLIT_C = re.compile(r"^요구사항\s*분류\s+(.+)\n요구사항\s*고유번호\s+([A-Z]{2,4}-\d{3})", re.M)
+PAGE_MARK = re.compile(r"^=== \[p\.\d+\] ===$|^- \d+ -$", re.M)
 
 
 def clean(s):
     return re.sub(r"\s+", " ", s or "").strip()
+
+
+def parse_layout_c(text, a):
+    text = PAGE_MARK.sub("", text)
+    ms = list(ROW_SPLIT_C.finditer(text))
+    rows = []
+    for i, m in enumerate(ms):
+        body = text[m.end(): ms[i + 1].start() if i + 1 < len(ms) else len(text)]
+        # 다음 대제목(Ⅴ. 등)이나 요구사항 섹션 이후 내용은 잘라냄
+        body = re.split(r"\n\s*(?:Ⅰ|Ⅱ|Ⅲ|Ⅳ|Ⅴ|Ⅵ|Ⅶ|Ⅷ|Ⅸ|Ⅹ)\s*[.\s]", body)[0]
+        name = re.search(r"^요구사항\s*명(?:칭)?\s+(.+)$", body, re.M)
+        define = re.search(r"^정의\s+(.+)$", body, re.M)
+        parts = re.split(r"세부\s*\n?\s*내용", body, maxsplit=1)
+        detail = parts[1] if len(parts) > 1 else ""
+        detail, _, output = detail.partition("산출정보")
+        items = [clean(x) for x in re.split(r"❍|○|■|◦|•", detail) if clean(x)]
+        rows.append({
+            "기관": a.org, "사업명": a.biz,
+            "요구사항ID": m.group(2), "분류": clean(m.group(1)),
+            "명칭": clean(name.group(1)) if name else "", "정의": clean(define.group(1)) if define else "",
+            "세부항목수": len(items),
+            "세부내용": "\n".join("· " + x for x in items),
+            "산출정보": clean(output),
+        })
+    return rows
 
 
 def main():
@@ -33,17 +72,25 @@ def main():
     a = ap.parse_args()
 
     text = Path(a.src).read_text(encoding="utf-8")
-    chunks = ROW_SPLIT.split(text)[1:]
     rows = []
+    if not ROW_SPLIT_A.search(text) and not ROW_SPLIT_B.search(text) and ROW_SPLIT_C.search(text):
+        rows = parse_layout_c(text, a)
+        chunks = []
+    else:
+        layout_a = len(ROW_SPLIT_A.findall(text)) > 0
+        chunks = (ROW_SPLIT_A if layout_a else ROW_SPLIT_B).split(text)[1:]
     for ch in chunks:
         # 다음 대제목(Ⅴ 등) 이후 내용은 잘라냄
         ch = re.split(r"\n│ (?:Ⅰ|Ⅱ|Ⅲ|Ⅳ|Ⅴ|Ⅵ|Ⅶ|Ⅷ|Ⅸ|Ⅹ) │", ch)[0]
         rec = {k: (m.group(1) if (m := p.search(ch)) else "") for k, p in FIELD.items()}
         if not rec["ID"]:
             continue
-        detail = ch.split("세부 내용", 1)[1] if "세부 내용" in ch else ""
+        if not layout_a:
+            rec["분류"] = rec["ID"][:3]
+        parts = DETAIL.split(ch, maxsplit=1)
+        detail = parts[1] if len(parts) > 1 else ""
         detail, _, output = detail.partition("산출정보")
-        items = [clean(x) for x in re.split(r"❍|○|■", detail.strip(" │\n")) if clean(x).strip("│ ")]
+        items = [clean(x) for x in re.split(r"❍|○|■|◦|•", detail.strip(" │\n")) if clean(x).strip("│ ")]
         rows.append({
             "기관": a.org, "사업명": a.biz,
             "요구사항ID": clean(rec["ID"]), "분류": clean(rec["분류"]),

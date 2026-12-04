@@ -42,8 +42,11 @@
 | 스크립트 | 기능 |
 |---|---|
 | `bid_notice_test.py` | 입찰공고(용역) 검색 → `raw/bid_notice/`에 JSON·CSV 저장 |
+| `search_institution.py` | 기관명·사업명 조건으로 입찰공고(7일 단위)·사전규격(90일 단위) 장기간 검색 → `raw/institution/` |
 | `fetch_prespec_docs.py` | 사전규격 1건 조회 + 규격문서(제안요청서 등) 다운로드 |
-| `extract_text.py` | HWP/HWPX 본문 텍스트 추출 (표 셀은 `│`로 구분) |
+| `download_bid_docs.py` | 검색 결과 JSON에서 입찰공고 1건을 골라 공고규격서(최대 10개) 다운로드 |
+| `korail_ebid.py` | 한국철도공사 전자조달(ebid.korail.com) 용역 입찰공고(`--no`)·사전공개(`--prespec`) 상세 + 첨부 다운로드 (로그인 불필요, 웹 화면용 내부 요청 사용) |
+| `extract_text.py` | HWP/HWPX/PDF 본문 텍스트 추출 (HWP·HWPX 표 셀은 `│`로 구분, PDF는 페이지 단위) |
 | `parse_requirements.py` | 제안요청서 텍스트에서 상세 요구사항 표를 CSV로 정리 |
 
 ```bash
@@ -63,4 +66,10 @@ python -I parse_requirements.py "<제안요청서.txt>" "../../04_요구사항�
 
 - 입찰공고 API는 1회 조회기간이 최대 7일입니다 (2026-11-10 변경).
 - 정보화사업여부(`infoBizYn`), SW사업대상여부(`swBizObjYn`)는 누락이 많아 키워드 검색을 기본으로 합니다.
-- `parse_requirements.py`는 공공 제안요청서 표준 양식(요구사항 분류/고유번호/명칭/정의/세부 내용)을 전제로 합니다.
+- `parse_requirements.py`는 공공 제안요청서 요구사항 표 양식 세 가지를 지원합니다.
+  - A: `요구사항 분류 │ … │ 고유번호 │ SFR-001 │ 요구사항 명칭 │ … │ 세부 내용`
+  - B: `고유번호 │ MAR-001 │ 요구사항 명 │ … │ 세부내용` (분류 칸 없음 → ID 앞 3글자를 분류로 사용)
+  - C: PDF 추출 텍스트처럼 표 구분선 없이 `요구사항 분류 …` / `요구사항 고유번호 …` 가 줄 단위로 나오는 형태
+  - 항목명 앞에 ①②③ 번호가 붙는 변형, 글머리표 `❍ ○ ■ ◦ •` 지원
+- 자체 전자조달시스템을 쓰는 기관(예: 한국철도공사 본사)은 나라장터 API에 공고가 거의 없습니다.
+  한국철도공사는 `korail_ebid.py`로 ebid.korail.com 에서 직접 받습니다.

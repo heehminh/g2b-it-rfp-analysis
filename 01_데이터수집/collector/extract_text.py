@@ -9,6 +9,7 @@ HWP(5.x) / HWPX 문서에서 본문 텍스트 추출
 - HWPX: zip 내부 Contents/section*.xml 의 <hp:t> 텍스트 추출
 - 배포용(암호화) 문서는 추출 불가 -> 메시지만 출력
 """
+import html
 import re
 import struct
 import sys
@@ -99,18 +100,62 @@ def hwp_to_text(path: Path) -> str:
     return "\n".join(lines)
 
 
+HWPX_TOKEN = re.compile(
+    r"<hp:tbl\b[^>]*>|</hp:tbl>|<hp:tc\b[^>]*>|</hp:p>|<hp:t\b[^>]*/>|<hp:t\b[^>]*>(.*?)</hp:t>", re.S)
+
+
 def hwpx_to_text(path: Path) -> str:
+    """HWP 추출과 같은 형식: 표 밖 문단은 한 줄씩, 표(최상위)는 셀을 '│'로 이어 한 줄"""
     lines = []
     with zipfile.ZipFile(path) as z:
-        names = sorted(n for n in z.namelist() if re.match(r"Contents/section\d+\.xml", n))
+        names = sorted((n for n in z.namelist() if re.match(r"Contents/section\d+\.xml", n)),
+                       key=lambda n: int(re.sub(r"\D", "", n) or 0))
         for n in names:
             xml = z.read(n).decode("utf-8", "replace")
-            for p in re.findall(r"<hp:p[ >].*?</hp:p>", xml, re.S):
-                t = "".join(re.findall(r"<hp:t[^>]*>(.*?)</hp:t>", p, re.S))
-                t = re.sub(r"<[^>]+>", "", t).strip()
-                if t:
-                    lines.append(t)
-    return "\n".join(lines)
+            depth, para, row = 0, [], []
+            for m in HWPX_TOKEN.finditer(xml):
+                tok = m.group(0)
+                if tok.startswith("<hp:tbl"):
+                    if para and depth == 0:  # 표를 품은 문단의 앞부분 텍스트
+                        lines.append(" ".join(para).strip()); para = []
+                    depth += 1
+                elif tok == "</hp:tbl>":
+                    depth = max(depth - 1, 0)
+                    if depth == 0 and row:
+                        lines.append(" ".join(row).strip()); row = []
+                elif tok.startswith("<hp:tc"):
+                    if para:
+                        row.append(" ".join(para)); para = []
+                    row.append("│")
+                elif tok == "</hp:p>":
+                    t = " ".join(para).strip(); para = []
+                    if not t:
+                        continue
+                    (row if depth > 0 else lines).append(t)
+                elif m.group(1) is not None:
+                    t = html.unescape(re.sub(r"<[^>]+>", " ", m.group(1)))
+                    t = re.sub(r"\s+", " ", t).strip()
+                    if t:
+                        para.append(t)
+            if row:
+                lines.append(" ".join(row).strip())
+    return "\n".join(l for l in lines if l.strip("│ "))
+
+
+def pdf_to_text(path: Path) -> str:
+    """PDF: 페이지별 텍스트 (표 구조는 유지되지 않음). pypdf 필요"""
+    from pypdf import PdfReader
+    reader = PdfReader(str(path))
+    if reader.is_encrypted:
+        try:
+            reader.decrypt("")
+        except Exception:
+            return "[추출 불가] 암호화된 PDF입니다"
+    pages = []
+    for i, page in enumerate(reader.pages, 1):
+        t = page.extract_text() or ""
+        pages.append(f"\n=== [p.{i}] ===\n{t.strip()}")
+    return "\n".join(pages).strip()
 
 
 def main():
@@ -123,6 +168,8 @@ def main():
             text = hwp_to_text(f)
         elif ext == ".hwpx":
             text = hwpx_to_text(f)
+        elif ext == ".pdf":
+            text = pdf_to_text(f)
         else:
             print(f"건너뜀(미지원 형식): {f.name}")
             continue
