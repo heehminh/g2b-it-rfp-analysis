@@ -25,7 +25,7 @@ from django.views.decorators.http import require_POST
 
 from . import drafting, listing, store, style
 from .forms import ConvertForm, DraftForm, DraftItemForm, SearchForm, SignupForm, UploadForm
-from .models import Document, Draft, DraftItem, Notice, Project, ReqCategory, Requirement
+from .models import Document, Draft, DraftItem, Notice, Project, ReqCategory, Requirement, Run
 
 
 def _terms(q: str) -> list[str]:
@@ -75,7 +75,9 @@ def home(request):
         "my_drafts": Draft.objects.filter(owner=request.user)[:5],
         "pending": (get_user_model().objects.filter(is_active=False, last_login__isnull=True).count()
                     if request.user.is_staff else 0),
+        "daily": Run.objects.filter(kind="daily").first(),
     }
+    ctx["daily_new"] = (ctx["daily"].counts or {}).get("나라장터 새 공고") if ctx["daily"] else None
     return render(request, "pipeline/home.html", ctx)
 
 

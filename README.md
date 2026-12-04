@@ -87,6 +87,8 @@ pipeline/               앱: 모델, 화면, 수집·추출·파싱       ← �
 |---|---|
 | `g2b_collect` | 나라장터 입찰공고(용역)·사전규격(용역) 중 정보화사업을 DB에 모음 (공공조달분류 'ICT 서비스'·SW사업 여부·세부품명·사업명 키워드). 구간(입찰 7일, 사전규격 30일)별로 받고 이미 받은 구간은 건너뛰어 이어 받음. 하루 호출 한도에 걸리면 멈췄다가 다음 실행에 이어서. 담당자 개인정보는 저장하지 않음 |
 | `g2b_docs` | DB에 모은 나라장터 공고 중 중점 분야(ERP·경영지원·업무포털) 건의 제안요청서·과업지시서만 받아 바로 텍스트 추출 → 요구사항 저장 (`--limit` 건씩, 최근 공고부터, 같은 사업은 한 번만) |
+| `collect_daily` | 매일 자동 수집: `g2b_collect` → `korail_rfps`(최근 60일) → `g2b_docs`(하루 20건). 한 단계가 실패해도 다음 단계 진행, 이미 실행 중이면 건너뜀. 기록은 관리자 화면 '실행 기록'(작업 daily)과 `05_산출물/logs/daily_YYYYMMDD.log` |
+| `schedule_task` | Windows 작업 스케줄러에 `collect_daily` 매일 실행 등록(`--install [--time HH:MM]`)·확인(`--status`)·지금 실행(`--run-now`)·삭제(`--remove`) |
 | `import_rfps` | `03_RFP수집/RFP_수집목록.csv`의 제안요청서 폴더를 DB에 적재 (사업 묶기, 같은 내용 문서 표시, 요구사항 파싱). 여러 번 실행해도 중복 없음 |
 | `g2b_search` | 나라장터 입찰공고(7일 단위)·사전규격(90일 단위) 기간 검색 → `01_데이터수집/raw/search/` JSON·CSV |
 | `g2b_fetch` | 나라장터 사전규격(`--prespec`)·입찰공고(`--bid`) 1건의 첨부 다운로드 |
@@ -117,6 +119,20 @@ pipeline/               앱: 모델, 화면, 수집·추출·파싱       ← �
 # 테스트
 .venv\Scripts\python manage.py test pipeline
 ```
+
+## 매일 자동 수집
+
+```powershell
+.venv\Scripts\python manage.py collect_daily                  # 지금 한 번 (화면에 진행 상황)
+.venv\Scripts\python manage.py schedule_task --install        # 매일 07:30 실행 등록 (--time 12:10 처럼 바꿀 수 있음)
+.venv\Scripts\python manage.py schedule_task --status         # 마지막 실행 시각·결과·다음 실행
+.venv\Scripts\python manage.py schedule_task --remove         # 등록 삭제
+```
+
+- 작업 스케줄러가 창 없이(`pythonw`) `run_daily.py` 를 실행합니다. 현재 Windows 사용자로, 로그인해 있을 때만 실행하며 비밀번호를 저장하지 않습니다.
+- PC가 꺼져 있어 시간을 놓치면 켜진 뒤 바로 실행합니다. 나라장터 공고는 받은 구간을 건너뛰므로 며칠 빠져도 다음 실행에서 이어 받습니다.
+- 결과: 첫 화면 '자동 수집' 줄, 관리자 화면 '실행 기록', `05_산출물/logs/daily_YYYYMMDD.log`(60일 보관). 로그를 열기 전 오류는 `05_산출물/logs/daily_error.log`.
+- 제안요청서를 더 빨리 채우려면 `collect_daily --docs-limit 50` 또는 `g2b_docs --limit 50` 을 따로 실행합니다.
 
 ## 집계 원칙
 

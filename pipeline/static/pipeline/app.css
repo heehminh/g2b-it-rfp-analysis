@@ -71,3 +71,4 @@ textarea#result { font-family:inherit; }
 th.sortable a { color:inherit; text-decoration:none; display:block; } th.sortable a:hover { text-decoration:underline; }
 th.sortable.active { background:#e3ecf7; } th.num { text-align:right; }
 label.check { display:flex; gap:4px; align-items:center; font-size:14px; } label.check input, form.inline label.check input { width:auto; min-width:0; margin:0; }
+.daily-status { margin:8px 0 0; } .daily-status .st-ok { color:#1a7f37; } .daily-status .st-partial { color:#9a6700; } .daily-status .st-fail { color:#cf222e; }
