@@ -374,6 +374,18 @@ class NaturalLanguageTests(TestCase):
                          ["그룹웨어와 연동하여야 함", "조회 결과는 엑셀로 출력할 수 있어야 함", "퇴직자는 로그인 못 하게 막아줘"])
         self.assertEqual([r["ok"] for r in rows], [True, True, False])
 
+    def test_lint_flags_unconverted_lines(self):
+        from types import SimpleNamespace
+
+        from .drafting import lint, styled
+        from .style import Profile
+        it = SimpleNamespace(name="권한", definition="", suggested_detail="",
+                             detail="○ 결재선을 지정하여야 함\n○ 권한 없는 사람은 못 보게\n○ 엑셀로 뽑아줘")
+        w = [x for x in lint(it, []) if x.startswith("말투")]
+        self.assertEqual(w, ["말투 정리 안 된 문장: '권한 없는 사람은 못 보게'", "말투 정리 안 된 문장: '엑셀로 뽑아줘'"])
+        self.assertEqual(styled("통계를 표출하는 화면을 제공하여야 함", Profile(prefer={"표출": "표시"})),
+                         "통계를 표시하는 화면을 제공하여야 함")
+
     def test_endings(self):
         from .drafting import convert
         from .style import Profile

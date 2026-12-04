@@ -300,7 +300,7 @@ def styled(sentence: str, profile: "style.Profile") -> str:
     """기준형('~하여야 함') 문장 → 참고 문서의 끝맺음·단어·자기 지칭"""
     s = sentence
     for a, b in profile.prefer.items():
-        s = re.sub(a + r"(?=하여야|할 수|와|과|을|를|\s|$)", b, s)
+        s = re.sub(a + r"(?=하여야|할 수|하는|되는|와|과|을|를|\s|$)", b, s)
         s = re.sub(r"(\S+)(와|과) " + b, lambda m: f"{josa(m.group(1), '과', '와')} {b}", s)
     if profile.self_term != "발주기관":
         s = s.replace("발주기관", profile.self_term)
@@ -397,10 +397,25 @@ def _org_names() -> list[str]:
     return sorted(names, key=len, reverse=True)
 
 
+# 세부내용에 남은 말투 (규칙으로 못 바꾼 줄)
+COLLOQUIAL_END = re.compile(r"(줘|줘요|주세요|해요|어요|아요|해|게|도록|좋겠\S*|싶\S*|잖아|거든)$")
+
+
+def colloquial_lines(detail: str) -> list[str]:
+    out = []
+    for line in (detail or "").splitlines():
+        t = re.sub(r"^[\s\-·•○◦❍■□￮◯]+", "", line).rstrip(" .")
+        if t and (COLLOQUIAL_END.search(t) or NEGATION.search(t)) and not FORMAL_END.search(t):
+            out.append(t)
+    return out
+
+
 def lint(item, org_names: list[str] | None = None) -> list[str]:
-    text = " ".join([item.name, item.definition, item.detail or item.suggested_detail])
+    final = item.detail or item.suggested_detail
+    text = " ".join([item.name, item.definition, final])
     flat = re.sub(r"\s", "", text)
-    warnings = [f"측정하기 어려운 표현: '{w}'" for w in VAGUE_WORDS if w in text]
+    warnings = [f"말투 정리 안 된 문장: '{t}'" for t in colloquial_lines(final)]
+    warnings += [f"측정하기 어려운 표현: '{w}'" for w in VAGUE_WORDS if w in text]
     for n in (org_names if org_names is not None else _org_names()):
         if n in flat:
             warnings.append(f"다른 기관 이름: '{n}'")

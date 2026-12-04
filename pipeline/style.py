@@ -66,7 +66,7 @@ class Profile:
     def_tails: dict = field(default_factory=dict)      # 분류 코드 → 정의 꼬리 문구
     prefer: dict = field(default_factory=dict)         # 동의어 치환 (연동 → 연계 등)
     stats: dict = field(default_factory=dict)          # 화면 표시용 근거
-    sentences: list = field(default_factory=list)      # [(문장, 고유번호, 요구사항 이름, 사업명)]
+    pool: object = None                                # 비슷한 문장 모음 (Pool, 기관별로 공유)
     pool_title: str = ""                               # 비슷한 문장을 찾는 범위 (화면 표시용)
     n_docs: int = 0
     n_reqs: int = 0
@@ -159,7 +159,7 @@ def get(ref: str | None = None) -> Profile:
     return _build(ref, _version())
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=4)
 def _build(ref: str, _ver) -> Profile:
     title, reqs = _requirements(ref)
     reqs = list(reqs)
@@ -210,15 +210,9 @@ def _build(ref: str, _ver) -> Profile:
                 ends[e] += 1
         words.update(re.findall(r"[가-힣]+", r.detail))
     # 비슷한 문장 모음: 공고 1건이 기준이면 같은 기관의 제안요청서 전체에서 찾음 (말투는 그 1건 기준)
-    pool = reqs
-    if ref.startswith("notice:"):
-        org = reqs[0].document.notice.demand_org
-        if org:
-            pool = list(_requirements(f"org:{org}")[1]) or reqs
-            p.pool_title = f"{org} 제안요청서 {len({r.document_id for r in pool})}건"
-    for r in pool:
-        for s in sentences_of(r.detail):
-            p.sentences.append((s, r.req_id, r.name, r.document.notice.title))
+    org = reqs[0].document.notice.demand_org
+    p.pool = _pool(f"org:{org}" if org else ref, _ver)
+    p.pool_title = p.pool.title
     if ends:
         p.ending = ends.most_common(1)[0][0]
     for a, b in SYNONYMS:
@@ -249,7 +243,6 @@ def _build(ref: str, _ver) -> Profile:
         "글머리": "".join(b for b, _ in bullets.most_common(3)),
         "자기 지칭": [(t, n) for t, n in selfs.most_common(3) if n],
     }
-    _index(p)
     return p
 
 
@@ -263,40 +256,56 @@ def _grams(s: str) -> Counter:
     return Counter(t[i:i + 2] for i in range(len(t) - 1))
 
 
-def _index(p: Profile) -> None:
-    """역색인: 2-gram → [(문장 번호, 가중치)]"""
-    df = Counter()
-    grams = []
-    for s, *_ in p.sentences:
-        g = _grams(s)
-        grams.append(g)
-        df.update(g.keys())
-    n = len(grams) or 1
-    p._idf = {g: math.log((n + 1) / (c + 1)) + 1 for g, c in df.items()}
-    p._norm = []
-    p._post = {}
-    for i, g in enumerate(grams):
-        w = {k: v * p._idf[k] for k, v in g.items()}
-        p._norm.append(math.sqrt(sum(x * x for x in w.values())) or 1)
-        for k, v in w.items():
-            p._post.setdefault(k, []).append((i, v))
+class Pool:
+    """비슷한 문장 찾기용 문장 모음 + 역색인 (2-gram → [(문장 번호, 가중치)])"""
+
+    def __init__(self, sentences: list, title: str = ""):
+        self.sentences, self.title = sentences, title
+        df = Counter()
+        grams = []
+        for s, *_ in sentences:
+            g = _grams(s)
+            grams.append(g)
+            df.update(g.keys())
+        n = len(grams) or 1
+        self.idf = {g: math.log((n + 1) / (c + 1)) + 1 for g, c in df.items()}
+        self.norm, self.post = [], {}
+        for i, g in enumerate(grams):
+            w = {k: v * self.idf[k] for k, v in g.items()}
+            self.norm.append(math.sqrt(sum(x * x for x in w.values())) or 1)
+            for k, v in w.items():
+                self.post.setdefault(k, []).append((i, v))
+
+
+EMPTY_POOL = Pool([])
+
+
+@lru_cache(maxsize=2)
+def _pool(scope: str, _ver) -> Pool:
+    """범위(org:기관 / notice:공고번호)의 문장 모음. 같은 기관의 공고들이 하나를 함께 씀"""
+    title, reqs = _requirements(scope)
+    reqs = list(reqs)
+    sentences = [(s, r.req_id, r.name, r.document.notice.title) for r in reqs for s in sentences_of(r.detail)]
+    n_docs = len({r.document_id for r in reqs})
+    return Pool(sentences, f"{scope.split(':', 1)[1]} 제안요청서 {n_docs}건" if scope.startswith("org:") else title)
 
 
 def similar(p: Profile, text: str, k: int = 3, min_score: float = 0.2) -> list[dict]:
-    if not p.sentences or not text.strip():
+    pool = p.pool or EMPTY_POOL
+    if not pool.sentences or not text.strip():
         return []
-    q = {g: v * p._idf.get(g, 0) for g, v in _grams(text).items()}
+    q = {g: v * pool.idf.get(g, 0) for g, v in _grams(text).items()}
     qn = math.sqrt(sum(x * x for x in q.values())) or 1
     acc = Counter()
     for g, qv in q.items():
-        for i, v in p._post.get(g, ()):
+        for i, v in pool.post.get(g, ()):
             acc[i] += qv * v
-    scored = sorted(((dot / (qn * p._norm[i]), i) for i, dot in acc.items()), reverse=True)
+    scored = sorted(((dot / (qn * pool.norm[i]), i) for i, dot in acc.items()), reverse=True)
     out, seen = [], set()
     for score, i in scored:
         if score < min_score or len(out) >= k:
             break
-        s, rid, name, title = p.sentences[i]
+        s, rid, name, title = pool.sentences[i]
         if s in seen:
             continue
         seen.add(s)
