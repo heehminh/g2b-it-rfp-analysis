@@ -546,3 +546,17 @@ class AutofillTests(StyleDocMixin, TestCase):
         self.assertContains(r, "autofill.js")
         r = self.client.get("/drafts/new/")
         self.assertIn('class="req"', r.content.decode().split('<label for="id_title">', 1)[1].split("</label>", 1)[0])
+
+
+class ProjectPageTests(StyleDocMixin, TestCase):
+    def test_requirement_in_rfp_form(self):
+        from .models import Project, Requirement
+        p = Project.objects.get()
+        r = self.client.get(f"/projects/{p.pk}/")
+        req = Requirement.objects.get(req_id="FUN-001")
+        self.assertContains(r, f'id="req-{req.pk}-form" class="req-form" hidden')
+        self.assertContains(r, '<td class="label">요구사항 이름</td>')  # 원래 제안요청서의 라벨
+        self.assertContains(r, '<div class="item">￮ 결재선 지정</div>')  # 원래 글머리
+        self.assertContains(r, '<div class="sub">- 결재선을 지정할 수 있도록 개선하여야 함</div>')
+        self.assertContains(r, "2개 항목 보기")
+

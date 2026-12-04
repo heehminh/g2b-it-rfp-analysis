@@ -8,6 +8,7 @@
 """
 import io
 import re
+from types import SimpleNamespace
 from urllib.parse import quote
 
 from django.conf import settings
@@ -128,7 +129,21 @@ def project_list(request):
 def project_detail(request, pk):
     p = get_object_or_404(Project, pk=pk)
     notices = p.notices.prefetch_related("documents").order_by("posted")
-    reqs = p.requirements.order_by("seq")
+    reqs = list(p.requirements.order_by("document_id", "seq"))
+    # 제안요청서마다 원래 양식(이름 칸 라벨, 글머리)으로 보여 줌
+    formats = {}
+    for doc_id, text in Document.objects.filter(pk__in={r.document_id for r in reqs}).values_list("pk", "text"):
+        f = style.doc_format(text or "")
+        formats[doc_id] = SimpleNamespace(name_label=f["name_label"] or "요구사항 명칭",
+                                          bullet=f["bullet"] or "○", sub_bullet=f["sub_bullet"] or "-")
+    labels = dict(ReqCategory.choices)
+    for r in reqs:
+        r.fmt = formats.get(r.document_id) or SimpleNamespace(name_label="요구사항 명칭", bullet="○", sub_bullet="-")
+        r.blocks = drafting.detail_blocks(r.detail, r.fmt, max_items=1000)
+        # 줄마다 (항목/하위) 구분: 긴 줄이 넘어가도 글머리 뒤에 맞춰 들여쓰기
+        r.lines = [("sub" if i else "item", line.strip()) for b in r.blocks for i, line in enumerate(b.split("\n"))]
+        code = (r.category or "").strip().upper()
+        r.category_label = labels.get(code, r.category) if len(code) == 3 else r.category
     return render(request, "pipeline/project_detail.html", {"p": p, "notices": notices, "reqs": reqs})
 
 

@@ -130,6 +130,21 @@ def choices() -> list[tuple[str, str]]:
     return out
 
 
+def doc_format(raw: str) -> dict:
+    """제안요청서 원문에서 요구사항 표 양식: 이름 칸 라벨, 글머리, 하위 글머리 (못 찾으면 빈 값)"""
+    labels = Counter({lab: len(re.findall(re.escape(lab) + r"\s*│", raw))
+                      for lab in ("요구사항 명칭", "요구사항 이름", "요구사항 명")})
+    rows = [l for l in raw.splitlines() if "고유번호" in l or "세부" in l]
+    bullets = Counter(m for l in rows for m in re.findall(r"(?:^|\s)([" + BULLETS + r"])", l))
+    subs = Counter(m for l in rows for m in re.findall(r"\s([-・])\s", l))
+    return {
+        "name_label": labels.most_common(1)[0][0] if labels.most_common(1)[0][1] else "",
+        "bullet": bullets.most_common(1)[0][0] if bullets else "",
+        "sub_bullet": subs.most_common(1)[0][0] if subs else "",
+        "bullets": bullets,
+    }
+
+
 def _requirements(ref: str):
     from django.db.models import Count
 
@@ -184,17 +199,11 @@ def _build(ref: str, _ver) -> Profile:
 
     # 원문에서: 라벨, 글머리, 자기 지칭
     raw = "\n".join(Document.objects.filter(pk__in=doc_ids).exclude(text="").values_list("text", flat=True))
-    labels = Counter({lab: len(re.findall(re.escape(lab) + r"\s*│", raw))
-                      for lab in ("요구사항 명칭", "요구사항 이름", "요구사항 명")})
-    if labels.most_common(1)[0][1]:
-        p.name_label = labels.most_common(1)[0][0]
-    rows = [l for l in raw.splitlines() if "고유번호" in l or "세부" in l]
-    bullets = Counter(m for l in rows for m in re.findall(r"(?:^|\s)([" + BULLETS + r"])", l))
-    if bullets:
-        p.bullet = bullets.most_common(1)[0][0]
-    subs = Counter(m for l in rows for m in re.findall(r"\s([-・])\s", l))
-    if subs:
-        p.sub_bullet = subs.most_common(1)[0][0]
+    fmt = doc_format(raw)
+    p.name_label = fmt["name_label"] or p.name_label
+    p.bullet = fmt["bullet"] or p.bullet
+    p.sub_bullet = fmt["sub_bullet"] or p.sub_bullet
+    bullets = fmt["bullets"]
     selfs = Counter()
     for t in SELF_TERMS:
         # 낱말 앞이 끊긴 경우만 ('발주기관'을 '기관'으로 세지 않게)

@@ -52,3 +52,9 @@ textarea#result { font-family:inherit; }
 #autofill-source .cand-item { display:flex; gap:8px; align-items:flex-start; padding:3px 0; border-top:1px dashed var(--line); cursor:pointer; }
 #autofill-source .cand-item input { margin-top:3px; width:auto; }
 #autofill-source details button { margin:6px 0 4px; }
+.req-list { table-layout:fixed; } .req-list td { overflow-wrap:anywhere; }
+.req-form > td { background:var(--bg); padding:10px 12px 12px; }
+.req-form .rfp-table { margin:0 0 6px; background:#fff; }
+.req-form .rfp-table td.label { width:130px; }
+.detail-lines .item { padding-left:1.1em; text-indent:-1.1em; }
+.detail-lines .sub { padding-left:2.2em; text-indent:-1em; }
