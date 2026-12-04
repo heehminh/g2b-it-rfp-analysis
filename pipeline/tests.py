@@ -9,7 +9,7 @@ from django.test import TestCase
 
 from . import store
 from .docs import reqparse
-from .models import Notice, Project, Source
+from .models import Document, Notice, Project, Requirement, Source
 
 LAYOUT_A = (
     "Ⅳ. 요구사항\n"
@@ -84,6 +84,31 @@ class GroupingTests(TestCase):
             store.assign_project(n)
         self.assertEqual(Project.objects.count(), 2)  # 2025 재공고는 묶이고 2026 갱신은 따로
         self.assertEqual(sorted(p.first_seen.year for p in Project.objects.all()), [2025, 2026])
+
+
+class DocumentRegisterTests(TestCase):
+    def test_deleted_original_does_not_duplicate(self):
+        import tempfile
+        from pathlib import Path
+        it = {"bidNtceNo": "R26BK00000009", "bidNtceOrd": "000", "bidNtceNm": "OO 그룹웨어 구축",
+              "ntceInsttNm": "OO기관", "dminsttNm": "OO기관", "bidNtceDt": "2026-11-01 09:00:00"}
+        n, _ = store.upsert_notice(Source.G2B_BID, store.g2b_fields(Source.G2B_BID, it), it)
+        store.assign_project(n)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "원본").mkdir()
+            (folder / "텍스트").mkdir()
+            orig = folder / "원본" / "01_제안요청서.hwp"
+            orig.write_bytes(b"dummy")
+            (folder / "텍스트" / "01_제안요청서.txt").write_text(LAYOUT_A, encoding="utf-8")
+            for d in store.register_documents(n, folder):
+                store.parse_document(d)
+            self.assertEqual(Requirement.objects.count(), 2)
+            orig.unlink()  # 보안 프로그램이 원본을 지운 경우
+            for d in store.register_documents(n, folder):
+                store.parse_document(d)
+            self.assertEqual(Document.objects.count(), 1)
+            self.assertEqual(Requirement.objects.count(), 2)
 
 
 class AdminPagesTests(TestCase):

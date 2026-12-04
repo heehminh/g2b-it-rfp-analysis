@@ -151,7 +151,7 @@ def refresh_project(p: Project) -> None:
 DOC_KIND = [
     (re.compile(r"제안요청서"), Document.Kind.RFP),
     (re.compile(r"과업지시서|과업내용서|용역설계서"), Document.Kind.SPEC),
-    (re.compile(r"공고문|입찰공고|재공고문"), Document.Kind.NOTICE),
+    (re.compile(r"공고문|공고서|입찰공고|재공고문"), Document.Kind.NOTICE),
 ]
 
 
@@ -174,8 +174,11 @@ def register_documents(n: Notice, folder: Path, rfp_name: str = "") -> list[Docu
     stems = {f.stem for f in originals}
     # 원본이 다시 생기면 텍스트만으로 등록했던 문서는 지움 (요구사항 중복 방지)
     Document.objects.filter(notice=n, path="", file_name__in=stems).delete()
-    text_only = sorted(t for t in (folder / "텍스트").glob("*.txt") if t.stem not in stems)
-    docs = []
+    # 이미 원본으로 등록된 문서는 원본이 나중에 지워져도(보안 프로그램 등) 그 행을 그대로 쓴다
+    registered = {Path(d.file_name).stem: d for d in Document.objects.filter(notice=n).exclude(path="")}
+    text_only = sorted(t for t in (folder / "텍스트").glob("*.txt")
+                       if t.stem not in stems and t.stem not in registered)
+    docs = [d for s, d in registered.items() if s not in stems]
     for f in originals + text_only:
         is_text_only = f in text_only
         txt = f if is_text_only else folder / "텍스트" / (f.stem + ".txt")

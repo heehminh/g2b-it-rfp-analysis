@@ -61,6 +61,8 @@ class Command(BaseCommand):
         if not source:
             raise CommandError(f"알 수 없는 출처: {r['출처']}")
         folder = settings.RFP_DIR / r["폴더"].replace("\\", "/")
+        if not folder.is_dir():
+            raise CommandError(f"폴더가 없습니다: {r['폴더']} (목록 CSV의 폴더 열 확인)")
         meta_path = folder / "meta.json"
         raw = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
 
