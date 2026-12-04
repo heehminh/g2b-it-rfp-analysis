@@ -112,7 +112,7 @@
     function ready() { return el.name.value.trim() !== ""; }
     function inputKey() { return INPUTS.map(function (k) { return el[k].value.trim(); }).join("\u0001"); }
 
-    function request(force) {
+    function request(force, initial) {
       clearTimeout(pauseTimer);
       if (!ready()) return;
       var key = inputKey();
@@ -125,7 +125,7 @@
       status.textContent = "자동 완성 중…";
       fetch(url, {method: "POST", body: body, credentials: "same-origin", headers: {"X-CSRFToken": csrf}})
         .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-        .then(function (d) { if (my === seq) apply(d); })
+        .then(function (d) { if (my === seq) apply(d, initial); })
         .catch(function () {
           if (my !== seq) return;
           lastKey = "";
@@ -133,7 +133,7 @@
         });
     }
 
-    function apply(d) {
+    function apply(d, initial) {
       typer.flush();  // 이전 결과를 치는 중이면 먼저 끝냄
       var filled = false, detailText = el.detail.value, note = null;
       ["definition", "output"].forEach(function (f) {
@@ -158,8 +158,9 @@
         } else if (auto.detail) {  // 새 결과가 비었으면 이전 자동 값은 지움
           el.detail.value = ""; markAuto("detail", false); detailText = "";
         }
-      } else if (conv && conv !== lastConverted) {
+      } else if (conv && conv !== lastConverted && !initial) {
         // 직접 쓰거나 체크해 넣은 세부내용: 이전 변환 문장을 바꾸거나, 처음이면 맨 앞에 넣음
+        // (화면을 열 때는 넣지 않음: 저장된 세부내용을 사람이 고쳤을 수 있으므로)
         var v = el.detail.value;
         if (lastConverted && v.indexOf(lastConverted) >= 0) v = v.replace(lastConverted, conv);
         else if (v.indexOf(conv) < 0) v = conv + "\n" + v;
@@ -268,7 +269,7 @@
     });
 
     if (ready()) {
-      request(false);  // 이미 저장한 요구사항: 빈 칸을 채우고 세부내용 후보를 보여 줌
+      request(false, true);  // 이미 저장한 요구사항: 빈 칸만 채우고 세부내용 후보를 보여 줌
     } else {
       bar.hidden = false; skipBtn.hidden = true; againBtn.hidden = true;
       status.textContent = "필수값(분류, 이름)을 넣으면 정의·산출정보·세부내용을 자동으로 채웁니다.";
