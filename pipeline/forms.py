@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from django import forms
+from django.contrib.auth.forms import UserCreationForm
 from django.conf import settings
 
 from .models import Draft, DraftItem, ReqCategory, Source
@@ -84,3 +85,15 @@ class DraftItemForm(forms.ModelForm):
         labels = {"detail": "세부내용 (최종, 비워 두면 자동 변환 문장 사용)"}
 
     category = forms.ChoiceField(label="분류", choices=ReqCategory.choices)
+
+
+class SignupForm(UserCreationForm):
+    """가입 신청: 관리자가 승인(활성)해야 로그인할 수 있음"""
+    class Meta(UserCreationForm.Meta):
+        fields = ("username", "first_name")
+        labels = {"first_name": "이름·부서"}
+        help_texts = {"first_name": "관리자가 가입을 승인할 때 확인합니다"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["first_name"].required = True

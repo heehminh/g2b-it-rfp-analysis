@@ -4,6 +4,7 @@ python manage.py test pipeline
 실제 제안요청서 없이 동작하는 최소 테스트 (요구사항 표 양식, 사업 묶기, 중복 없는 적재)
 """
 from datetime import date
+from pathlib import Path
 
 from django.test import TestCase
 
@@ -146,7 +147,8 @@ HWPX_ROWS = [
 ]
 
 
-class StaffViewTests(TestCase):
+class StaffMixin:
+    """로그인한 직원 + 임시 RFP 폴더"""
     def setUp(self):
         import tempfile
         from pathlib import Path
@@ -167,6 +169,8 @@ class StaffViewTests(TestCase):
         post.update(extra)
         return self.client.post("/upload/", post)
 
+
+class StaffViewTests(StaffMixin, TestCase):
     def test_anonymous_redirected_to_login(self):
         self.client.logout()
         for url in ("/", "/search/", "/projects/", "/upload/", "/drafts/", "/drafts/new/"):
@@ -288,3 +292,49 @@ class DraftingRuleTests(TestCase):
         w = lint(it, ["OO공사"])
         self.assertTrue(any("신속한" in x for x in w))
         self.assertTrue(any("OO공사" in x for x in w))
+
+
+class UploadNamingTests(StaffMixin, TestCase):
+    def test_reupload_after_original_deleted(self):
+        self.upload(name="제안요청서.hwpx", notice_no="R26BK00000055")
+        d = Document.objects.get()
+        orig = Path(d.path)
+        (orig if orig.is_absolute() else store.settings.BASE_DIR / orig).unlink()  # 보안 프로그램이 지운 경우
+        rows = [r[:] for r in HWPX_ROWS]
+        rows[0][5] = "예산 편성(수정)"
+        r = self.upload(name="제안요청서.hwpx", data=make_hwpx(rows), notice_no="R26BK00000055")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(Document.objects.count(), 2)
+        self.assertEqual(len(set(Document.objects.values_list("file_name", flat=True))), 2)
+
+    def test_upload_to_collected_notice_with_same_name(self):
+        import tempfile
+        it = {"bidNtceNo": "R26BK00000088", "bidNtceOrd": "000", "bidNtceNm": "OO 업무포털 구축",
+              "ntceInsttNm": "OO기관", "dminsttNm": "OO기관", "bidNtceDt": "2026-11-01 09:00:00"}
+        n, _ = store.upsert_notice(Source.G2B_BID, store.g2b_fields(Source.G2B_BID, it), it)
+        store.assign_project(n)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "원본").mkdir(); (folder / "텍스트").mkdir()
+            (folder / "원본" / "01_제안요청서.hwpx").write_bytes(b"collected")
+            (folder / "텍스트" / "01_제안요청서.txt").write_text(LAYOUT_A, encoding="utf-8")
+            store.register_documents(n, folder)
+        r = self.upload(name="제안요청서.hwpx", notice_no="R26BK00000088")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(Notice.objects.count(), 1)
+        self.assertEqual(Document.objects.count(), 2)
+
+
+class SignupTests(TestCase):
+    def test_signup_needs_approval(self):
+        from django.contrib.auth.models import User
+        self.assertEqual(self.client.get("/accounts/signup/").status_code, 200)
+        r = self.client.post("/accounts/signup/", {"username": "newbie", "first_name": "홍길동 정보화팀",
+                                                   "password1": "Rfp-test-2026!x", "password2": "Rfp-test-2026!x"})
+        self.assertEqual(r.status_code, 200)
+        u = User.objects.get(username="newbie")
+        self.assertFalse(u.is_active)
+        self.assertFalse(self.client.login(username="newbie", password="Rfp-test-2026!x"))
+        u.is_active = True
+        u.save()
+        self.assertTrue(self.client.login(username="newbie", password="Rfp-test-2026!x"))

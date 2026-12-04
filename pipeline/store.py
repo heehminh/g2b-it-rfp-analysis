@@ -318,10 +318,18 @@ def register_upload(*, title: str, org: str, demand_org: str = "", posted: date 
         f"{notice.posted:%Y%m%d}_{normalize_org(notice.demand_org or notice.org)}_{notice.title}")[:120]
     (folder / "원본").mkdir(parents=True, exist_ok=True)
     (folder / "텍스트").mkdir(parents=True, exist_ok=True)
-    start = len(list((folder / "원본").glob("*")))
-    for i, (name, data, digest) in enumerate(new_files, start + 1):
-        fname = f"{i:02d}_{safe_name(name)}"
-        orig = folder / "원본" / fname
+    # 번호는 DB 기준으로 매김: 원본이 지워졌거나 수집된 첨부와 이름이 같아도 겹치지 않게
+    taken = set(notice.documents.values_list("file_name", flat=True))
+    i = max((int(m.group(1)) for n in taken if (m := re.match(r"(\d+)_", n))), default=0)
+    for name, data, digest in new_files:
+        while True:
+            i += 1
+            fname = f"{i:02d}_{safe_name(name)}"
+            orig = folder / "원본" / fname
+            txt = folder / "텍스트" / (orig.stem + ".txt")
+            if fname not in taken and not orig.exists() and not txt.exists():
+                break
+        taken.add(fname)
         orig.write_bytes(data)
         try:
             text = extract_file(orig)
@@ -329,7 +337,6 @@ def register_upload(*, title: str, org: str, demand_org: str = "", posted: date 
             text, err = None, f"추출 실패: {e.__class__.__name__}"
         else:
             err = "" if text is not None else "지원하지 않는 형식"
-        txt = folder / "텍스트" / (orig.stem + ".txt")
         if text:
             txt.write_text(text, encoding="utf-8")
         kind = Document.Kind.RFP if name in rfp_names else doc_kind(name)

@@ -1,6 +1,7 @@
 {% extends "pipeline/base.html" %}
 {% block content %}
 <h1>정보화사업 동향 · 제안요청서</h1>
+{% if pending %}<ul class="messages"><li>승인 대기 중인 가입 신청 {{ pending }}건 · <a href="{% url 'admin:auth_user_changelist' %}?is_active__exact=0">관리자 화면에서 승인</a></li></ul>{% endif %}
 <div class="cards">{% for k, v in counts.items %}<div class="card">{{ k }}<b>{{ v }}</b></div>{% endfor %}</div>
 <form class="inline" method="get" action="{% url 'pipeline:search' %}" style="margin-top:18px">
   <input type="search" name="q" placeholder="요구사항 검색 (예: 전자결재, 예산 편성)">

@@ -11,6 +11,7 @@ import re
 from urllib.parse import quote
 
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import transaction
@@ -22,7 +23,7 @@ from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
 from . import drafting, store
-from .forms import DraftForm, DraftItemForm, SearchForm, UploadForm
+from .forms import DraftForm, DraftItemForm, SearchForm, SignupForm, UploadForm
 from .models import Document, Draft, DraftItem, Notice, Project, Requirement
 
 
@@ -45,6 +46,21 @@ def snippet(text: str, terms: list[str], width: int = 90) -> str:
     return highlight(("…" if start else "") + part + "…", terms)
 
 
+# ---------------------------------------------------------------- 가입 신청
+
+def signup(request):
+    """가입 신청 → 비활성 계정. 관리자가 관리자 화면에서 '활성'을 켜야 로그인 가능"""
+    if request.user.is_authenticated:
+        return redirect("pipeline:home")
+    form = SignupForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        user = form.save(commit=False)
+        user.is_active = False
+        user.save()
+        return render(request, "registration/signup_done.html", {"username": user.username})
+    return render(request, "registration/signup.html", {"form": form})
+
+
 # ---------------------------------------------------------------- 홈·검색
 
 @login_required
@@ -56,6 +72,8 @@ def home(request):
         },
         "recent": Project.objects.order_by("-first_seen")[:8],
         "my_drafts": Draft.objects.filter(owner=request.user)[:5],
+        "pending": (get_user_model().objects.filter(is_active=False, last_login__isnull=True).count()
+                    if request.user.is_staff else 0),
     }
     return render(request, "pipeline/home.html", ctx)
 

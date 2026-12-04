@@ -1,0 +1,7 @@
+{% extends "pipeline/base.html" %}
+{% block title %}가입 신청 완료{% endblock %}
+{% block content %}
+<h1>가입 신청을 받았습니다</h1>
+<p><b>{{ username }}</b> 계정은 관리자가 승인한 뒤 로그인할 수 있습니다.</p>
+<p><a href="{% url 'login' %}">로그인 화면으로</a></p>
+{% endblock %}

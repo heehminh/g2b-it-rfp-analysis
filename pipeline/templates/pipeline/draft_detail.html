@@ -50,8 +50,7 @@ document.getElementById("copy").addEventListener("click", function () {
   src.querySelectorAll("td").forEach(function (td) {
     td.style.border = "1px solid #000"; td.style.padding = "4px 6px"; td.style.verticalAlign = "top";
     if (td.classList.contains("label")) { td.style.background = "#eef2f7"; td.style.fontWeight = "bold"; }
-    if (td.classList.contains("pre")) { td.innerHTML = td.innerHTML.replace(/
-/g, "<br>"); }
+    if (td.classList.contains("pre")) { td.innerHTML = td.innerHTML.replace(/\r?\n/g, "<br>"); }
   });
   var html = src.innerHTML, done = function () { document.getElementById("copied").textContent = "복사했습니다."; };
   if (navigator.clipboard && window.ClipboardItem) {
