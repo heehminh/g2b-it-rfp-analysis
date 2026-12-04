@@ -27,7 +27,7 @@ FIELD = {
 DETAIL = re.compile(r"세부\s*내용")
 ROW_SPLIT_C = re.compile(r"^요구사항\s*분류\s+(.+)\n요구사항\s*고유번호\s+([A-Z]{2,4}-\d{3})", re.M)
 PAGE_MARK = re.compile(r"^=== \[p\.\d+\] ===$|^- \d+ -$", re.M)
-BULLET = re.compile(r"❍|○|■|◦|•")
+BULLET = re.compile(r"❍|○|■|◦|•|￮|◯")  # ￮(U+FFEE 반각 흰 동그라미), ◯
 ROMAN = "Ⅰ|Ⅱ|Ⅲ|Ⅳ|Ⅴ|Ⅵ|Ⅶ|Ⅷ|Ⅸ|Ⅹ"
 
 COLUMNS = ["요구사항ID", "분류", "명칭", "정의", "세부항목수", "세부내용", "산출정보"]

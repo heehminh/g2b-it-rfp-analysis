@@ -13,6 +13,7 @@
   <a href="{% url 'pipeline:project_list' %}">사업 목록</a>
   <a href="{% url 'pipeline:upload' %}">제안요청서 등록</a>
   <a href="{% url 'pipeline:draft_list' %}">초안 작성</a>
+  <a href="{% url 'pipeline:convert' %}">말투 변환</a>
   <span class="right">
     {% if user.is_staff %}<a href="{% url 'admin:index' %}">관리자</a>{% endif %}
     <span>{{ user.get_username }}</span>

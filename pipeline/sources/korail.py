@@ -16,7 +16,7 @@ from .http import download, fetch
 
 BASE = "https://ebid.korail.com"
 XHR = {"X-Requested-With": "XMLHttpRequest"}
-DELAY = 0.5
+DELAY = 1.0
 
 
 class EbidError(RuntimeError):
@@ -35,6 +35,28 @@ def rfc(func: str, params: dict) -> dict:
 def bid_detail(bidinv: str, stnum: str = "00") -> dict:
     """용역 입찰공고 상세"""
     return rfc("ZMME_EBID_INFO_0010F", {"I_ZBIDINV": bidinv, "I_ZESTNUMM": stnum, "I_LIFNR": ""})
+
+
+def rfp_list(begin: str, end: str) -> list[dict]:
+    """사전공개 > 제안요청서 목록 (접수일자 YYYYMMDD~YYYYMMDD, 화면 기준 최대 90일)"""
+    d = rfc("ZMME_EBID_INFO_0004", {"I_POART": "3", "I_DOKNR": "", "I_PERNM": "", "I_PRDNM": "",
+                                     "I_DAT_FR": begin, "I_DAT_TO": end})
+    check(d)
+    return d.get("ET_ZSMMM1007") or []
+
+
+# 담당자 이름·전화 등 개인정보 필드: 저장하기 전에 뺀다
+PERSONAL_KEYS = {"pernm", "pernm2", "prtel", "prtel2", "persno", "persno2",
+                 "zzname", "zzemail", "zztelno", "zzpernr", "zzpernr_t"}
+
+
+def sanitize(obj):
+    """응답에서 개인정보 필드를 뺀 사본"""
+    if isinstance(obj, dict):
+        return {k: sanitize(v) for k, v in obj.items() if k.lower() not in PERSONAL_KEYS}
+    if isinstance(obj, list):
+        return [sanitize(x) for x in obj]
+    return obj
 
 
 def prespec_detail(doknr: str) -> dict:

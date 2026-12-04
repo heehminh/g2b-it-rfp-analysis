@@ -1,15 +1,20 @@
 """
 제안요청서 초안 작성 도우미 (규칙 기반, 외부 AI 없이 동작)
 
-- 입력 양식(짧은 구절)을 제안요청서 문체("~하여야 함")로 바꾼 '제안 문장'을 만든다.
-  사람이 고친 최종 세부내용은 따로 저장한다 (DraftItem.detail).
-- 규칙에 맞지 않는 구절은 억지로 바꾸지 않고 그대로 둔다.
-- 점검: 측정할 수 없는 표현, 다른 기관 이름
-- 나중에 기관이 승인한 내부 AI가 생기면 suggest_detail 만 바꾸면 된다.
+1. 말로 쓴 문장 정리 (normalize): "결재 올리면 폰으로 알림 가게 해줘" → "결재 상신 시 모바일로 알림 발송"
+2. 제안요청서 문장 (to_sentence): → "결재 상신 시 모바일로 알림을 발송하여야 함"
+3. 문체 기준 적용 (styled): 참고 제안요청서의 끝맺음·글머리·자기 지칭·단어 선택 (style.Profile)
+4. 비슷한 실제 문장 (style.similar): 참고 제안요청서에서 가장 비슷한 문장을 함께 보여 줌
+
+- 규칙에 맞지 않는 구절은 억지로 바꾸지 않고 그대로 둔 뒤 알려 준다.
+- 사람이 고친 최종 세부내용은 따로 저장한다 (DraftItem.detail).
+- 나중에 기관이 승인한 내부 AI가 생기면 convert 만 바꾸면 된다.
 """
 import re
 
 from django.conf import settings
+
+from . import style
 
 # ---------------------------------------------------------------- 조사
 
@@ -45,65 +50,319 @@ def josa(word: str, with_batchim: str, without: str) -> str:
     return word + (with_batchim if has_batchim(word) else without)
 
 
-# ---------------------------------------------------------------- 문장 변환
+def _drop_rieul(syllable: str) -> str:
+    """'볼' → '보', '올릴' → '올리' (받침 ㄹ 제거). ㄹ 받침이 아니면 그대로"""
+    code = ord(syllable) - HANGUL_START
+    if 0 <= code <= HANGUL_END - HANGUL_START and code % 28 == 8:
+        return chr(ord(syllable) - 8)
+    return syllable
 
-SENTENCE_END = re.compile(r"(함|음|됨|임|있음|없음|다|요)\s*\.?$")
+
+# ---------------------------------------------------------------- 1. 말로 쓴 문장 정리
+
+# 말 단위 나누기: 줄바꿈, 문장부호, '그리고/또한', 동사 뒤 '~고 ', '~며 '
+UNIT_SPLIT = re.compile(r"\n+|(?<=[.!?])\s+|\s+(?:그리고|또한|또)\s+|(?<=[하되돼주있없][고며]),?\s+")
+
+# 문장 끝의 바람·요청 표현 (반복해서 떼어 냄)
+TRAIL = re.compile(r"\s*(?:좋겠\S*|바람|바랍니다|원함|원해\S*|부탁\S*|합니다|해요|해|함|됨|필요\S*|고\s*싶\S*)$")
+
+# 구어 표현 → 제안요청서 표현 (동사는 '~하' 형태로 남겨 뒤 규칙이 처리)
+PHRASES = [
+    (r"로그인\s?한\s?번(?:으로|에|만으로)", "통합인증(SSO)으로"),
+    (r"한\s?번에", "일괄"),
+    (r"(?:핸드폰|휴대폰|휴대전화|스마트폰|(?<![가-힣])폰)(?=으로|에서|에|을|이|도|\s|$)", "모바일"),
+    (r"모바일으로", "모바일로"),
+    (r"결재\s?(?:를\s?)?올리", "결재 상신하"),
+    (r"결재\s?(?:를\s?)?올려", "결재 상신해"),
+    (r"미리\s?볼", "미리보기할"),
+    (r"미리\s?봐", "미리보기해"),
+    (r"미리\s?보(?=[게고면며])", "미리보기하"),
+    (r"알림(?:이)?\s?(?:가|오)(?=게|도록|야|고|면|$)", "알림 발송하"),
+    (r"알림(?:이)?\s?(?:갔|왔)", "알림 발송했"),
+    (r"알림(?:이)?\s?(?:가야|와야)", "알림 발송해야"),
+    (r"에게\s?알림$", "에게 알림 발송"),
+]
+PHRASES = [(re.compile(a), b) for a, b in PHRASES]
+
+# 고유어 동사 어간 → 한자어 (뒤에 '하'를 붙여 쓰는 말)
+VERB_MAP = {
+    "보내": "발송", "보여주": "표출", "보여": "표출", "띄우": "표출", "띄워": "표출", "바꾸": "변경", "바꿔": "변경",
+    "고치": "수정", "고쳐": "수정", "지우": "삭제", "지워": "삭제", "없애": "삭제", "찾": "검색", "찾아": "검색",
+    "올리": "등록", "올려": "등록", "내려받": "다운로드", "다운받": "다운로드", "뽑": "출력", "뽑아": "출력",
+    "합치": "통합", "합쳐": "통합", "나누": "분리", "나눠": "분리", "알려주": "통보", "알려": "통보", "알리": "통보",
+    "만들": "생성", "만들어": "생성", "넣": "입력", "넣어": "입력", "막": "차단", "막아": "차단",
+    "모으": "취합", "모아": "취합", "남기": "기록", "남겨": "기록", "쌓": "축적", "쌓아": "축적",
+    "보": "조회", "봐": "조회", "고르": "선택", "골라": "선택", "정하": "지정", "정해": "지정",
+    "옮기": "이관", "옮겨": "이관", "가져오": "연계", "가져와": "연계", "불러오": "조회", "불러와": "조회",
+    "받": "수신", "받아": "수신", "누르": "선택", "눌러": "선택", "확인하": "확인",
+}
+AUX = re.compile(r"(?:주세요|줘요|줘|주고|줬으면|주었으면|주면|주기)$")  # 보내줘 → 보내
+ENDINGS = [  # 마지막 낱말의 어미 → 어간
+    ("했으면", "하"), ("하였으면", "하"), ("됐으면", "되"), ("되었으면", "되"), ("있었으면", "있"), ("있으면", "있"),
+    ("해야함", "하"), ("해야", "하"), ("하여야", "하"), ("돼야", "되"), ("되어야", "되"),
+    ("하도록", "하"), ("되도록", "되"), ("하게", "하"), ("되게", "되"),
+    ("하고", "하"), ("되고", "되"), ("하며", "하"), ("되며", "되"), ("하기", "하"), ("되기", "되"),
+    ("있도록", "있"), ("있어야", "있"), ("있게", "있"), ("있음", "있"), ("있어", "있"), ("있고", "있"),
+    ("해", "하"), ("돼", "되"), ("함", "하"), ("됨", "되"),
+]
+UI_NOUNS = ("화면", "메뉴", "페이지", "대시보드", "보고서", "팝업", "버튼", "양식", "목록", "게시판")
+NEGATION = re.compile(r"(?:^|\s)(?:못|안)\s|지\s?(?:않|못|말)|(?:않|없|말)(?:게|도록)")
+FORMAL_END = re.compile(r"((하여야|되어야|해야|어야|여야)\s?(함|한다)|[할될]\s?것|있음|없음|됨|임|함)\.?$")
+VAGUE_COLLOQUIAL = ("빨리", "빠르게", "쉽게", "편하게", "편리하게", "알아서", "깔끔하게", "예쁘게")
+
+
+def split_units(text: str) -> list[str]:
+    units = []
+    for u in UNIT_SPLIT.split(text or ""):
+        u = re.sub(r"\s+", " ", u or "").strip().lstrip("-·•○◦❍■￮ ").rstrip(".!?, ")
+        if u:
+            units.append(u)
+    return units
+
+
+def _noun_verb(stem: str) -> str | None:
+    """어간 → 명사형 동사 ('조회하' → '조회', '보내' → '발송'). 모르면 None"""
+    if stem in VERB_MAP:
+        return VERB_MAP[stem]
+    if len(stem) >= 2 and stem[-1] in "하되" and re.fullmatch(r"[가-힣A-Za-z0-9()]+", stem[:-1]):
+        return stem[:-1]
+    return None
+
+
+def normalize(unit: str) -> tuple[str, str, bool]:
+    """말 한 단위 → (구절, 방식, 정리 여부). 방식: 'can'(~할 수 있어야) / 'must' / 'provide' / 'phrase'(이미 구절)"""
+    if FORMAL_END.search(unit):
+        return unit, "phrase", False
+    if NEGATION.search(unit):  # '못 보게', '안 되게' 같은 부정은 규칙으로 바꾸지 않음
+        return unit, "skip", False
+    t = unit
+    for pat, rep in PHRASES:
+        t = pat.sub(rep, t)
+    prev = None
+    while prev != t:  # 끝의 '좋겠어', '필요해', '해 주세요' 등을 반복해서 뗌
+        prev = t
+        t = TRAIL.sub("", t).strip()
+    if not t:
+        return unit, "phrase", False
+    words = t.split(" ")
+
+    # 문장 중간의 조건: '등록하면' → '등록 시', '올리면' → '등록 시'
+    for i, w in enumerate(words[:-1]):
+        m = re.fullmatch(r"(.+?)(하면|되면|으면|면)", w)
+        if m and m.group(1) not in ("", "어떻"):
+            nv = m.group(1) if m.group(2) in ("하면", "되면") else _noun_verb(m.group(1))
+            if nv:
+                words[i] = f"{nv} 시"
+    # 꾸밈말: '보여주는 화면' → '표출하는 화면'
+    for i, w in enumerate(words[:-1]):
+        m = re.fullmatch(r"(.+?)(는|ㄴ)", w)
+        if m and m.group(1) in VERB_MAP:
+            words[i] = VERB_MAP[m.group(1)] + "하는"
+            if i and not re.search(r"(을|를|이|가|은|는|의|에|로|와|과)$", words[i - 1]):
+                words[i - 1] = josa(words[i - 1], "을", "를")
+
+    last = AUX.sub("", words[-1]) or words[-1]
+    if last != words[-1] and last.endswith(("해", "돼")):  # 해줘 → 하, 연동돼줘 → 연동되
+        last = last[:-1] + ("하" if last.endswith("해") else "되")
+    # '연동돼야 하(고)' 처럼 '~야' 뒤의 '하'는 뗌
+    if last in ("하", "해", "되", "돼", "하고", "되고", "하며") and len(words) >= 2 and words[-2].endswith("야"):
+        words = words[:-1]
+        last = words[-1]
+    # '가게 해줘' 처럼 '하'만 남으면 앞 낱말의 '~게/~도록'을 뗌
+    if last == "하" and len(words) >= 2 and re.search(r"(게|도록)$", words[-2]):
+        words = words[:-1]
+        last = re.sub(r"(게|도록)$", "", words[-1])
+    for end, stem in ENDINGS:
+        if last.endswith(end) and len(last) > len(end) - (1 if stem in ("하", "되", "있") else 0):
+            last = last[: len(last) - len(end)] + stem
+            break
+    else:
+        last = re.sub(r"(게|도록)$", "", last)
+        if last.endswith("야") and _noun_verb(last[:-1]):  # 가져와야 → 가져와
+            last = last[:-1]
+    words[-1] = last
+
+    # '~할 수 있' → 할 수 있어야 (can)
+    if len(words) >= 3 and words[-1] == "있" and words[-2] == "수":
+        verb = words[-3]
+        stem = verb[:-1] if verb.endswith("을") else verb[:-1] + _drop_rieul(verb[-1])
+        nv = _noun_verb(stem)
+        if not nv:
+            return unit, "phrase", False
+        core = " ".join(words[:-3] + [nv])
+        return _clean_core(core), "can", True
+
+    nv = _noun_verb(words[-1])
+    if nv:
+        words[-1] = nv
+        return _clean_core(" ".join(words)), "must", True
+    if words[-1] in UI_NOUNS or words[-1].endswith(UI_NOUNS):
+        return _clean_core(" ".join(words)), "provide", True
+    # 끝이 명사형 동사(연동이, 조회가 등) → 조사 떼고 구절로
+    m = re.fullmatch(r"(.+?)(이|가)", words[-1])
+    if m and m.group(1).endswith(style_verbs()):
+        words[-1] = m.group(1)
+        return _clean_core(" ".join(words)), "must", True
+    t = " ".join(words)
+    return t, "phrase", t != unit
+
+
+def _clean_core(core: str) -> str:
+    """'랑/이랑' → '와/과', 보조사 '도' 떼기"""
+    core = re.sub(r"(\S+?)(?:이랑|랑)(?=\s)", lambda m: josa(m.group(1), "과", "와"), core)
+    core = re.sub(r"(\S{2,}?)도(?=\s)", lambda m: m.group(1) if m.group(0) not in KEEP_DO else m.group(0), core)
+    return re.sub(r"\s+", " ", core).strip()
+
+
+KEEP_DO = {"온도", "속도", "제도", "용도", "한도", "정도", "강도", "빈도", "난이도", "만족도", "혼잡도", "정확도",
+           "신뢰도", "중요도", "진척도", "기여도", "인지도", "밀도", "각도", "습도", "고도", "지도", "시도", "선도", "적합도"}
+
+
+# ---------------------------------------------------------------- 2. 제안요청서 문장
+
+SENTENCE_END = re.compile(r"(함|음|됨|임|있음|없음|다|요|것)\s*\.?$")
 CLAUSE_HINT = re.compile(r"(하면|되면|하고|하여|해서|하는|되는|한다|된다|할 때|시에)(\s|$)")
 VERBS = (
     "제공", "지원", "관리", "조회", "등록", "수정", "삭제", "연계", "구현", "구축", "처리", "출력",
     "생성", "저장", "검색", "발송", "승인", "반려", "지정", "설정", "변환", "통합", "자동화", "분석",
     "표시", "확인", "암호화", "백업", "복구", "이관", "점검", "기록", "통제", "인증", "배포", "전송", "연동",
+    "표출", "변경", "통보", "차단", "취합", "축적", "선택", "수신", "입력", "다운로드", "분리", "상신", "적용",
+    "보관", "공유", "제한", "갱신", "동기화", "예약", "작성", "첨부", "업로드", "인쇄", "정렬", "집계", "산출",
+    "계산", "검증", "모니터링", "발급", "신청", "회수", "열람", "배정", "추출", "개선",
 )
 VERB_TAIL = re.compile(r"^(?P<obj>.+?)\s+(?P<verb>" + "|".join(VERBS) + r")$")
 POSSIBLE_TAIL = re.compile(r"^(?P<subj>.+?)\s*가능$")
+# 이미 조사가 붙어 있으면 새로 붙이지 않음 ('로' 로 끝나는 명사는 예외)
+CLAUSE_END = re.compile(r"(게|도록|며|면서|[하되있없]고|[하되]여서|해서)$")  # '못 하게', '조회하고' 등
+VERBAL_END = re.compile(r"(게|도록|며|요|줘|해)$")
+PARTICLE_END = re.compile(r"(을|를|이|가|은|는|와|과|에|에서|에게|으로|로|의|부터|까지)$")
+RO_NOUNS = {"경로", "도로", "통로", "회로", "선로", "진로", "항로", "철로", "수로", "대로", "기로"}
 
 
-def to_sentence(phrase: str) -> tuple[str, bool]:
-    """짧은 구절 → 제안요청서 문장. (문장, 규칙 적용 여부)"""
-    p = re.sub(r"\s+", " ", phrase or "").strip().lstrip("-·•○◦❍■ ").rstrip(".")
+def style_verbs() -> tuple:
+    return VERBS
+
+
+def _has_particle(obj: str) -> bool:
+    last = obj.split(" ")[-1]
+    if last in RO_NOUNS:
+        return False
+    return bool(PARTICLE_END.search(last)) and len(last) >= 2
+
+
+def _with(obj: str, verb: str) -> str:
+    """대상 + 동사에 맞는 조사"""
+    if verb in ("연계", "연동", "통합"):
+        if _has_particle(obj) and not re.search(r"(와|과)$", obj):
+            return obj  # 'ERP에서 연계' 처럼 다른 조사가 있으면 그대로
+        base = re.sub(r"(와|과|하고)$", "", obj)
+        return josa(base, "과", "와") if verb != "통합" or base != obj else josa(base, "을", "를")
+    if _has_particle(obj):
+        return obj
+    return josa(obj, "을", "를")
+
+
+def to_sentence(phrase: str, mode: str = "phrase") -> tuple[str, bool]:
+    """구절 → 제안요청서 문장 ('~하여야 함' 기준형). (문장, 규칙 적용 여부)"""
+    p = re.sub(r"\s+", " ", phrase or "").strip().lstrip("-·•○◦❍■￮ ").rstrip(".")
     if not p:
         return "", False
-    if SENTENCE_END.search(p) or CLAUSE_HINT.search(p):
-        return p, False  # 이미 문장이거나 절이 섞여 있으면 그대로
+    if mode == "skip" or (mode == "phrase" and (SENTENCE_END.search(p) or CLAUSE_HINT.search(p)
+                                                 or VERBAL_END.search(p))):
+        return p, False  # 이미 문장이거나 절·말끝이 남아 있으면 그대로
     # 끝에 붙은 괄호 설명은 대상 뒤로 옮김: "미리보기 가능 (20MB 이하)" → "미리보기(20MB 이하)가 가능하여야 함"
     paren = ""
     m = re.match(r"^(.*?)\s*(\([^()]*\))$", p)
     if m and m.group(1):
         p, paren = m.group(1), m.group(2)
-    m = POSSIBLE_TAIL.match(p)
-    if m:
-        return f"{josa(m['subj'] + paren, '이', '가')} 가능하여야 함", True
+    if mode == "provide":
+        return f"{josa(p + paren, '을', '를')} 제공하여야 함", True
     m = VERB_TAIL.match(p)
+    if mode == "can":
+        if m and m["verb"] not in ("제공",):
+            return f"{_with(m['obj'] + paren, m['verb'])} {m['verb']}할 수 있어야 함", True
+        return f"{josa(p + paren, '이', '가')} 가능하여야 함", True
+    if CLAUSE_END.search((m["obj"] if m else p).split(" ")[-1]):
+        return phrase.strip(), False  # 앞부분이 절이면 억지로 바꾸지 않음
+    m2 = POSSIBLE_TAIL.match(p)
+    if m2:
+        return f"{josa(m2['subj'] + paren, '이', '가')} 가능하여야 함", True
     if m:
-        if m["verb"] in ("연계", "연동"):
-            return f"{josa(m['obj'] + paren, '과', '와')} {m['verb']}하여야 함", True
-        return f"{josa(m['obj'] + paren, '을', '를')} {m['verb']}하여야 함", True
+        return f"{_with(m['obj'] + paren, m['verb'])} {m['verb']}하여야 함", True
     if p.endswith("기능"):
         return f"{josa(p + paren, '을', '를')} 제공하여야 함", True
     return f"{p}{paren} 기능을 제공하여야 함", True
 
 
-def _lines(text: str) -> list[str]:
-    return [x for x in (re.sub(r"\s+", " ", l).strip() for l in (text or "").splitlines()) if x]
+# ---------------------------------------------------------------- 3. 문체 기준 적용
+
+def styled(sentence: str, profile: "style.Profile") -> str:
+    """기준형('~하여야 함') 문장 → 참고 문서의 끝맺음·단어·자기 지칭"""
+    s = sentence
+    for a, b in profile.prefer.items():
+        s = re.sub(a + r"(?=하여야|할 수|와|과|을|를|\s|$)", b, s)
+        s = re.sub(r"(\S+)(와|과) " + b, lambda m: f"{josa(m.group(1), '과', '와')} {b}", s)
+    if profile.self_term != "발주기관":
+        s = s.replace("발주기관", profile.self_term)
+    e = profile.ending
+    if e == "해야 함":
+        s = re.sub(r"하여야 함$", "해야 함", s)
+    elif e == "할 것":
+        s = re.sub(r"할 수 있어야 함$", "할 수 있을 것", s)
+        s = re.sub(r"하여야 함$", "할 것", s)
+    elif e == "하여야 한다":
+        s = re.sub(r"하여야 함$", "하여야 한다", s)
+        s = re.sub(r"있어야 함$", "있어야 한다", s)
+    elif e == "명사형":
+        s = re.sub(r"^(.*?)\s?(을|를|이|가|와|과) (\S+?)하여야 함$", r"\1 \3", s)
+        s = re.sub(r"^(.*?)(을|를) (\S+?)할 수 있어야 함$", r"\1 \3 가능", s)
+        s = re.sub(r"^(.*?)(\S+?)할 수 있어야 함$", r"\1\2 가능", s)
+        s = re.sub(r"하여야 함$", "", s).strip()
+        s = re.sub(r"(\S+) 기능 제공$", r"\1 기능 제공", s)
+    return s
 
 
-def suggest_detail(item) -> tuple[str, list[str]]:
-    """입력 양식 → 세부내용 제안 문장 (○ 글머리). (본문, 그대로 둔 구절 목록)"""
-    out, untouched = [], []
-    for line in _lines(item.actions) + _lines(item.constraints):
-        sentence, ok = to_sentence(line)
-        if sentence:
-            out.append(sentence)
-            if not ok:
-                untouched.append(line)
+# ---------------------------------------------------------------- 4. 묶어서 변환
+
+def convert(text: str, profile: "style.Profile | None" = None, with_similar: bool = False) -> list[dict]:
+    """여러 줄의 말·구절 → [{원문, 문장, 정리됨, 규칙적용, 비슷한 문장}]"""
+    profile = profile or style.DEFAULT
+    out = []
+    for unit in split_units(text):
+        phrase, mode, normalized = normalize(unit)
+        sentence, ok = to_sentence(phrase, mode)
+        if ok:
+            sentence = styled(sentence, profile)
+        else:
+            sentence = unit  # 바꾸지 못한 말은 원래 쓴 그대로
+        row = {"original": unit, "phrase": phrase, "sentence": sentence, "ok": ok, "normalized": normalized}
+        if with_similar:
+            row["similar"] = style.similar(profile, phrase if ok else unit)
+        out.append(row)
+    return out
+
+
+def bulletize(sentences: list[str], profile: "style.Profile") -> str:
+    return "\n".join(f"{profile.bullet} {s}" for s in sentences if s)
+
+
+def suggest_detail(item, profile: "style.Profile | None" = None) -> tuple[str, list[str]]:
+    """입력 양식 → 세부내용 제안 문장 (참고 문서 글머리). (본문, 그대로 둔 구절 목록)"""
+    profile = profile or style.DEFAULT
+    rows = convert((item.actions or "") + "\n" + (item.constraints or ""), profile)
+    out = [r["sentence"] for r in rows if r["sentence"]]
+    untouched = [r["original"] for r in rows if not r["ok"]]
     targets = [t.strip() for t in re.split(r"[,，、/]", item.integrations or "") if t.strip()]
     if targets:
-        joined = ", ".join(targets)
-        out.append(f"{josa(joined, '과', '와')} 연계하여야 함")
-    return "\n".join(f"○ {s}" for s in out), untouched
+        out.append(styled(f"{josa(', '.join(targets), '과', '와')} 연계하여야 함", profile))
+    return bulletize(out, profile), untouched
 
 
-def default_definition(item) -> str:
+def default_definition(item, profile: "style.Profile | None" = None) -> str:
+    profile = profile or style.DEFAULT
+    tail = profile.def_tails.get(item.category)
+    if tail:
+        return f"{item.name} {tail}"
     return f"{item.name} 기능" if item.category == "SFR" else item.name
 
 
@@ -120,7 +379,8 @@ DEFAULT_OUTPUT = {
 
 # ---------------------------------------------------------------- 점검
 
-VAGUE_WORDS = ["최신", "최적", "최고", "우수한", "충분한", "적절한", "원활한", "신속한", "편리한", "다양한", "등 일체"]
+VAGUE_WORDS = ["최신", "최적", "최고", "우수한", "충분한", "적절한", "원활한", "신속한", "편리한", "다양한", "등 일체",
+               *VAGUE_COLLOQUIAL]
 
 
 def _org_names() -> list[str]:

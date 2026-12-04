@@ -53,5 +53,6 @@ class Command(BaseCommand):
         out = Path(o["out"])
         out = out if out.is_absolute() else settings.BASE_DIR / out
         (out / "원본").mkdir(parents=True, exist_ok=True)
-        (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        # 담당자 이름·전화 등은 저장하지 않음
+        (out / "meta.json").write_text(json.dumps(korail.sanitize(meta), ensure_ascii=False, indent=1), encoding="utf-8")
         korail.download_docs(d, out / "원본", prespec=bool(o["prespec"]), log=self.stdout.write)

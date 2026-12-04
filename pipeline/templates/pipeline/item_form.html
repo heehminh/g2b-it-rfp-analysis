@@ -1,8 +1,9 @@
 {% extends "pipeline/base.html" %}
 {% block title %}요구사항 입력{% endblock %}
 {% block content %}
-<h1>{% if item %}{{ item.req_id }} 수정{% else %}요구사항 추가{% endif %} <span class="muted">· {{ draft.title }}</span></h1>
-<p class="muted">처리 내용·제약은 한 줄에 하나씩 짧게 적으면 "~하여야 함" 문장으로 바꿔 드립니다. 바뀐 문장은 제안이고, 아래 '세부내용(최종)'에서 고칠 수 있습니다.</p>
+<h1>{% if item %}{{ display_id }} 수정{% else %}요구사항 추가{% endif %} <span class="muted">· {{ draft.title }}</span></h1>
+<p class="muted">'하고 싶은 것'·'제약'을 한 줄에 하나씩 적으면 문체 기준(<b>{{ profile.title }}</b>)의 말투로 바꿔 드립니다.
+바뀐 문장은 제안이고, 아래 '세부내용(최종)'에서 고칠 수 있습니다.</p>
 <form method="post">{% csrf_token %}
   <div class="grid2">
     <div>
@@ -20,7 +21,8 @@
       <div class="field">{{ form.constraints.label_tag }}{{ form.constraints }}</div>
     </div>
   </div>
-  {% if item %}<div class="field"><label>자동 변환 문장</label><div class="doc">{{ item.suggested_detail|default:"(없음)" }}</div></div>{% endif %}
+  {% if rows %}<div class="field"><label>변환 결과와 비슷한 실제 문장</label>
+    {% include "pipeline/_convert_rows.html" with target="id_detail" %}</div>{% endif %}
   <div class="field">{{ form.detail.label_tag }}{{ form.detail }}{{ form.detail.errors }}</div>
   <button type="submit" name="continue" value="1">저장하고 계속 고치기</button>
   <button type="submit" class="light">저장하고 목록으로</button>

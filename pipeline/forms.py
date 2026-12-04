@@ -4,6 +4,7 @@ from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.conf import settings
 
+from . import style
 from .models import Draft, DraftItem, ReqCategory, Source
 
 
@@ -63,11 +64,36 @@ class SearchForm(forms.Form):
     category = forms.CharField(label="분류(ID 앞 3글자)", required=False, max_length=3)
 
 
+class StyleChoiceField(forms.ChoiceField):
+    """문체 기준 선택 (DB에 있는 제안요청서로 목록을 만듦)"""
+    def __init__(self, **kwargs):
+        kwargs.setdefault("label", "문체 기준")
+        kwargs.setdefault("required", False)
+        super().__init__(choices=style.choices, **kwargs)
+
+    def valid_value(self, value):
+        return not value or value.startswith(("org:", "notice:"))
+
+
 class DraftForm(forms.ModelForm):
+    style_ref = StyleChoiceField(help_text="이 제안요청서의 말투·고유번호·글머리를 따라 씁니다")
+
     class Meta:
         model = Draft
-        fields = ["title", "system", "memo"]
+        fields = ["title", "system", "style_ref", "memo"]
         widgets = {"memo": forms.Textarea(attrs={"rows": 3})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.instance.pk:
+            self.initial.setdefault("style_ref", settings.STYLE_REF)
+
+
+class ConvertForm(forms.Form):
+    text = forms.CharField(label="하고 싶은 것 (평소 말투로, 한 줄에 하나씩)", widget=forms.Textarea(attrs={
+        "rows": 8, "placeholder": "결재 올리면 폰으로 알림 가게 해줘\n첨부파일도 미리 볼 수 있었으면 좋겠어\n"
+                                  "그룹웨어랑 연동돼야 하고 조회 결과는 엑셀로 뽑을 수 있게 해주세요"}))
+    style_ref = StyleChoiceField()
 
 
 class DraftItemForm(forms.ModelForm):
@@ -77,12 +103,13 @@ class DraftItemForm(forms.ModelForm):
                   "constraints", "detail", "output"]
         widgets = {
             "problem": forms.Textarea(attrs={"rows": 2}),
-            "actions": forms.Textarea(attrs={"rows": 5, "placeholder": "결재 요청 푸시 알림\n첨부파일 미리보기 가능 (20MB 이하)\n승인·반려 처리"}),
+            "actions": forms.Textarea(attrs={"rows": 5, "placeholder": "결재 올리면 폰으로 알림 가게 해줘\n첨부파일 미리보기 가능 (20MB 이하)\n승인·반려 처리"}),
             "constraints": forms.Textarea(attrs={"rows": 2, "placeholder": "iOS·Android 지원"}),
             "integrations": forms.TextInput(attrs={"placeholder": "그룹웨어 전자결재, SSO"}),
             "detail": forms.Textarea(attrs={"rows": 6}),
         }
         labels = {"detail": "세부내용 (최종, 비워 두면 자동 변환 문장 사용)"}
+        help_texts = {"actions": "한 줄에 하나씩. 짧은 구절('OCR 지원')이나 평소 말투('엑셀로 뽑을 수 있게 해줘') 모두 됩니다"}
 
     category = forms.ChoiceField(label="분류", choices=ReqCategory.choices)
 

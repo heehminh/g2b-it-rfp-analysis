@@ -10,6 +10,7 @@ import io
 import re
 from urllib.parse import quote
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
@@ -22,8 +23,8 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
-from . import drafting, store
-from .forms import DraftForm, DraftItemForm, SearchForm, SignupForm, UploadForm
+from . import drafting, store, style
+from .forms import ConvertForm, DraftForm, DraftItemForm, SearchForm, SignupForm, UploadForm
 from .models import Document, Draft, DraftItem, Notice, Project, Requirement
 
 
@@ -95,7 +96,7 @@ def search(request):
             d.snip = snippet(d.text, terms)
             d.hits = sum(d.text.count(t) for t in terms)
     elif terms or category:
-        reqs = Requirement.objects.select_related("project", "document")
+        reqs = Requirement.objects.select_related("project", "document").defer("document__text")
         for t in terms:
             reqs = reqs.filter(Q(name__contains=t) | Q(definition__contains=t) | Q(detail__contains=t))
         if category:
@@ -164,6 +165,21 @@ def upload(request):
     return render(request, "pipeline/upload.html", {"form": form})
 
 
+# ---------------------------------------------------------------- 말투 변환
+
+@login_required
+def convert(request):
+    """평소 말투 → 참고 제안요청서 말투 + 비슷한 실제 문장 (저장하지 않음)"""
+    form = ConvertForm(request.POST or None, initial={"style_ref": settings.STYLE_REF})
+    rows, profile = [], None
+    if request.method == "POST" and form.is_valid():
+        profile = style.get(form.cleaned_data["style_ref"])
+        rows = drafting.convert(form.cleaned_data["text"], profile, with_similar=True)
+    return render(request, "pipeline/convert.html", {
+        "form": form, "rows": rows, "profile": profile,
+        "result": drafting.bulletize([r["sentence"] for r in rows], profile) if rows else ""})
+
+
 # ---------------------------------------------------------------- 초안 작성
 
 def _own_draft(request, pk) -> Draft:
@@ -191,13 +207,16 @@ def draft_edit(request, pk=None):
 @login_required
 def draft_detail(request, pk):
     draft = _own_draft(request, pk)
+    profile = style.get(draft.style_ref)
     items = list(draft.items.all())
     orgs = drafting._org_names()
     for it in items:
         it.final = it.detail or it.suggested_detail
         it.warnings = drafting.lint(it, orgs)
-    problems = [(it.req_id, it.name, it.problem) for it in items if it.problem]
-    return render(request, "pipeline/draft_detail.html", {"draft": draft, "items": items, "problems": problems})
+        it.display_id = profile.req_id(it.category, it.seq)
+    problems = [(it.display_id, it.name, it.problem) for it in items if it.problem]
+    return render(request, "pipeline/draft_detail.html", {
+        "draft": draft, "items": items, "problems": problems, "profile": profile})
 
 
 @login_required
@@ -207,6 +226,7 @@ def item_edit(request, pk, item_pk=None):
     # 폼 검증이 instance 값을 바꾸므로 원래 값을 먼저 보관
     orig_category = item.category if item else None
     previous_suggestion = item.suggested_detail if item else ""
+    profile = style.get(draft.style_ref)
     form = DraftItemForm(request.POST or None, instance=item)
     untouched = []
     if request.method == "POST" and form.is_valid():
@@ -215,12 +235,12 @@ def item_edit(request, pk, item_pk=None):
         if not it.seq or orig_category != it.category:
             last = draft.items.filter(category=it.category).exclude(pk=it.pk).aggregate(m=Max("seq"))["m"] or 0
             it.seq = last + 1
-        it.suggested_detail, untouched = drafting.suggest_detail(it)
+        it.suggested_detail, untouched = drafting.suggest_detail(it, profile)
         # 사람이 고치지 않았으면(비었거나 이전 제안 그대로) 새 제안을 최종으로
         if not it.detail.strip() or it.detail.strip() == previous_suggestion.strip():
             it.detail = it.suggested_detail
         if not it.definition:
-            it.definition = drafting.default_definition(it)
+            it.definition = drafting.default_definition(it, profile)
         if not it.output:
             it.output = drafting.DEFAULT_OUTPUT.get(it.category, "")
         it.save()
@@ -229,7 +249,12 @@ def item_edit(request, pk, item_pk=None):
         if "continue" in request.POST:
             return redirect("pipeline:item_edit", pk=draft.pk, item_pk=it.pk)
         return redirect("pipeline:draft_detail", pk=draft.pk)
-    return render(request, "pipeline/item_form.html", {"form": form, "draft": draft, "item": item})
+    rows = []
+    if item and request.method == "GET":
+        rows = drafting.convert((item.actions or "") + "\n" + (item.constraints or ""), profile, with_similar=True)
+    return render(request, "pipeline/item_form.html", {
+        "form": form, "draft": draft, "item": item, "profile": profile, "rows": rows,
+        "display_id": profile.req_id(item.category, item.seq) if item else ""})
 
 
 @login_required
@@ -246,15 +271,16 @@ def draft_export(request, pk):
     from openpyxl.styles import Alignment, Font
 
     draft = _own_draft(request, pk)
+    profile = style.get(draft.style_ref)
     wb = Workbook()
     ws = wb.active
     ws.title = "요구사항 정의서"
-    head = ["요구사항 분류", "고유번호", "요구사항 명칭", "정의", "세부내용", "산출정보"]
+    head = ["요구사항 분류", "고유번호", profile.name_label, "정의", "세부내용", "산출정보"]
     ws.append(head)
     for c in ws[1]:
         c.font = Font(bold=True)
     for it in draft.items.all():
-        ws.append([it.get_category_display(), it.req_id, it.name, it.definition,
+        ws.append([it.get_category_display(), profile.req_id(it.category, it.seq), it.name, it.definition,
                    it.detail or it.suggested_detail, it.output])
     for col, w in zip("ABCDEF", (18, 10, 24, 30, 70, 30)):
         ws.column_dimensions[col].width = w

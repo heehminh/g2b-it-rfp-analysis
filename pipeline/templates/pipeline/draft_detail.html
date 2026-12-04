@@ -2,7 +2,7 @@
 {% block title %}{{ draft.title }}{% endblock %}
 {% block content %}
 <h1>{{ draft.title }}</h1>
-<p class="muted">{{ draft.system }} · 요구사항 {{ items|length }}개 · <a href="{% url 'pipeline:draft_edit' draft.pk %}">초안 정보 수정</a></p>
+<p class="muted">{{ draft.system }} · 요구사항 {{ items|length }}개 · 문체 기준: {{ profile.title }} · <a href="{% url 'pipeline:draft_edit' draft.pk %}">초안 정보 수정</a></p>
 <p>
   <a class="btn" href="{% url 'pipeline:item_new' draft.pk %}">요구사항 추가</a>
   <button type="button" class="light" id="copy">요구사항 표 복사 (한글에 붙여넣기)</button>
@@ -12,15 +12,15 @@
 <p class="muted">복사한 표는 한글(HWP)에 바로 붙여넣을 수 있습니다. Excel 파일은 '다운로드' 폴더에 저장되므로 보안 프로그램이 지우기 전에 옮겨 두세요.</p>
 
 {% for it in items %}{% if it.warnings %}
-  <div class="warn">{{ it.req_id }}: {% for w in it.warnings %}{{ w }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>
+  <div class="warn">{{ it.display_id }}: {% for w in it.warnings %}{{ w }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>
 {% endif %}{% endfor %}
 
 <div id="rfp-tables">
 {% for it in items %}
 <table class="rfp-table rfp-block">
   <tr><td class="label">요구사항 분류</td><td colspan="2">{{ it.get_category_display }}</td></tr>
-  <tr><td class="label">요구사항 고유번호</td><td colspan="2">{{ it.req_id }}</td></tr>
-  <tr><td class="label">요구사항 명칭</td><td colspan="2">{{ it.name }}</td></tr>
+  <tr><td class="label">요구사항 고유번호</td><td colspan="2">{{ it.display_id }}</td></tr>
+  <tr><td class="label">{{ profile.name_label }}</td><td colspan="2">{{ it.name }}</td></tr>
   <tr><td class="label" rowspan="2">요구사항 상세설명</td><td class="label">정의</td><td>{{ it.definition }}</td></tr>
   <tr><td class="label">세부 내용</td><td class="pre">{{ it.final }}</td></tr>
   <tr><td class="label">산출정보</td><td colspan="2">{{ it.output }}</td></tr>

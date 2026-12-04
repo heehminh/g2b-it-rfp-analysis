@@ -42,6 +42,13 @@ class ReqParseTests(TestCase):
         self.assertEqual(rows[0]["분류"], "MAR")
         self.assertEqual(rows[0]["세부항목수"], 2)
 
+    def test_halfwidth_circle_bullet(self):
+        text = ("│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ FUN-003 │ 요구사항 이름 │ 채용검증 │ "
+                "요구사항 상세설명 │ 정의 │ 채용검증 개선 │ 세부내용 │ ￮ 기능개선 - 개선하여야 함 ￮ 신규 기능 개발 │ 산출정보 │ 설계서\n")
+        rows = reqparse.parse(text)
+        self.assertEqual(rows[0]["요구사항ID"], "FUN-003")
+        self.assertEqual(rows[0]["세부항목수"], 2)
+
     def test_layout_c(self):
         rows = reqparse.parse(LAYOUT_C)
         self.assertEqual(rows[0]["요구사항ID"], "SFR-010")
@@ -338,3 +345,101 @@ class SignupTests(TestCase):
         u.is_active = True
         u.save()
         self.assertTrue(self.client.login(username="newbie", password="Rfp-test-2026!x"))
+
+
+class NaturalLanguageTests(TestCase):
+    """평소 말투 → 제안요청서 문장 (기본 문체)"""
+    CASES = [
+        ("결재 올리면 폰으로 알림 가게 해줘", "결재 상신 시 모바일로 알림을 발송하여야 함"),
+        ("첨부파일도 미리 볼 수 있었으면 좋겠어", "첨부파일 미리보기가 가능하여야 함"),
+        ("조회 결과는 엑셀로 뽑을 수 있게 해주세요", "조회 결과는 엑셀로 출력할 수 있어야 함"),
+        ("부서별로 통계 보여주는 화면 필요", "부서별로 통계를 표출하는 화면을 제공하여야 함"),
+        ("반려하면 기안자에게 알림", "반려 시 기안자에게 알림을 발송하여야 함"),
+        ("인사 데이터는 매일 밤에 ERP에서 가져와야 해", "인사 데이터는 매일 밤에 ERP에서 연계하여야 함"),
+        ("보고서 출력", "보고서를 출력하여야 함"),
+    ]
+
+    def test_cases(self):
+        from .drafting import convert
+        for text, want in self.CASES:
+            rows = convert(text)
+            self.assertEqual(len(rows), 1, text)
+            self.assertTrue(rows[0]["ok"], text)
+            self.assertEqual(rows[0]["sentence"], want, text)
+
+    def test_split_and_untouched(self):
+        from .drafting import convert
+        rows = convert("그룹웨어랑 연동돼야 하고 조회 결과는 엑셀로 뽑을 수 있게 해주세요\n퇴직자는 로그인 못 하게 막아줘")
+        self.assertEqual([r["sentence"] for r in rows],
+                         ["그룹웨어와 연동하여야 함", "조회 결과는 엑셀로 출력할 수 있어야 함", "퇴직자는 로그인 못 하게 막아줘"])
+        self.assertEqual([r["ok"] for r in rows], [True, True, False])
+
+    def test_endings(self):
+        from .drafting import convert
+        from .style import Profile
+        text = "결재 올리면 폰으로 알림 가게 해줘\n그룹웨어 연동"
+        want = {
+            "할 것": ["결재 상신 시 모바일로 알림을 발송할 것", "그룹웨어와 연계할 것"],
+            "하여야 한다": ["결재 상신 시 모바일로 알림을 발송하여야 한다", "그룹웨어와 연계하여야 한다"],
+            "명사형": ["결재 상신 시 모바일로 알림 발송", "그룹웨어 연계"],
+        }
+        for ending, sentences in want.items():
+            p = Profile(ending=ending, prefer={"연동": "연계"})
+            self.assertEqual([r["sentence"] for r in convert(text, p)], sentences, ending)
+
+
+STYLE_DOC = (
+    "│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ FUN-001 │ 요구사항 이름 │ 전자결재 개선 │ "
+    "요구사항 상세설명 │ 정의 │ 전자결재 개선 │ 세부내용 │ ￮ 결재선 지정 - 결재선을 지정할 수 있도록 개선하여야 함 "
+    "￮ 모바일 결재 - 모바일에서 결재 상신이 가능하도록 개선하여야 함 - 그룹웨어와 연계하여 결재 알림을 발송하여야 함 │ 산출정보 │ 설계서\n"
+    "│ 요구사항 분류 │ 인터페이스 요구사항 │ 요구사항 고유번호 │ INR-001 │ 요구사항 이름 │ 연계 │ "
+    "요구사항 상세설명 │ 정의 │ 연계 │ 세부내용 │ ￮ 그룹웨어와 연계하여야 함 - 연계 방식은 공사와 협의하여 결정하여야 함 │ 산출정보 │ 인터페이스 설계서\n"
+)
+
+
+class StyleProfileTests(StaffMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        import tempfile
+        it = {"bidNtceNo": "R26BK00000099", "bidNtceOrd": "000", "bidNtceNm": "OO 업무지원시스템 개선",
+              "ntceInsttNm": "OO공사", "dminsttNm": "OO공사", "bidNtceDt": "2026-05-01 09:00:00"}
+        n, _ = store.upsert_notice(Source.G2B_BID, store.g2b_fields(Source.G2B_BID, it), it)
+        store.assign_project(n)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "원본").mkdir(); (folder / "텍스트").mkdir()
+            (folder / "원본" / "01_제안요청서.hwp").write_bytes(b"x")
+            (folder / "텍스트" / "01_제안요청서.txt").write_text(STYLE_DOC, encoding="utf-8")
+            for d in store.register_documents(n, folder):
+                store.parse_document(d)
+        self.ref = "notice:R26BK00000099"
+
+    def test_profile_learned(self):
+        from . import style
+        p = style.get(self.ref)
+        self.assertEqual(p.prefix("SFR"), "FUN")
+        self.assertEqual(p.prefix("SIR"), "INR")
+        self.assertEqual(p.name_label, "요구사항 이름")
+        self.assertEqual(p.bullet, "￮")
+        self.assertEqual(p.ending, "하여야 함")
+        self.assertEqual(p.self_term, "공사")
+        hits = style.similar(p, "모바일 결재 상신")
+        self.assertIn("모바일에서 결재 상신이 가능하도록 개선하여야 함", [h["sentence"] for h in hits])
+
+    def test_convert_page_and_styled_draft(self):
+        from .models import Draft
+        r = self.client.post("/convert/", {"text": "결재 올리면 폰으로 알림 가게 해줘", "style_ref": self.ref})
+        self.assertContains(r, "결재 상신 시 모바일로 알림을 발송하여야 함")
+        self.assertContains(r, "FUN-001")  # 비슷한 문장의 출처 고유번호
+        self.client.post("/drafts/new/", {"title": "초안", "system": "", "memo": "", "style_ref": self.ref})
+        d = Draft.objects.get()
+        self.assertEqual(d.style_ref, self.ref)
+        self.client.post(f"/drafts/{d.pk}/items/new/", {
+            "category": "SFR", "name": "모바일 결재", "actions": "결재 올리면 폰으로 알림 가게 해줘", "integrations": "",
+            "constraints": "", "definition": "", "problem": "", "users": "", "detail": "", "output": ""})
+        r = self.client.get(f"/drafts/{d.pk}/")
+        self.assertContains(r, "FUN-001")
+        self.assertContains(r, "요구사항 이름")
+        self.assertContains(r, "￮ 결재 상신 시 모바일로 알림을 발송하여야 함")
+        r = self.client.get(f"/drafts/{d.pk}/items/{d.items.get().pk}/")
+        self.assertEqual(r.status_code, 200)

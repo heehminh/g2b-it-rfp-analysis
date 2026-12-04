@@ -1,0 +1,26 @@
+{% extends "pipeline/base.html" %}
+{% block title %}말투 변환{% endblock %}
+{% block content %}
+<h1>말투 변환</h1>
+<p class="muted">하고 싶은 것을 평소 말투로 적으면, 고른 제안요청서의 말투(끝맺음·단어·글머리)로 바꾸고 그 제안요청서에서 가장 비슷한 실제 문장을 함께 보여 줍니다.
+외부 AI를 쓰지 않으며, 입력한 내용은 저장하지 않습니다.</p>
+<form method="post">{% csrf_token %}
+  <div class="field">{{ form.style_ref.label_tag }}{{ form.style_ref }}</div>
+  <div class="field">{{ form.text.label_tag }}{{ form.text }}{{ form.text.errors }}</div>
+  <button type="submit">바꾸기</button>
+</form>
+{% if rows %}
+<h2>결과 <span class="muted">· 말투: {{ profile.title }}{% if profile.pool_title %} · 비슷한 문장: {{ profile.pool_title }}{% endif %}</span></h2>
+<p class="muted">끝맺음 {{ profile.ending }}{% for e, pct in profile.stats.끝맺음 %}{% if forloop.first %} ({% endif %}{{ e }} {{ pct }}%{% if not forloop.last %}, {% else %}){% endif %}{% endfor %}
+ · 글머리 {{ profile.bullet }} / {{ profile.sub_bullet }} · 고유번호 예: {{ profile.prefixes.SFR|default:"SFR" }}-001 · 항목 이름: {{ profile.name_label }}</p>
+<textarea id="result" data-mode="replace" rows="{{ rows|length|add:2 }}">{{ result }}</textarea>
+<p><button type="button" class="light" id="copy-result">결과 복사</button> <span id="copied" class="muted"></span></p>
+{% include "pipeline/_convert_rows.html" with target="result" %}
+<script>
+document.getElementById("copy-result").addEventListener("click", function () {
+  var box = document.getElementById("result"); box.select(); document.execCommand("copy");
+  document.getElementById("copied").textContent = "복사했습니다.";
+});
+</script>
+{% endif %}
+{% endblock %}

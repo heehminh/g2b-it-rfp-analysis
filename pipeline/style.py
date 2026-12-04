@@ -1,0 +1,304 @@
+"""
+문체 기준: 참고 제안요청서(또는 기관)의 요구사항 표에서 말투를 뽑아 초안에 적용 (외부 AI 없음)
+
+- 분류 → 고유번호 접두어 (예: 기능 요구사항 → SFR 또는 FUN)
+- 항목 이름 라벨 (요구사항 명칭 / 요구사항 이름 / 요구사항 명)
+- 글머리 (상위 ○/￮/❍, 하위 -)
+- 끝맺음 (~하여야 함 / ~해야 함 / ~할 것 / ~하여야 한다 / 명사형 '~ 제공')
+- 자기 지칭 (발주기관 / 공사 / 공단 ...)
+- 정의 문구 (분류별로 많이 쓰는 꼬리: '~ 개념 정의', '~ 및 유지보수' 등)
+- 비슷한 문장 찾기: 참고 문서의 실제 문장을 문자 2-gram 유사도로 찾아 보여 줌
+
+문체 기준 값(ref):  ""              기본 (행정안전부·과기정통부 작성 예시 문체)
+                    "notice:<공고번호>"  공고 1건의 제안요청서
+                    "org:<기관명>"   기관의 제안요청서 전체
+"""
+import math
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+from django.conf import settings
+
+# ---------------------------------------------------------------- 분류
+
+# 분류 이름 → 내부 분류 코드 (models.ReqCategory). 순서 중요: '인터페이스'를 '기능'보다 먼저
+LABEL_TO_CODE = [
+    (re.compile(r"인터페이스"), "SIR"), (re.compile(r"장비|구성"), "ECR"), (re.compile(r"성능"), "PER"),
+    (re.compile(r"데이터"), "DAR"), (re.compile(r"테스트|시험"), "TER"), (re.compile(r"보안"), "SER"),
+    (re.compile(r"품질"), "QUR"), (re.compile(r"제약"), "COR"), (re.compile(r"안전"), "SAR"),
+    (re.compile(r"프로젝트\s*관리|관리\s*요구"), "PMR"), (re.compile(r"프로젝트\s*지원|지원\s*요구"), "PSR"),
+    (re.compile(r"기능"), "SFR"),
+]
+DEFAULT_PREFIX = {"SFR": "SFR", "SIR": "SIR"}  # 나머지는 코드 그대로
+
+BULLETS = "○￮❍◦•■□◯●"
+SELF_TERMS = ["발주기관", "공사", "공단", "재단", "본원", "본사", "발주처", "기관"]
+ENDINGS = ["하여야 함", "해야 함", "할 것", "하여야 한다", "명사형"]
+ENDING_PATTERNS = [
+    ("하여야 함", re.compile(r"(하여야|되어야|어야|여야)\s?함$")),
+    ("해야 함", re.compile(r"(해야|돼야|와야|봐야)\s?함$")),
+    ("할 것", re.compile(r"(할|될|을|ㄹ)\s?것$|토록 함$")),
+    ("하여야 한다", re.compile(r"(하여야|해야|되어야|어야)\s?한다$")),
+    ("명사형", re.compile(r"(제공|지원|구현|구축|적용|수행|관리|연계|가능|확보|처리|기능|포함|제시|반영|수립)$")),
+]
+SYNONYMS = [("연계", "연동"), ("표출", "표시")]  # 같은 뜻의 단어 중 참고 문서가 더 많이 쓰는 쪽으로
+
+
+def code_for_label(label: str) -> str:
+    for pat, code in LABEL_TO_CODE:
+        if pat.search(label or ""):
+            return code
+    return ""
+
+
+@dataclass
+class Profile:
+    ref: str = ""
+    title: str = "기본 (작성 예시 문체)"
+    prefixes: dict = field(default_factory=dict)       # 분류 코드 → 고유번호 접두어
+    name_label: str = "요구사항 명칭"
+    bullet: str = "○"
+    sub_bullet: str = "-"
+    ending: str = "하여야 함"
+    self_term: str = "발주기관"
+    def_tails: dict = field(default_factory=dict)      # 분류 코드 → 정의 꼬리 문구
+    prefer: dict = field(default_factory=dict)         # 동의어 치환 (연동 → 연계 등)
+    stats: dict = field(default_factory=dict)          # 화면 표시용 근거
+    sentences: list = field(default_factory=list)      # [(문장, 고유번호, 요구사항 이름, 사업명)]
+    pool_title: str = ""                               # 비슷한 문장을 찾는 범위 (화면 표시용)
+    n_docs: int = 0
+    n_reqs: int = 0
+
+    def prefix(self, code: str) -> str:
+        return self.prefixes.get(code) or DEFAULT_PREFIX.get(code, code)
+
+    def req_id(self, code: str, seq: int) -> str:
+        return f"{self.prefix(code)}-{seq:03d}"
+
+
+DEFAULT = Profile()
+
+
+# ---------------------------------------------------------------- 문장 나누기
+
+SPLIT = re.compile(r"\n+|\s(?=[-・※]\s)|\s(?=[" + BULLETS + r"]\s?)|(?<=함)\s+(?=\S)|(?<=것)\s+(?=\S)")
+
+
+def sentences_of(detail: str) -> list[str]:
+    out = []
+    for s in SPLIT.split(detail or ""):
+        s = re.sub(r"^[\s·\-・※" + BULLETS + r"]+", "", s)
+        s = re.sub(r"\s*│.*$", "", s)  # 표 칸 경계 뒤 찌꺼기 ('│ ⑤' 등)
+        s = re.sub(r"\s+", " ", s).strip()
+        if 8 <= len(s) <= 220:
+            out.append(s)
+    return out
+
+
+def ending_of(sentence: str) -> str:
+    t = re.sub(r"[\s.)\]]+$", "", sentence)
+    for name, pat in ENDING_PATTERNS:
+        if pat.search(t):
+            return name
+    return ""
+
+
+# ---------------------------------------------------------------- 프로필 만들기
+
+def choices() -> list[tuple[str, str]]:
+    """문체 기준 선택지: 기관 전체(제안요청서 2건 이상) + 요구사항 20개 이상인 제안요청서"""
+    from django.db.models import Count
+
+    from .models import Notice, Requirement
+
+    out = [("", "기본 (작성 예시 문체: ~하여야 함)")]
+    orgs = (Requirement.objects.filter(document__duplicate_of__isnull=True)
+            .values("document__notice__demand_org").annotate(n=Count("document__notice", distinct=True))
+            .filter(n__gte=2).order_by("-n"))
+    for o in orgs:
+        name = o["document__notice__demand_org"]
+        if name:
+            out.append((f"org:{name}", f"{name} 제안요청서 전체 ({o['n']}건)"))
+    notices = (Notice.objects.annotate(n=Count("documents__requirements")).filter(n__gte=20)
+               .order_by("-posted"))
+    for n in notices:
+        out.append((f"notice:{n.notice_no}", f"{n.demand_org or n.org} · {n.title} ({n.posted:%Y-%m}, 요구사항 {n.n}개)"))
+    return out
+
+
+def _requirements(ref: str):
+    from django.db.models import Count
+
+    from .models import Notice, Requirement
+
+    # 문서 본문(text)은 요구사항마다 다시 읽지 않도록 빼고, 문서별로 한 번만 읽음 (_build)
+    qs = (Requirement.objects.filter(document__duplicate_of__isnull=True).select_related("document__notice")
+          .defer("document__text", "document__notice__raw"))
+    if ref.startswith("notice:"):
+        n = (Notice.objects.filter(notice_no=ref.split(":", 1)[1]).annotate(n=Count("documents__requirements"))
+             .order_by("-n").first())
+        return (n.title if n else ""), qs.filter(document__notice=n) if n else qs.none()
+    if ref.startswith("org:"):
+        org = ref.split(":", 1)[1]
+        return f"{org} 제안요청서 전체", qs.filter(document__notice__demand_org=org)
+    return "", qs.none()
+
+
+def _version() -> tuple:
+    from .models import Requirement
+    return (Requirement.objects.count(), Requirement.objects.order_by("-pk").values_list("pk", flat=True).first())
+
+
+def get(ref: str | None = None) -> Profile:
+    """문체 기준 프로필 (요구사항이 바뀌면 다시 계산)"""
+    ref = settings.STYLE_REF if ref is None else ref
+    if not ref:
+        return DEFAULT
+    return _build(ref, _version())
+
+
+@lru_cache(maxsize=16)
+def _build(ref: str, _ver) -> Profile:
+    title, reqs = _requirements(ref)
+    reqs = list(reqs)
+    if not reqs:
+        return DEFAULT
+    p = Profile(ref=ref, title=title, n_reqs=len(reqs))
+    from .models import Document
+
+    doc_ids = {r.document_id for r in reqs}
+    p.n_docs = len(doc_ids)
+
+    # 분류 → 접두어 (다수결)
+    votes = {}
+    for r in reqs:
+        code = code_for_label(r.category) or code_for_label(_PREFIX_LABEL.get(r.req_id[:3], ""))
+        prefix = re.match(r"[A-Za-z]+", r.req_id or "")
+        if code and prefix:
+            votes.setdefault(code, Counter())[prefix.group(0).upper()] += 1
+    p.prefixes = {c: v.most_common(1)[0][0] for c, v in votes.items()}
+
+    # 원문에서: 라벨, 글머리, 자기 지칭
+    raw = "\n".join(Document.objects.filter(pk__in=doc_ids).exclude(text="").values_list("text", flat=True))
+    labels = Counter({lab: len(re.findall(re.escape(lab) + r"\s*│", raw))
+                      for lab in ("요구사항 명칭", "요구사항 이름", "요구사항 명")})
+    if labels.most_common(1)[0][1]:
+        p.name_label = labels.most_common(1)[0][0]
+    rows = [l for l in raw.splitlines() if "고유번호" in l or "세부" in l]
+    bullets = Counter(m for l in rows for m in re.findall(r"(?:^|\s)([" + BULLETS + r"])", l))
+    if bullets:
+        p.bullet = bullets.most_common(1)[0][0]
+    subs = Counter(m for l in rows for m in re.findall(r"\s([-・])\s", l))
+    if subs:
+        p.sub_bullet = subs.most_common(1)[0][0]
+    selfs = Counter()
+    for t in SELF_TERMS:
+        # 낱말 앞이 끊긴 경우만 ('발주기관'을 '기관'으로 세지 않게)
+        selfs[t] = len(re.findall(r"(?<![가-힣])" + t + r"(?:와|과|의|에서|가|는|에|이)\s?(?:협의|승인|요구|요청|지정|제공|확인|제시|검토)", raw))
+    if selfs.most_common(1)[0][1]:
+        p.self_term = selfs.most_common(1)[0][0]
+
+    # 끝맺음, 동의어 (참고 문서 기준)
+    ends = Counter()
+    words = Counter()
+    for r in reqs:
+        for s in sentences_of(r.detail):
+            e = ending_of(s)
+            if e:
+                ends[e] += 1
+        words.update(re.findall(r"[가-힣]+", r.detail))
+    # 비슷한 문장 모음: 공고 1건이 기준이면 같은 기관의 제안요청서 전체에서 찾음 (말투는 그 1건 기준)
+    pool = reqs
+    if ref.startswith("notice:"):
+        org = reqs[0].document.notice.demand_org
+        if org:
+            pool = list(_requirements(f"org:{org}")[1]) or reqs
+            p.pool_title = f"{org} 제안요청서 {len({r.document_id for r in pool})}건"
+    for r in pool:
+        for s in sentences_of(r.detail):
+            p.sentences.append((s, r.req_id, r.name, r.document.notice.title))
+    if ends:
+        p.ending = ends.most_common(1)[0][0]
+    for a, b in SYNONYMS:
+        na = sum(v for w, v in words.items() if a in w)
+        nb = sum(v for w, v in words.items() if b in w)
+        if na > nb * 2:
+            p.prefer[b] = a
+        elif nb > na * 2:
+            p.prefer[a] = b
+
+    # 정의 꼬리 문구 (분류별로 절반 이상이 같은 꼬리를 쓰면 채택)
+    tails = {}
+    for r in reqs:
+        code = code_for_label(r.category)
+        d, n = (r.definition or "").strip(), (r.name or "").strip()
+        if code and n and d.startswith(n) and len(d) > len(n):
+            tails.setdefault(code, Counter())[d[len(n):].strip()] += 1
+        elif code:
+            tails.setdefault(code, Counter())[""] += 1
+    for code, c in tails.items():
+        tail, k = c.most_common(1)[0]
+        if tail and k >= max(3, sum(c.values()) / 2):
+            p.def_tails[code] = tail
+
+    total = sum(ends.values()) or 1
+    p.stats = {
+        "끝맺음": [(e, round(n * 100 / total)) for e, n in ends.most_common(4)],
+        "글머리": "".join(b for b, _ in bullets.most_common(3)),
+        "자기 지칭": [(t, n) for t, n in selfs.most_common(3) if n],
+    }
+    _index(p)
+    return p
+
+
+_PREFIX_LABEL = {"FUN": "기능", "SFR": "기능", "INR": "인터페이스", "SIR": "인터페이스", "SAR": "안전"}
+
+
+# ---------------------------------------------------------------- 비슷한 문장 찾기 (문자 2-gram TF-IDF)
+
+def _grams(s: str) -> Counter:
+    t = re.sub(r"[^0-9A-Za-z가-힣]", "", s)
+    return Counter(t[i:i + 2] for i in range(len(t) - 1))
+
+
+def _index(p: Profile) -> None:
+    """역색인: 2-gram → [(문장 번호, 가중치)]"""
+    df = Counter()
+    grams = []
+    for s, *_ in p.sentences:
+        g = _grams(s)
+        grams.append(g)
+        df.update(g.keys())
+    n = len(grams) or 1
+    p._idf = {g: math.log((n + 1) / (c + 1)) + 1 for g, c in df.items()}
+    p._norm = []
+    p._post = {}
+    for i, g in enumerate(grams):
+        w = {k: v * p._idf[k] for k, v in g.items()}
+        p._norm.append(math.sqrt(sum(x * x for x in w.values())) or 1)
+        for k, v in w.items():
+            p._post.setdefault(k, []).append((i, v))
+
+
+def similar(p: Profile, text: str, k: int = 3, min_score: float = 0.2) -> list[dict]:
+    if not p.sentences or not text.strip():
+        return []
+    q = {g: v * p._idf.get(g, 0) for g, v in _grams(text).items()}
+    qn = math.sqrt(sum(x * x for x in q.values())) or 1
+    acc = Counter()
+    for g, qv in q.items():
+        for i, v in p._post.get(g, ()):
+            acc[i] += qv * v
+    scored = sorted(((dot / (qn * p._norm[i]), i) for i, dot in acc.items()), reverse=True)
+    out, seen = [], set()
+    for score, i in scored:
+        if score < min_score or len(out) >= k:
+            break
+        s, rid, name, title = p.sentences[i]
+        if s in seen:
+            continue
+        seen.add(s)
+        out.append({"sentence": s, "req_id": rid, "name": name, "title": title, "score": round(score, 2)})
+    return out

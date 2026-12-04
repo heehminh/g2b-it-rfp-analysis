@@ -45,6 +45,8 @@ DATA_GO_KR_KEY = urllib.parse.unquote(env("DATA_GO_KR_KEY"))
 
 # 우리 기관명: 초안 점검에서 '다른 기관 이름' 경고에서 제외 (저장소에 기관명을 남기지 않도록 .env 에서 읽음)
 OUR_ORG = env("OUR_ORG")
+# 초안 문체 기준 (비우면 작성 예시 문체). 예: org:<기관명>, notice:<공고번호>
+STYLE_REF = env("STYLE_REF")
 
 # 직접 등록(업로드): 파일 1개 최대 크기, 허용 확장자
 UPLOAD_MAX_MB = 50

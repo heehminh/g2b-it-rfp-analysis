@@ -205,6 +205,7 @@ class ReqCategory(models.TextChoices):
     SER = "SER", "보안 요구사항"
     QUR = "QUR", "품질 요구사항"
     COR = "COR", "제약사항"
+    SAR = "SAR", "안전 요구사항"
     PMR = "PMR", "프로젝트 관리 요구사항"
     PSR = "PSR", "프로젝트 지원 요구사항"
 
@@ -215,6 +216,8 @@ class Draft(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="작성자", on_delete=models.CASCADE,
                               related_name="drafts")
     memo = models.TextField("메모", blank=True)
+    style_ref = models.CharField("문체 기준", max_length=300, blank=True,
+                                 help_text="이 제안요청서의 말투·고유번호·글머리를 따라 씁니다")
     created = models.DateTimeField(auto_now_add=True)
     updated = models.DateTimeField(auto_now=True)
 
@@ -235,7 +238,7 @@ class DraftItem(models.Model):
     # 입력 양식 (자연어)
     problem = models.TextField("현행 문제", blank=True)
     users = models.CharField("사용자", max_length=200, blank=True)
-    actions = models.TextField("처리 내용", blank=True, help_text="한 줄에 하나씩, 짧은 구절로")
+    actions = models.TextField("하고 싶은 것", blank=True, help_text="한 줄에 하나씩. 짧은 구절이나 평소 말투로")
     integrations = models.CharField("연계 대상", max_length=300, blank=True)
     constraints = models.TextField("제약·수치", blank=True, help_text="한 줄에 하나씩")
     # 결과
