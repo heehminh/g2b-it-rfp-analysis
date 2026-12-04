@@ -201,3 +201,27 @@ class DocsTests(TestCase):
         dl.assert_not_called()
         b.refresh_from_db()
         self.assertIsNotNone(b.docs_checked)
+
+    def test_permanent_errors_leave_queue_transient_retry(self):
+        import urllib.error
+        errors = {
+            "R25BK00000031": urllib.error.HTTPError("u", 404, "Not Found", {}, None),  # 없는 파일 → 다시 안 받음
+            "R25BK00000032": ValueError("깨진 문서"),                                  # 다시 해도 같음
+            "R25BK00000033": urllib.error.HTTPError("u", 503, "Unavailable", {}, None),  # 서버 일시 오류 → 다시
+            "R25BK00000034": urllib.error.URLError("timed out"),                      # 네트워크 → 다시
+        }
+        ns = {no: self.notice("bid", bid(no, f"OO ERP 구축 {no[-2:]}", ntceSpecFileNm1="제안요청서.hwp",
+                                         ntceSpecDocUrl1=f"https://example.invalid/{no}"))
+              for no in errors}
+
+        def fail(url, *a, **kw):
+            raise errors[url.rsplit("/", 1)[1]]
+
+        out = StringIO()
+        with mock.patch("pipeline.management.commands.g2b_docs.download", side_effect=fail):
+            call_command("g2b_docs", stdout=out)
+        checked = {no for no, n in ns.items() if Notice.objects.get(pk=n.pk).docs_checked}
+        self.assertEqual(checked, {"R25BK00000031", "R25BK00000032"})
+        self.assertIn("(다음에 다시 시도)", out.getvalue())
+        self.assertIn("(다시 받지 않음)", out.getvalue())
+        self.assertEqual(Run.objects.get(kind="g2b_docs").status, Run.Status.FAIL)
