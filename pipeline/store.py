@@ -246,6 +246,44 @@ def parse_document(d: Document, force: bool = False) -> int | None:
     return len(rows)
 
 
+def extract_now(f: Path, text_dir: Path) -> bool:
+    """받은 파일 1개를 바로 텍스트로 (보안 프로그램이 원본을 지우기 전에). 텍스트를 만들었으면 True"""
+    from .docs.extract import SUPPORTED, extract_file
+
+    if f.suffix.lower() not in SUPPORTED:
+        return False
+    try:
+        text = extract_file(f)
+    except Exception:  # 손상·암호 문서
+        text = None
+    if not text:
+        return False
+    text_dir.mkdir(parents=True, exist_ok=True)
+    (text_dir / (f.stem + ".txt")).write_text(text, encoding="utf-8")
+    return True
+
+
+def ingest_folder(notice: Notice, folder: Path) -> tuple[list[Document], int]:
+    """folder(원본/, 텍스트/)의 첨부를 공고에 등록하고 제안요청서 요구사항 저장. (문서 목록, 요구사항 수)
+    파일명에 '제안요청서'가 없어도(과업지시서 등) 요구사항 표가 가장 많이 잡히는 문서를 제안요청서로 본다"""
+    docs = register_documents(notice, folder)
+    if not any(d.kind == Document.Kind.RFP and d.text for d in docs):
+        scored = [(len(reqparse.parse(d.text)), d) for d in docs
+                  if d.text and d.kind != Document.Kind.NOTICE and not d.duplicate_of_id]
+        scored = [s for s in scored if s[0] > 0]
+        if scored:
+            best = max(scored, key=lambda s: s[0])[1]
+            best.kind = Document.Kind.RFP
+            best.save(update_fields=["kind"])
+    nreq = sum(parse_document(d) or 0 for d in docs)
+    if docs and notice.status == Notice.Status.COLLECTED:
+        notice.status = Notice.Status.DOCS
+        notice.save(update_fields=["status"])
+    if notice.project_id:
+        refresh_project(notice.project)
+    return docs, nreq
+
+
 # ---------------------------------------------------------------- 직접 등록 (화면 업로드)
 
 NOTICE_NO_PATTERNS = [

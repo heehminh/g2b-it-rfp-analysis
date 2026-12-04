@@ -22,9 +22,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from pipeline import store
-from pipeline.docs import reqparse
-from pipeline.docs.extract import SUPPORTED, extract_file
-from pipeline.models import Document, Notice, Run, Source
+from pipeline.models import Notice, Run, Source
 from pipeline.sources import korail
 from pipeline.sources.http import safe_name
 
@@ -140,13 +138,7 @@ class Command(BaseCommand):
             pass
         saved = korail.download_docs(detail, folder / "원본", prespec=True, log=log)
         for f in saved:
-            if f.suffix.lower() in SUPPORTED:
-                try:
-                    text = extract_file(f)
-                except Exception:  # 손상·암호 문서
-                    text = None
-                if text:
-                    (folder / "텍스트" / (f.stem + ".txt")).write_text(text, encoding="utf-8")
+            store.extract_now(f, folder / "텍스트")
 
         fields = dict(notice_no=doknr, notice_ord="", title=x.get("prdnm", "").strip(),
                       org=ORG, demand_org=ORG, posted=store.to_date(x.get("regdt")),
@@ -154,26 +146,7 @@ class Command(BaseCommand):
                       detail_url=f"{korail.BASE}/plan/rfpList.do")
         notice, _ = store.upsert_notice(Source.KORAIL_PRESPEC, fields, meta)
         project = store.assign_project(notice)
-        docs = store.register_documents(notice, folder)
-
-        # 요구사항 표가 있는 문서를 제안요청서로: 파일명에 '제안요청서'가 없어도(용역설계서 등) 표가 있으면
-        has_rfp = any(d.kind == Document.Kind.RFP and d.text for d in docs)
-        if not has_rfp:
-            scored = [(len(reqparse.parse(d.text)), d) for d in docs
-                      if d.text and d.kind != Document.Kind.NOTICE and not d.duplicate_of_id]
-            scored = [s for s in scored if s[0] > 0]
-            if scored:
-                best = max(scored, key=lambda s: s[0])[1]
-                best.kind = Document.Kind.RFP
-                best.save(update_fields=["kind"])
-        nreq = 0
-        for d in docs:
-            n = store.parse_document(d)
-            nreq += n or 0
-        if notice.status == Notice.Status.COLLECTED:
-            notice.status = Notice.Status.DOCS
-            notice.save(update_fields=["status"])
-        store.refresh_project(project)
+        docs, nreq = store.ingest_folder(notice, folder)
         texts = sum(1 for d in docs if d.text)
         result = f"첨부 {len(docs)}개(텍스트 {texts}) · " + (f"요구사항 {nreq}개" if nreq else "요구사항 표 없음")
         return result + f" · 사업#{project.pk}", len(docs), nreq

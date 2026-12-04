@@ -56,6 +56,7 @@ class NoticeAdmin(admin.ModelAdmin):
     list_display = ("title", "source", "notice_no", "notice_ord", "demand_org", "posted", "amount", "status", "project")
     list_filter = ("source", "status", "contract_method")
     search_fields = ("title", "notice_no", "prespec_no", "org", "demand_org")
+    list_select_related = ("project",)
     date_hierarchy = "posted"
     raw_id_fields = ("project",)
     readonly_fields = ("first_collected", "last_collected")
@@ -66,6 +67,7 @@ class NoticeAdmin(admin.ModelAdmin):
 class DocumentAdmin(admin.ModelAdmin):
     list_display = ("file_name", "kind", "notice", "parsed", "duplicate_of", "size")
     list_filter = ("kind", "parsed")
+    list_select_related = ("notice", "duplicate_of")
     search_fields = ("file_name", "notice__title")
     raw_id_fields = ("notice", "duplicate_of")
 
@@ -79,7 +81,8 @@ class TagInline(admin.TabularInline):
 @admin.register(Requirement)
 class RequirementAdmin(admin.ModelAdmin):
     list_display = ("req_id", "name", "category", "project", "detail_count")
-    list_filter = ("category", "project")
+    list_filter = ("category", "document__notice__source")  # 사업은 수만 개라 필터 목록에 넣지 않음 (검색 사용)
+    list_select_related = ("project",)
     search_fields = ("req_id", "name", "definition", "detail")
     raw_id_fields = ("document", "project")
     inlines = [TagInline]

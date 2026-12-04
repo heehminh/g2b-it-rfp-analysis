@@ -85,6 +85,8 @@ pipeline/               앱: 모델, 화면, 수집·추출·파싱       ← �
 
 | 명령 | 기능 |
 |---|---|
+| `g2b_collect` | 나라장터 입찰공고(용역)·사전규격(용역) 중 정보화사업을 DB에 모음 (공공조달분류 'ICT 서비스'·SW사업 여부·세부품명·사업명 키워드). 구간(입찰 7일, 사전규격 30일)별로 받고 이미 받은 구간은 건너뛰어 이어 받음. 하루 호출 한도에 걸리면 멈췄다가 다음 실행에 이어서. 담당자 개인정보는 저장하지 않음 |
+| `g2b_docs` | DB에 모은 나라장터 공고 중 중점 분야(ERP·경영지원·업무포털) 건의 제안요청서·과업지시서만 받아 바로 텍스트 추출 → 요구사항 저장 (`--limit` 건씩, 최근 공고부터, 같은 사업은 한 번만) |
 | `import_rfps` | `03_RFP수집/RFP_수집목록.csv`의 제안요청서 폴더를 DB에 적재 (사업 묶기, 같은 내용 문서 표시, 요구사항 파싱). 여러 번 실행해도 중복 없음 |
 | `g2b_search` | 나라장터 입찰공고(7일 단위)·사전규격(90일 단위) 기간 검색 → `01_데이터수집/raw/search/` JSON·CSV |
 | `g2b_fetch` | 나라장터 사전규격(`--prespec`)·입찰공고(`--bid`) 1건의 첨부 다운로드 |
@@ -104,6 +106,13 @@ pipeline/               앱: 모델, 화면, 수집·추출·파싱       ← �
 
 # RFP_수집목록.csv 에 한 줄 추가한 뒤 DB 반영
 .venv\Scripts\python manage.py import_rfps
+
+# 나라장터 정보화사업 모으기 (처음엔 2025-01-01부터, 이후엔 같은 명령으로 새 공고만)
+.venv\Scripts\python manage.py g2b_collect
+.venv\Scripts\python manage.py g2b_collect --dry-run          # 받을 구간·예상 호출 수만
+# 중점 분야 공고의 제안요청서 받기 (한 번에 20건씩)
+.venv\Scripts\python manage.py g2b_docs --list-only
+.venv\Scripts\python manage.py g2b_docs --limit 20
 
 # 테스트
 .venv\Scripts\python manage.py test pipeline

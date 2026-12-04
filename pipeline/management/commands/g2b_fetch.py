@@ -65,7 +65,8 @@ class Command(BaseCommand):
             self.stdout.write(f"  {it.get('ntceInsttNm')} / 수요 {it.get('dminsttNm')} / 추정가격 {it.get('presmptPrce')}")
 
         (out / "원본").mkdir(parents=True, exist_ok=True)
-        (out / "meta.json").write_text(json.dumps(it, ensure_ascii=False, indent=1), encoding="utf-8")
+        meta = g2b.sanitize(it, "prespec" if o["prespec"] else "bid")  # 담당자 정보 등은 남기지 않음
+        (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         for i, url, name in links:
             try:
                 path = download(url, out / "원본", i, name)

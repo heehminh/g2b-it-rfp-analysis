@@ -389,7 +389,8 @@ def _org_names() -> list[str]:
 
     ours = normalize_org(settings.OUR_ORG) if settings.OUR_ORG else ""
     names = set()
-    for org, demand in Project.objects.values_list("org", "demand_org"):
+    # 제안요청서 문장을 가져올 수 있는 기관(요구사항이 있는 사업)만: 목록만 모은 수만 개 기관은 제외
+    for org, demand in Project.objects.filter(requirements__isnull=False).distinct().values_list("org", "demand_org"):
         for n in (org, demand):
             n = normalize_org(n)
             if len(n) >= 3 and n != ours and not n.startswith("조달청"):

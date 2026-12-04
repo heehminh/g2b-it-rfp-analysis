@@ -76,6 +76,8 @@ class Notice(models.Model):
     status = models.CharField("처리 상태", max_length=20, choices=Status.choices, default=Status.COLLECTED)
     uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="등록자", null=True, blank=True,
                                     on_delete=models.SET_NULL, help_text="화면에서 직접 등록한 경우")
+    docs_checked = models.DateTimeField("첨부 확인", null=True, blank=True,
+                                        help_text="첨부(제안요청서) 받기를 마친 시각. 받을 파일이 없었어도 기록")
     first_collected = models.DateTimeField("처음 수집", auto_now_add=True)
     last_collected = models.DateTimeField("마지막 수집", auto_now=True)
 

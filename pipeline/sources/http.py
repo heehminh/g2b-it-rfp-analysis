@@ -50,6 +50,22 @@ def safe_name(name: str) -> str:
     return name[:150] or "file"
 
 
+def download_if(url: str, dest_dir: Path, index: int, accept, given_name: str = "",
+                timeout: int = 120) -> tuple[Path | None, str]:
+    """파일명을 응답 헤더에서 먼저 보고 accept(파일명)일 때만 본문을 받아 dest_dir/NN_파일명 으로 저장.
+    반환: (저장 경로 또는 None, 파일명)"""
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=timeout, context=CTX) as r:
+        name = safe_name(given_name or filename_from_headers(r.headers, f"file{index}"))
+        if not accept(name):
+            return None, name
+        data = r.read()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    path = dest_dir / f"{index:02d}_{name}"
+    path.write_bytes(data)
+    return path, name
+
+
 def download(url: str, dest_dir: Path, index: int, given_name: str = "",
              headers: dict | None = None) -> Path:
     """첨부 1개를 dest_dir/NN_파일명 으로 저장"""

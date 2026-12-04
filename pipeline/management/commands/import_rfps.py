@@ -18,6 +18,7 @@ from django.utils import timezone
 
 from pipeline import store
 from pipeline.models import Document, Notice, Project, Requirement, Run, Source
+from pipeline.sources import g2b, korail
 
 SOURCE_BY_LABEL = {
     "나라장터 입찰공고": Source.G2B_BID,
@@ -68,11 +69,13 @@ class Command(BaseCommand):
 
         if source in (Source.G2B_BID, Source.G2B_PRESPEC) and raw:
             fields = store.g2b_fields(source, raw)
+            raw = g2b.sanitize(raw, "bid" if source == Source.G2B_BID else "prespec")  # 개인정보 키 제외
         else:
             no = r["공고번호"].strip()
             fields = dict(notice_no=no, notice_ord=str(raw.get("stnum", "") or ""), title=r["사업명"],
                           org=r["공고(발주)기관"], demand_org=r["수요기관"], posted=store.to_date(r["일자"]),
                           amount=store.to_amount(r["금액"]), contract_method=r["계약방법"])
+            raw = korail.sanitize(raw)
         notice, created = store.upsert_notice(source, fields, raw)
         project = store.assign_project(notice)
         docs = store.register_documents(notice, folder, rfp_name=r["제안요청서 파일"].strip())
