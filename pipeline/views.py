@@ -17,7 +17,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Max, Q
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
@@ -25,7 +25,7 @@ from django.views.decorators.http import require_POST
 
 from . import drafting, store, style
 from .forms import ConvertForm, DraftForm, DraftItemForm, SearchForm, SignupForm, UploadForm
-from .models import Document, Draft, DraftItem, Notice, Project, Requirement
+from .models import Document, Draft, DraftItem, Notice, Project, ReqCategory, Requirement
 
 
 def _terms(q: str) -> list[str]:
@@ -244,6 +244,13 @@ def item_edit(request, pk, item_pk=None):
             it.definition = drafting.default_definition(it, profile)
         if not it.output:
             it.output = drafting.DEFAULT_OUTPUT.get(it.category, "")
+        # 화면에서 자동으로 채운 뒤 사람이 고치지 않은 칸은 최종 입력값으로 다시 계산
+        auto = {f for f in request.POST.get("auto_fields", "").split(",") if f in ("definition", "output", "detail")}
+        if auto:
+            fill = drafting.autofill(it.category, it.name, it.actions, it.integrations, it.constraints, profile)
+            for f in auto:
+                if fill[f]:
+                    setattr(it, f, fill[f])
         it.save()
         if untouched:
             messages.info(request, "문장 규칙에 맞지 않아 그대로 둔 구절: " + " / ".join(untouched))
@@ -256,6 +263,18 @@ def item_edit(request, pk, item_pk=None):
     return render(request, "pipeline/item_form.html", {
         "form": form, "draft": draft, "item": item, "profile": profile, "rows": rows,
         "display_id": profile.req_id(item.category, item.seq) if item else ""})
+
+
+@login_required
+@require_POST
+def autofill(request, pk):
+    """필수값을 넣으면 나머지 칸 자동 완성 (저장하지 않음, JSON)"""
+    draft = _own_draft(request, pk)
+    g = request.POST.get
+    category = g("category") if g("category") in ReqCategory.values else ReqCategory.SFR
+    res = drafting.autofill(category, (g("name") or "").strip()[:200], g("actions") or "",
+                            g("integrations") or "", g("constraints") or "", style.get(draft.style_ref))
+    return JsonResponse(res)
 
 
 @login_required

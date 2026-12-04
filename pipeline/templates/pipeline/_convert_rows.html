@@ -20,6 +20,7 @@ document.querySelectorAll("[data-use]").forEach(function (b) {
     } else {  // 세부내용 끝에 덧붙임
       box.value = (box.value.trim() ? box.value.replace(/\s+$/, "") + "\n" : "") + line;
     }
+    box.dispatchEvent(new Event("input", {bubbles: true}));  // 사람이 고친 것으로 처리 (자동 완성이 덮어쓰지 않음)
     b.textContent = "넣음";
   });
 });

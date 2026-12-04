@@ -108,7 +108,7 @@ class DraftItemForm(forms.ModelForm):
             "integrations": forms.TextInput(attrs={"placeholder": "그룹웨어 전자결재, SSO"}),
             "detail": forms.Textarea(attrs={"rows": 6}),
         }
-        labels = {"detail": "세부내용 (최종, 비워 두면 자동 변환 문장 사용)"}
+        labels = {"detail": "세부내용 (최종, 비워 두면 자동으로 채움)"}
         help_texts = {"actions": "한 줄에 하나씩. 짧은 구절('OCR 지원')이나 평소 말투('엑셀로 뽑을 수 있게 해줘') 모두 됩니다"}
 
     category = forms.ChoiceField(label="분류", choices=ReqCategory.choices)

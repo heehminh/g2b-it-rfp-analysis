@@ -66,8 +66,10 @@ class Profile:
     def_tails: dict = field(default_factory=dict)      # 분류 코드 → 정의 꼬리 문구
     prefer: dict = field(default_factory=dict)         # 동의어 치환 (연동 → 연계 등)
     stats: dict = field(default_factory=dict)          # 화면 표시용 근거
-    pool: object = None                                # 비슷한 문장 모음 (Pool, 기관별로 공유)
+    pool: object = None                                # 비슷한 문장·요구사항 모음 (OrgPool, 기관별로 공유)
+    outputs: dict = field(default_factory=dict)        # 분류 코드 → 가장 많이 쓴 산출정보
     pool_title: str = ""                               # 비슷한 문장을 찾는 범위 (화면 표시용)
+    org: str = ""                                      # 문체 기준 제안요청서의 기관 (비슷한 요구사항 우선순위)
     n_docs: int = 0
     n_reqs: int = 0
 
@@ -211,8 +213,18 @@ def _build(ref: str, _ver) -> Profile:
         words.update(re.findall(r"[가-힣]+", r.detail))
     # 비슷한 문장 모음: 공고 1건이 기준이면 같은 기관의 제안요청서 전체에서 찾음 (말투는 그 1건 기준)
     org = reqs[0].document.notice.demand_org
+    p.org = org
     p.pool = _pool(f"org:{org}" if org else ref, _ver)
     p.pool_title = p.pool.title
+
+    # 분류별로 가장 많이 쓴 산출정보 (표 칸 경계 '│' 뒤 찌꺼기는 버림)
+    outs = {}
+    for r in reqs:
+        code = code_for_label(r.category)
+        out = re.sub(r"\s*│.*$", "", re.sub(r"\s+", " ", r.output or "")).strip(" •·-")
+        if code and out:
+            outs.setdefault(code, Counter())[re.sub(r"\s+", " ", out)] += 1
+    p.outputs = {code: c.most_common(1)[0][0] for code, c in outs.items()}
     if ends:
         p.ending = ends.most_common(1)[0][0]
     for a, b in SYNONYMS:
@@ -277,37 +289,90 @@ class Pool:
                 self.post.setdefault(k, []).append((i, v))
 
 
+    def search(self, text: str, k: int = 3, min_score: float = 0.2) -> list[tuple[float, int]]:
+        """[(점수, 번호)] 높은 순"""
+        if not self.sentences or not (text or "").strip():
+            return []
+        q = {g: v * self.idf.get(g, 0) for g, v in _grams(text).items()}
+        qn = math.sqrt(sum(x * x for x in q.values())) or 1
+        acc = Counter()
+        for g, qv in q.items():
+            for i, v in self.post.get(g, ()):
+                acc[i] += qv * v
+        scored = sorted(((dot / (qn * self.norm[i]), i) for i, dot in acc.items()), reverse=True)
+        return [(round(sc, 2), i) for sc, i in scored if sc >= min_score][: k * 3]
+
+
 EMPTY_POOL = Pool([])
 
 
+class OrgPool:
+    """기관(또는 공고) 범위의 문장 모음"""
+
+    def __init__(self, reqs: list, title: str):
+        self.title = title
+        self.sent = Pool([(s, r.req_id, r.name, r.document.notice.title) for r in reqs for s in sentences_of(r.detail)])
+
+
+class ReqIndex:
+    """DB 전체 요구사항을 이름·정의로 찾기 (세부내용 후보용, 문장 단위보다 가벼움)"""
+
+    def __init__(self, reqs: list):
+        self.pool = Pool([(f"{r.name} {r.definition}", r.req_id, r.name, r.document.notice.title,
+                           r.document.notice.demand_org or r.document.notice.org) for r in reqs])
+        self.details = [r.detail for r in reqs]
+
+
+@lru_cache(maxsize=1)
+def _req_index(_ver) -> ReqIndex:
+    from .models import Requirement
+    qs = (Requirement.objects.filter(document__duplicate_of__isnull=True).select_related("document__notice")
+          .defer("document__text", "document__notice__raw"))
+    return ReqIndex(list(qs))
+
+
 @lru_cache(maxsize=2)
-def _pool(scope: str, _ver) -> Pool:
-    """범위(org:기관 / notice:공고번호)의 문장 모음. 같은 기관의 공고들이 하나를 함께 씀"""
+def _pool(scope: str, _ver) -> OrgPool:
+    """범위(org:기관 / notice:공고번호)의 모음. 같은 기관의 공고들이 하나를 함께 씀"""
     title, reqs = _requirements(scope)
     reqs = list(reqs)
-    sentences = [(s, r.req_id, r.name, r.document.notice.title) for r in reqs for s in sentences_of(r.detail)]
     n_docs = len({r.document_id for r in reqs})
-    return Pool(sentences, f"{scope.split(':', 1)[1]} 제안요청서 {n_docs}건" if scope.startswith("org:") else title)
+    return OrgPool(reqs, f"{scope.split(':', 1)[1]} 제안요청서 {n_docs}건" if scope.startswith("org:") else title)
 
 
 def similar(p: Profile, text: str, k: int = 3, min_score: float = 0.2) -> list[dict]:
-    pool = p.pool or EMPTY_POOL
-    if not pool.sentences or not text.strip():
-        return []
-    q = {g: v * pool.idf.get(g, 0) for g, v in _grams(text).items()}
-    qn = math.sqrt(sum(x * x for x in q.values())) or 1
-    acc = Counter()
-    for g, qv in q.items():
-        for i, v in pool.post.get(g, ()):
-            acc[i] += qv * v
-    scored = sorted(((dot / (qn * pool.norm[i]), i) for i, dot in acc.items()), reverse=True)
+    """비슷한 실제 문장"""
+    pool = p.pool.sent if p.pool else EMPTY_POOL
     out, seen = [], set()
-    for score, i in scored:
-        if score < min_score or len(out) >= k:
-            break
+    for score, i in pool.search(text, k, min_score):
         s, rid, name, title = pool.sentences[i]
         if s in seen:
             continue
         seen.add(s)
-        out.append({"sentence": s, "req_id": rid, "name": name, "title": title, "score": round(score, 2)})
+        out.append({"sentence": s, "req_id": rid, "name": name, "title": title, "score": score})
+        if len(out) >= k:
+            break
+    return out
+
+
+ORG_BONUS = 0.05  # 문체 기준과 같은 기관의 요구사항을 조금 앞에
+
+
+def similar_requirements(p: Profile, text: str, k: int = 3, min_score: float = 0.35) -> list[dict]:
+    """이름·정의가 비슷한 실제 요구사항 (DB 전체, 세부내용 포함). 문체 기준 기관 것을 조금 앞에"""
+    idx = _req_index(_version())
+    hits = []
+    for score, i in idx.pool.search(text, k * 3, min_score):
+        _, rid, name, title, org = idx.pool.sentences[i]
+        hits.append((score + (ORG_BONUS if p.org and org == p.org else 0), score, i))
+    out, seen = [], set()
+    for _, score, i in sorted(hits, reverse=True):
+        _, rid, name, title, org = idx.pool.sentences[i]
+        detail = idx.details[i]
+        if not detail.strip() or (name, detail[:80]) in seen:
+            continue
+        seen.add((name, detail[:80]))
+        out.append({"req_id": rid, "name": name, "title": title, "org": org, "score": score, "detail": detail})
+        if len(out) >= k:
+            break
     return out

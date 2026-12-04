@@ -420,3 +420,64 @@ def lint(item, org_names: list[str] | None = None) -> list[str]:
         if n in flat:
             warnings.append(f"다른 기관 이름: '{n}'")
     return warnings
+
+
+# ---------------------------------------------------------------- 자동 완성 (필수값 → 나머지 칸)
+
+def detail_blocks(detail: str, profile: "style.Profile", max_items: int = 20) -> list[str]:
+    """다른 요구사항의 세부내용('· 항목 - 하위' 한 줄 = 항목 하나) → 문체 기준 글머리 묶음 목록.
+    묶음 하나 = 항목 줄 + 그 아래 하위 줄 (체크 목록의 한 칸)"""
+    blocks = []
+    for line in (detail or "").splitlines():
+        line = re.sub(r"^[\s·•○◦❍■□￮◯]+", "", line).strip()
+        line = re.sub(r"\s*│.*$", "", line)
+        if not line:
+            continue
+        parts = re.split(r"\s(?=[-・]\s)", line)
+        rows = [f"{profile.bullet} {parts[0].strip()}"]
+        rows += [f"  {profile.sub_bullet} {x.lstrip('-・ ').strip()}" for x in parts[1:] if x.strip("-・ ")]
+        block = "\n".join(rows)
+        if block not in blocks:
+            blocks.append(block)
+        if len(blocks) >= max_items:
+            break
+    return blocks
+
+
+def restyle_detail(detail: str, profile: "style.Profile", max_items: int = 10) -> str:
+    return "\n".join(detail_blocks(detail, profile, max_items))
+
+
+AUTO_ITEMS = 10  # 이름만 넣었을 때 첫 후보에서 미리 넣는 항목 수
+
+
+def autofill(category: str, name: str, actions: str = "", integrations: str = "", constraints: str = "",
+             profile: "style.Profile | None" = None) -> dict:
+    """필수값(분류·이름)과 입력한 내용으로 정의·산출정보·세부내용을 채움.
+    세부내용: '하고 싶은 것'·제약·연계가 있으면 그 변환 문장, 없으면 이름이 비슷한 실제 요구사항(DB 전체)의 세부내용.
+    candidates: 비슷한 요구사항과 그 세부내용 항목 목록 (화면에서 체크해 넣음)"""
+    from types import SimpleNamespace
+
+    profile = profile or style.DEFAULT
+    item = SimpleNamespace(category=category, name=name, actions=actions or "", integrations=integrations or "",
+                           constraints=constraints or "")
+    res = {
+        "definition": default_definition(item, profile) if name else "",
+        "output": profile.outputs.get(category) or DEFAULT_OUTPUT.get(category, ""),
+        "detail": "", "converted": "", "untouched": [], "source": {"kind": "none"}, "candidates": [],
+    }
+    if name:
+        for c in style.similar_requirements(profile, name, k=5):
+            items = detail_blocks(c["detail"], profile)
+            if items:
+                res["candidates"].append({"req_id": c["req_id"], "name": c["name"], "title": c["title"],
+                                          "org": c["org"], "score": c["score"], "items": items})
+    if (item.actions + item.constraints + item.integrations).strip():
+        res["converted"], res["untouched"] = suggest_detail(item, profile)
+        res["detail"] = res["converted"]
+        res["source"] = {"kind": "converted"}
+    elif res["candidates"]:
+        first = res["candidates"][0]
+        res["detail"] = "\n".join(first["items"][:AUTO_ITEMS])
+        res["source"] = {"kind": "similar", "req_id": first["req_id"], "name": first["name"], "title": first["title"]}
+    return res

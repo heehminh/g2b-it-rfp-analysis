@@ -39,3 +39,16 @@ td.id { white-space:nowrap; }
 button.small { padding:1px 7px; font-size:12.5px; margin-right:4px; }
 .similar { margin:2px 0 6px; } table.convert td { font-size:14px; }
 textarea#result { font-family:inherit; }
+.req { color:#cf222e; font-weight:bold; }
+.legend { color:var(--muted); font-size:13px; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+.autofilled { background:#fffdf0; }
+.typing { background:#fff4c2; outline:2px solid #f2cc60; }
+.autofill-bar { margin:8px 0; padding:6px 10px; background:#fff8db; border:1px solid #f2cc60; border-radius:6px; font-size:13.5px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.autofill-bar[hidden] { display:none; }
+#autofill-source { margin-top:-4px; font-size:13.5px; }
+#autofill-source .cand-head { font-weight:bold; margin:10px 0 4px; }
+#autofill-source details.cand { border:1px solid var(--line); border-radius:6px; padding:4px 10px; margin:4px 0; background:#fff; }
+#autofill-source summary { cursor:pointer; padding:3px 0; }
+#autofill-source .cand-item { display:flex; gap:8px; align-items:flex-start; padding:3px 0; border-top:1px dashed var(--line); cursor:pointer; }
+#autofill-source .cand-item input { margin-top:3px; width:auto; }
+#autofill-source details button { margin:6px 0 4px; }

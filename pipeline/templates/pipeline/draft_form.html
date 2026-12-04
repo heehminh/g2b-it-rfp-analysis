@@ -1,9 +1,12 @@
 {% extends "pipeline/base.html" %}
+{% load static %}
 {% block title %}초안 정보{% endblock %}
 {% block content %}
 <h1>{% if draft %}초안 정보 수정{% else %}새 초안{% endif %}</h1>
-<form method="post" style="max-width:640px">{% csrf_token %}
-  {% for f in form %}<div class="field">{{ f.label_tag }}{{ f }}{% if f.help_text %}<div class="help">{{ f.help_text }}</div>{% endif %}{{ f.errors }}</div>{% endfor %}
+<p class="legend"><span class="req">*</span> 필수 · 사업명을 넣으면 대상 시스템을 자동으로 채웁니다.</p>
+<form method="post" style="max-width:640px" data-draft-form>{% csrf_token %}
+  {% for f in form %}{% include "pipeline/_field.html" with f=f %}{% endfor %}
   <button type="submit">저장</button>
 </form>
+<script src="{% static 'pipeline/autofill.js' %}"></script>
 {% endblock %}

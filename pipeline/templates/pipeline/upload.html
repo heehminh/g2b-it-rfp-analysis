@@ -4,14 +4,15 @@
 <h1>제안요청서 등록</h1>
 <p class="muted">자동 수집에서 빠진 제안요청서를 올리면 텍스트를 뽑고 요구사항 표를 찾아 DB에 넣습니다.
 다른 기관의 공개된 공고 문서만 올려 주세요. 원본 파일은 보안 프로그램이 지울 수 있어 텍스트를 DB에 보관합니다.</p>
+<p class="legend"><span class="req">*</span> 필수</p>
 <form method="post" enctype="multipart/form-data" id="upform">{% csrf_token %}
   {{ form.non_field_errors }}
   <div class="grid2">
   {% for f in form %}{% if f.name != "files" and f.name != "rfp_files" %}
-    <div class="field">{{ f.label_tag }}{{ f }}{% if f.help_text %}<div class="help">{{ f.help_text }}</div>{% endif %}{{ f.errors }}</div>
+    {% include "pipeline/_field.html" with f=f %}
   {% endif %}{% endfor %}
   </div>
-  <div class="field">{{ form.files.label_tag }}{{ form.files }}{{ form.files.errors }}
+  <div class="field"><label for="{{ form.files.id_for_label }}">{{ form.files.label }} <span class="req" title="필수 입력">*</span></label>{{ form.files }}{{ form.files.errors }}
     <div class="help">한 번에 10개, 파일당 50MB까지. 아래에서 제안요청서 파일을 골라 주세요 (고르지 않으면 파일명에 '제안요청서'가 들어간 파일).</div>
     <div id="rfp-pick"></div>
   </div>

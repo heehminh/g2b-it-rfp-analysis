@@ -21,7 +21,7 @@ ROW_SPLIT_B = re.compile(r"│\s*고유번호\s*│(?=\s*[A-Z]{2,4}-\d{3})")
 FIELD = {
     "분류": re.compile(r"^\s*([^│]+?)\s*│"),
     "ID": re.compile(r"(?:고유번호\s*│\s*|^\s*)([A-Z]{2,4}-\d{3}(?:\s*~\s*\d{3})?)"),
-    "명칭": re.compile(r"요구사항\s*명(?:칭)?\s*│\s*([^│]+)"),
+    "명칭": re.compile(r"요구사항\s*(?:명(?:칭)?|이름)\s*│\s*([^│]+)"),
     "정의": re.compile(r"정의\s*│\s*([^│]+)"),
 }
 DETAIL = re.compile(r"세부\s*내용")
@@ -52,7 +52,7 @@ def _parse_layout_c(text):
         body = text[m.end(): ms[i + 1].start() if i + 1 < len(ms) else len(text)]
         # 다음 대제목(Ⅴ. 등) 이후 내용은 잘라냄
         body = re.split(rf"\n\s*(?:{ROMAN})\s*[.\s]", body)[0]
-        name = re.search(r"^요구사항\s*명(?:칭)?\s+(.+)$", body, re.M)
+        name = re.search(r"^요구사항\s*(?:명(?:칭)?|이름)\s+(.+)$", body, re.M)
         define = re.search(r"^정의\s+(.+)$", body, re.M)
         parts = re.split(r"세부\s*\n?\s*내용", body, maxsplit=1)
         detail = parts[1] if len(parts) > 1 else ""

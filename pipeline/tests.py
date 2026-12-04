@@ -48,6 +48,7 @@ class ReqParseTests(TestCase):
         rows = reqparse.parse(text)
         self.assertEqual(rows[0]["요구사항ID"], "FUN-003")
         self.assertEqual(rows[0]["세부항목수"], 2)
+        self.assertEqual(rows[0]["명칭"], "채용검증")  # '요구사항 이름' 라벨
 
     def test_layout_c(self):
         rows = reqparse.parse(LAYOUT_C)
@@ -409,7 +410,8 @@ STYLE_DOC = (
 )
 
 
-class StyleProfileTests(StaffMixin, TestCase):
+class StyleDocMixin(StaffMixin):
+    """STYLE_DOC 제안요청서를 문체 기준으로 등록"""
     def setUp(self):
         super().setUp()
         import tempfile
@@ -426,6 +428,8 @@ class StyleProfileTests(StaffMixin, TestCase):
                 store.parse_document(d)
         self.ref = "notice:R26BK00000099"
 
+
+class StyleProfileTests(StyleDocMixin, TestCase):
     def test_profile_learned(self):
         from . import style
         p = style.get(self.ref)
@@ -455,3 +459,90 @@ class StyleProfileTests(StaffMixin, TestCase):
         self.assertContains(r, "￮ 결재 상신 시 모바일로 알림을 발송하여야 함")
         r = self.client.get(f"/drafts/{d.pk}/items/{d.items.get().pk}/")
         self.assertEqual(r.status_code, 200)
+
+
+class AutofillTests(StyleDocMixin, TestCase):
+    """필수값(분류·이름)을 넣으면 정의·산출정보·세부내용 자동 완성"""
+    def setUp(self):
+        super().setUp()
+        from .models import Draft
+        self.draft = Draft.objects.create(title="초안", owner=self.user, style_ref=self.ref)
+        self.url = f"/drafts/{self.draft.pk}/autofill/"
+
+    def test_similar_requirement_when_only_name(self):
+        r = self.client.post(self.url, {"category": "SFR", "name": "전자결재"}).json()
+        self.assertEqual(r["source"]["kind"], "similar")
+        self.assertEqual(r["source"]["req_id"], "FUN-001")
+        self.assertIn("￮ 결재선 지정", r["detail"])
+        self.assertTrue(r["definition"])
+        self.assertEqual(r["output"], "설계서")  # 문체 기준에서 많이 쓴 산출정보
+        self.assertNotIn("│", r["output"] + r["detail"])
+
+    def test_converted_when_actions(self):
+        r = self.client.post(self.url, {"category": "SFR", "name": "모바일 결재",
+                                        "actions": "결재 올리면 폰으로 알림 가게 해줘"}).json()
+        self.assertEqual(r["source"]["kind"], "converted")
+        self.assertIn("￮ 결재 상신 시 모바일로 알림을 발송하여야 함", r["detail"])
+        self.assertEqual(r["converted"], r["detail"])
+
+    def test_candidates_checklist(self):
+        # 하고 싶은 것을 써도 비슷한 요구사항 항목 목록은 같이 줌 (체크해서 넣기)
+        r = self.client.post(self.url, {"category": "SFR", "name": "전자결재", "actions": "승인 처리"}).json()
+        c = r["candidates"][0]
+        self.assertEqual(c["req_id"], "FUN-001")
+        self.assertEqual(c["org"], "OO공사")
+        self.assertEqual(c["items"][0], "￮ 결재선 지정\n  - 결재선을 지정할 수 있도록 개선하여야 함")
+        self.assertEqual(len(c["items"]), 2)
+
+    def test_default_style_searches_whole_db(self):
+        # 문체 기준이 없는 초안도 DB 전체에서 비슷한 요구사항을 찾음
+        from .models import Draft
+        d = Draft.objects.create(title="기본 문체 초안", owner=self.user, style_ref="")
+        r = self.client.post(f"/drafts/{d.pk}/autofill/", {"category": "SFR", "name": "전자결재"}).json()
+        self.assertEqual(r["source"]["kind"], "similar")
+        self.assertIn("○ 결재선 지정", r["detail"])  # 기본 문체 글머리
+
+    def test_bad_category_and_access(self):
+        from django.contrib.auth.models import User
+
+        from .models import Draft
+        self.assertEqual(self.client.post(self.url, {"category": "XXX", "name": "전자결재"}).status_code, 200)
+        self.assertEqual(self.client.get(self.url).status_code, 405)
+        other = Draft.objects.create(title="남의 초안", owner=User.objects.create_user("staff2", password="pw-test-only"))
+        self.assertEqual(self.client.post(f"/drafts/{other.pk}/autofill/", {"name": "x"}).status_code, 404)
+        self.client.logout()
+        self.assertEqual(self.client.post(self.url, {"name": "x"}).status_code, 302)
+
+    def _save(self, **kw):
+        post = {"category": "SFR", "name": "모바일 결재", "actions": "", "integrations": "", "constraints": "",
+                "definition": "", "problem": "", "users": "", "detail": "", "output": ""}
+        post.update(kw)
+        return self.client.post(f"/drafts/{self.draft.pk}/items/new/", post)
+
+    def test_save_recomputes_only_auto_fields(self):
+        # 화면이 이름만 보고 채운 세부내용(auto) → 저장 시 '하고 싶은 것' 기준으로 다시 계산
+        self._save(actions="결재 올리면 폰으로 알림 가게 해줘", detail="￮ 예전 자동 문장", auto_fields="detail")
+        self.assertIn("발송하여야 함", self.draft.items.get().detail)
+        self.draft.items.all().delete()
+        # 사람이 고친 칸(auto 아님)은 그대로
+        self._save(actions="결재 올리면 폰으로 알림 가게 해줘", detail="￮ 직접 쓴 문장", auto_fields="definition,bogus")
+        self.assertEqual(self.draft.items.get().detail, "￮ 직접 쓴 문장")
+
+    def test_save_fills_empty_detail_from_similar(self):
+        self._save(name="전자결재", auto_fields="definition,output,detail")
+        it = self.draft.items.get()
+        self.assertIn("결재선 지정", it.detail)
+        self.assertEqual(it.output, "설계서")
+
+    def test_required_marks(self):
+        r = self.client.get(f"/drafts/{self.draft.pk}/items/new/")
+        html = r.content.decode()
+        for fid in ("id_category", "id_name"):
+            label = html.split(f'<label for="{fid}">', 1)[1].split("</label>", 1)[0]
+            self.assertIn('class="req"', label, fid)
+        label = html.split('<label for="id_definition">', 1)[1].split("</label>", 1)[0]
+        self.assertNotIn('class="req"', label)
+        self.assertContains(r, 'name="auto_fields"')
+        self.assertContains(r, "autofill.js")
+        r = self.client.get("/drafts/new/")
+        self.assertIn('class="req"', r.content.decode().split('<label for="id_title">', 1)[1].split("</label>", 1)[0])

@@ -1,33 +1,45 @@
 {% extends "pipeline/base.html" %}
+{% load static %}
 {% block title %}요구사항 입력{% endblock %}
 {% block content %}
 <h1>{% if item %}{{ display_id }} 수정{% else %}요구사항 추가{% endif %} <span class="muted">· {{ draft.title }}</span></h1>
-<p class="muted">'하고 싶은 것'·'제약'을 한 줄에 하나씩 적으면 문체 기준(<b>{{ profile.title }}</b>)의 말투로 바꿔 드립니다.
-바뀐 문장은 제안이고, 아래 '세부내용(최종)'에서 고칠 수 있습니다.</p>
-<form method="post">{% csrf_token %}
+<p class="legend"><span class="req">*</span> 필수 · 필수값(분류, {{ profile.name_label }})을 넣으면(쓰다가 잠시 멈추거나 Enter) 정의·산출정보·세부내용이 자동으로 채워지고,
+비슷한 요구사항의 세부내용이 체크 목록으로 나옵니다. '하고 싶은 것'을 적으면 세부내용을 문체 기준(<b>{{ profile.title }}</b>)의 말투로 다시 채웁니다.
+채워진 내용은 언제든 고칠 수 있습니다.</p>
+<form method="post" data-autofill-url="{% url 'pipeline:autofill' draft.pk %}">{% csrf_token %}
+  <input type="hidden" name="auto_fields" id="auto_fields" value="">
   <div class="grid2">
     <div>
-      <div class="field">{{ form.category.label_tag }}{{ form.category }}{{ form.category.errors }}</div>
-      <div class="field">{{ form.name.label_tag }}{{ form.name }}{{ form.name.errors }}
-        <div class="help"><a href="#" id="similar">다른 기관의 비슷한 요구사항 보기</a></div></div>
-      <div class="field">{{ form.definition.label_tag }}{{ form.definition }}<div class="help">비워 두면 명칭으로 채웁니다</div></div>
-      <div class="field">{{ form.users.label_tag }}{{ form.users }}</div>
-      <div class="field">{{ form.integrations.label_tag }}{{ form.integrations }}<div class="help">쉼표로 구분</div></div>
-      <div class="field">{{ form.output.label_tag }}{{ form.output }}<div class="help">비워 두면 분류별 기본값</div></div>
+      {% include "pipeline/_field.html" with f=form.category %}
+      {% include "pipeline/_field.html" with f=form.name %}
+      <div class="help" style="margin-top:-6px"><a href="#" id="similar">다른 기관의 비슷한 요구사항 보기</a></div>
+      {% include "pipeline/_field.html" with f=form.definition help="자동으로 채워집니다" %}
+      {% include "pipeline/_field.html" with f=form.users %}
+      {% include "pipeline/_field.html" with f=form.integrations help="쉼표로 구분" %}
+      {% include "pipeline/_field.html" with f=form.output help="자동으로 채워집니다 (문체 기준 제안요청서에서 가장 많이 쓴 산출정보)" %}
     </div>
     <div>
-      <div class="field">{{ form.problem.label_tag }}{{ form.problem }}<div class="help">요구사항 표에는 들어가지 않고 '현황 및 문제점' 작성용으로 모아 둡니다</div></div>
-      <div class="field">{{ form.actions.label_tag }}{{ form.actions }}</div>
-      <div class="field">{{ form.constraints.label_tag }}{{ form.constraints }}</div>
+      {% include "pipeline/_field.html" with f=form.problem help="요구사항 표에는 들어가지 않고 '현황 및 문제점' 작성용으로 모아 둡니다" %}
+      {% include "pipeline/_field.html" with f=form.actions %}
+      {% include "pipeline/_field.html" with f=form.constraints %}
     </div>
+  </div>
+  <div id="autofill-bar" class="autofill-bar" hidden>
+    <span id="autofill-status"></span>
+    <button type="button" class="light small" id="autofill-skip">바로 채우기 (Esc)</button>
+    <button type="button" class="light small" id="autofill-again">다시 채우기</button>
   </div>
   {% if rows %}<div class="field"><label>변환 결과와 비슷한 실제 문장</label>
     {% include "pipeline/_convert_rows.html" with target="id_detail" %}</div>{% endif %}
-  <div class="field">{{ form.detail.label_tag }}{{ form.detail }}{{ form.detail.errors }}</div>
-  <button type="submit" name="continue" value="1">저장하고 계속 고치기</button>
-  <button type="submit" class="light">저장하고 목록으로</button>
-  <a href="{% url 'pipeline:draft_detail' draft.pk %}">취소</a>
+  {% include "pipeline/_field.html" with f=form.detail %}
+  <div id="autofill-source"></div>
+  <p style="margin-top:14px">
+    <button type="submit" name="continue" value="1">저장하고 계속 고치기</button>
+    <button type="submit" class="light">저장하고 목록으로</button>
+    <a href="{% url 'pipeline:draft_detail' draft.pk %}">취소</a>
+  </p>
 </form>
+<script src="{% static 'pipeline/autofill.js' %}"></script>
 <script>
 document.getElementById("similar").addEventListener("click", function (e) {
   e.preventDefault();
