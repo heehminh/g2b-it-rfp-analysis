@@ -8,6 +8,7 @@
 - Tag: 요구사항 기능 태그 (규칙 버전 기록, 검수 여부)
 - Run: 실행 기록 (수집 구간, 성공·실패, 건수)
 """
+from django.conf import settings
 from django.db import models
 
 
@@ -17,6 +18,7 @@ class Source(models.TextChoices):
     G2B_PLAN = "g2b_plan", "나라장터 발주계획"
     KORAIL_BID = "korail_bid", "한국철도공사 전자조달 입찰공고"
     KORAIL_PRESPEC = "korail_prespec", "한국철도공사 전자조달 사전공개"
+    MANUAL = "manual", "직접 등록"
 
 
 class Project(models.Model):
@@ -72,6 +74,8 @@ class Notice(models.Model):
     detail_url = models.URLField("상세 URL", max_length=1000, blank=True)
     raw = models.JSONField("원본", default=dict, blank=True)
     status = models.CharField("처리 상태", max_length=20, choices=Status.choices, default=Status.COLLECTED)
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="등록자", null=True, blank=True,
+                                    on_delete=models.SET_NULL, help_text="화면에서 직접 등록한 경우")
     first_collected = models.DateTimeField("처음 수집", auto_now_add=True)
     last_collected = models.DateTimeField("마지막 수집", auto_now=True)
 
@@ -99,6 +103,8 @@ class Document(models.Model):
     kind = models.CharField("종류", max_length=10, choices=Kind.choices, default=Kind.OTHER)
     path = models.CharField("저장 경로", max_length=500, help_text="프로젝트 폴더 기준 상대 경로")
     text_path = models.CharField("텍스트 경로", max_length=500, blank=True)
+    text = models.TextField("추출 텍스트", blank=True,
+                            help_text="원본 파일은 보안 프로그램이 지울 수 있으므로 텍스트를 DB에 보관")
     sha256 = models.CharField(max_length=64, blank=True, db_index=True)
     size = models.BigIntegerField("크기", default=0)
     duplicate_of = models.ForeignKey("self", verbose_name="같은 내용 문서", null=True, blank=True,
@@ -184,3 +190,71 @@ class Run(models.Model):
 
     def __str__(self):
         return f"{self.kind} {self.started:%Y-%m-%d %H:%M} {self.get_status_display()}"
+
+
+# ---------------------------------------------------------------- 제안요청서 초안 (작성 도우미)
+# 초안에는 우리 기관 내부 정보(현행 문제 등)가 들어가므로 로컬 DB에만 둔다.
+
+class ReqCategory(models.TextChoices):
+    ECR = "ECR", "시스템 장비 구성 요구사항"
+    SFR = "SFR", "기능 요구사항"
+    PER = "PER", "성능 요구사항"
+    SIR = "SIR", "인터페이스 요구사항"
+    DAR = "DAR", "데이터 요구사항"
+    TER = "TER", "테스트 요구사항"
+    SER = "SER", "보안 요구사항"
+    QUR = "QUR", "품질 요구사항"
+    COR = "COR", "제약사항"
+    PMR = "PMR", "프로젝트 관리 요구사항"
+    PSR = "PSR", "프로젝트 지원 요구사항"
+
+
+class Draft(models.Model):
+    title = models.CharField("사업명", max_length=300)
+    system = models.CharField("대상 시스템", max_length=100, blank=True, help_text="예: ERP, 그룹웨어, 업무포털")
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="작성자", on_delete=models.CASCADE,
+                              related_name="drafts")
+    memo = models.TextField("메모", blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "제안요청서 초안"
+        ordering = ["-updated"]
+
+    def __str__(self):
+        return self.title
+
+
+class DraftItem(models.Model):
+    draft = models.ForeignKey(Draft, verbose_name="초안", on_delete=models.CASCADE, related_name="items")
+    category = models.CharField("분류", max_length=3, choices=ReqCategory.choices, default=ReqCategory.SFR)
+    seq = models.PositiveIntegerField("번호", help_text="분류 안에서의 번호 → 고유번호 SFR-001")
+    name = models.CharField("요구사항 명칭", max_length=200)
+    definition = models.CharField("정의", max_length=500, blank=True)
+    # 입력 양식 (자연어)
+    problem = models.TextField("현행 문제", blank=True)
+    users = models.CharField("사용자", max_length=200, blank=True)
+    actions = models.TextField("처리 내용", blank=True, help_text="한 줄에 하나씩, 짧은 구절로")
+    integrations = models.CharField("연계 대상", max_length=300, blank=True)
+    constraints = models.TextField("제약·수치", blank=True, help_text="한 줄에 하나씩")
+    # 결과
+    suggested_detail = models.TextField("자동 변환 세부내용", blank=True)
+    detail = models.TextField("세부내용(최종)", blank=True)
+    output = models.CharField("산출정보", max_length=300, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "초안 요구사항"
+        ordering = ["draft", "category", "seq"]
+        constraints = [
+            models.UniqueConstraint(fields=["draft", "category", "seq"], name="uniq_draft_item"),
+        ]
+
+    @property
+    def req_id(self):
+        return f"{self.category}-{self.seq:03d}"
+
+    def __str__(self):
+        return f"{self.req_id} {self.name}"

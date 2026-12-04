@@ -1,0 +1,20 @@
+{% extends "pipeline/base.html" %}
+{% block title %}등록 결과{% endblock %}
+{% block content %}
+<h1>등록 결과</h1>
+{% if result.notice %}
+<p>{% if result.created %}새 공고로 등록했습니다{% else %}이미 있던 공고에 문서를 붙였습니다{% endif %}:
+  <a href="{% url 'pipeline:project_detail' result.notice.project_id %}">{{ result.notice.project.name }}</a>
+  <span class="muted">({{ result.notice.get_source_display }} {{ result.notice.notice_no }})</span></p>
+{% endif %}
+<table><tr><th>파일</th><th>결과</th><th>종류</th><th>추출 글자 수</th><th>요구사항</th></tr>
+{% for r in result.results %}<tr>
+  <td>{{ r.name }}</td>
+  <td>{{ r.status }}{% if r.existing %} → <a href="{% url 'pipeline:project_detail' r.existing.notice.project_id %}">{{ r.existing.notice.project.name }}</a>{% endif %}</td>
+  <td>{{ r.kind|default:"" }}</td>
+  <td class="num">{{ r.chars|default_if_none:"" }}</td>
+  <td>{% if r.reqs is None %}{% if r.kind == "제안요청서" %}-{% endif %}{% elif r.reqs == 0 %}<span class="warn">요구사항 표 양식 없음 (원문 검색으로 참고)</span>{% else %}{{ r.reqs }}개{% endif %}</td></tr>
+{% endfor %}</table>
+{% if not rfp_names %}<p class="warn">제안요청서로 지정된 파일이 없어 요구사항을 뽑지 않았습니다.</p>{% endif %}
+<p><a class="btn light" href="{% url 'pipeline:upload' %}">더 올리기</a></p>
+{% endblock %}

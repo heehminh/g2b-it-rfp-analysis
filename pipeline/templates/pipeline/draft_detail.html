@@ -1,0 +1,70 @@
+{% extends "pipeline/base.html" %}
+{% block title %}{{ draft.title }}{% endblock %}
+{% block content %}
+<h1>{{ draft.title }}</h1>
+<p class="muted">{{ draft.system }} · 요구사항 {{ items|length }}개 · <a href="{% url 'pipeline:draft_edit' draft.pk %}">초안 정보 수정</a></p>
+<p>
+  <a class="btn" href="{% url 'pipeline:item_new' draft.pk %}">요구사항 추가</a>
+  <button type="button" class="light" id="copy">요구사항 표 복사 (한글에 붙여넣기)</button>
+  <a class="btn light" href="{% url 'pipeline:draft_export' draft.pk %}">Excel 내려받기</a>
+  <span id="copied" class="muted"></span>
+</p>
+<p class="muted">복사한 표는 한글(HWP)에 바로 붙여넣을 수 있습니다. Excel 파일은 '다운로드' 폴더에 저장되므로 보안 프로그램이 지우기 전에 옮겨 두세요.</p>
+
+{% for it in items %}{% if it.warnings %}
+  <div class="warn">{{ it.req_id }}: {% for w in it.warnings %}{{ w }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>
+{% endif %}{% endfor %}
+
+<div id="rfp-tables">
+{% for it in items %}
+<table class="rfp-table rfp-block">
+  <tr><td class="label">요구사항 분류</td><td colspan="2">{{ it.get_category_display }}</td></tr>
+  <tr><td class="label">요구사항 고유번호</td><td colspan="2">{{ it.req_id }}</td></tr>
+  <tr><td class="label">요구사항 명칭</td><td colspan="2">{{ it.name }}</td></tr>
+  <tr><td class="label" rowspan="2">요구사항 상세설명</td><td class="label">정의</td><td>{{ it.definition }}</td></tr>
+  <tr><td class="label">세부 내용</td><td class="pre">{{ it.final }}</td></tr>
+  <tr><td class="label">산출정보</td><td colspan="2">{{ it.output }}</td></tr>
+</table>
+<div class="noprint" style="margin:-10px 0 18px">
+  <a href="{% url 'pipeline:item_edit' draft.pk it.pk %}">수정</a>
+  <form method="post" action="{% url 'pipeline:item_delete' draft.pk it.pk %}" style="display:inline" onsubmit="return confirm('삭제할까요?')">{% csrf_token %}<button class="danger" type="submit">삭제</button></form>
+</div>
+{% empty %}<p class="muted">요구사항을 추가해 주세요.</p>{% endfor %}
+</div>
+
+{% if problems %}
+<h2>현황 및 문제점 (입력 모음)</h2>
+<table><tr><th>요구사항</th><th>현행 문제</th></tr>
+{% for rid, name, prob in problems %}<tr><td>{{ rid }} {{ name }}</td><td class="pre">{{ prob }}</td></tr>{% endfor %}</table>
+{% endif %}
+
+<script>
+document.getElementById("copy").addEventListener("click", function () {
+  var src = document.getElementById("rfp-tables").cloneNode(true);
+  src.querySelectorAll(".noprint").forEach(function (n) { n.remove(); });
+  // 한글에 붙여넣을 때 CSS 파일 스타일은 따라가지 않으므로 표 테두리·배경을 직접 넣음
+  src.querySelectorAll("table").forEach(function (t) {
+    t.setAttribute("border", "1"); t.style.borderCollapse = "collapse"; t.style.width = "100%";
+    t.insertAdjacentHTML("afterend", "<p>&nbsp;</p>");
+  });
+  src.querySelectorAll("td").forEach(function (td) {
+    td.style.border = "1px solid #000"; td.style.padding = "4px 6px"; td.style.verticalAlign = "top";
+    if (td.classList.contains("label")) { td.style.background = "#eef2f7"; td.style.fontWeight = "bold"; }
+    if (td.classList.contains("pre")) { td.innerHTML = td.innerHTML.replace(/
+/g, "<br>"); }
+  });
+  var html = src.innerHTML, done = function () { document.getElementById("copied").textContent = "복사했습니다."; };
+  if (navigator.clipboard && window.ClipboardItem) {
+    navigator.clipboard.write([new ClipboardItem({
+      "text/html": new Blob([html], {type: "text/html"}),
+      "text/plain": new Blob([src.innerText], {type: "text/plain"})})]).then(done);
+  } else {  // http 서버 등 클립보드 API를 못 쓰는 경우
+    var box = document.createElement("div"); box.innerHTML = html;
+    box.style.position = "fixed"; box.style.left = "-9999px"; document.body.appendChild(box);
+    var r = document.createRange(); r.selectNodeContents(box);
+    var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+    document.execCommand("copy"); s.removeAllRanges(); box.remove(); done();
+  }
+});
+</script>
+{% endblock %}

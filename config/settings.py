@@ -43,6 +43,13 @@ ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 # 공공데이터포털 인증키: 포털의 Encoding 키를 넣어도 이중 인코딩되지 않도록 디코딩
 DATA_GO_KR_KEY = urllib.parse.unquote(env("DATA_GO_KR_KEY"))
 
+# 우리 기관명: 초안 점검에서 '다른 기관 이름' 경고에서 제외 (저장소에 기관명을 남기지 않도록 .env 에서 읽음)
+OUR_ORG = env("OUR_ORG")
+
+# 직접 등록(업로드): 파일 1개 최대 크기, 허용 확장자
+UPLOAD_MAX_MB = 50
+UPLOAD_EXTENSIONS = {".hwp", ".hwpx", ".pdf"}
+
 # 데이터 폴더 (모두 git 제외)
 RAW_DIR = BASE_DIR / "01_데이터수집" / "raw"
 RFP_DIR = BASE_DIR / "03_RFP수집"
@@ -109,4 +116,8 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+
+LOGIN_URL = "login"
+LOGIN_REDIRECT_URL = "pipeline:home"
+LOGOUT_REDIRECT_URL = "login"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

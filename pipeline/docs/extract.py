@@ -99,6 +99,8 @@ def hwp_to_text(path: Path) -> str:
     return "\n".join(lines)
 
 
+HWPX_MAX_UNCOMPRESSED = 300 * 1024 * 1024
+
 HWPX_TOKEN = re.compile(
     r"<hp:tbl\b[^>]*>|</hp:tbl>|<hp:tc\b[^>]*>|</hp:p>|<hp:t\b[^>]*/>|<hp:t\b[^>]*>(.*?)</hp:t>", re.S)
 
@@ -107,6 +109,9 @@ def hwpx_to_text(path: Path) -> str:
     """HWP 추출과 같은 형식: 표 밖 문단은 한 줄씩, 표(최상위)는 셀을 '│'로 이어 한 줄"""
     lines = []
     with zipfile.ZipFile(path) as z:
+        # 압축 폭탄 방지: 풀었을 때 전체 크기 상한
+        if sum(i.file_size for i in z.infolist()) > HWPX_MAX_UNCOMPRESSED:
+            return "[추출 불가] 압축을 푼 크기가 너무 큽니다"
         names = sorted((n for n in z.namelist() if re.match(r"Contents/section\d+\.xml", n)),
                        key=lambda n: int(re.sub(r"\D", "", n) or 0))
         for n in names:

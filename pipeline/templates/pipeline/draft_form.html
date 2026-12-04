@@ -1,0 +1,9 @@
+{% extends "pipeline/base.html" %}
+{% block title %}초안 정보{% endblock %}
+{% block content %}
+<h1>{% if draft %}초안 정보 수정{% else %}새 초안{% endif %}</h1>
+<form method="post" style="max-width:640px">{% csrf_token %}
+  {% for f in form %}<div class="field">{{ f.label_tag }}{{ f }}{% if f.help_text %}<div class="help">{{ f.help_text }}</div>{% endif %}{{ f.errors }}</div>{% endfor %}
+  <button type="submit">저장</button>
+</form>
+{% endblock %}

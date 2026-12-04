@@ -167,6 +167,18 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def mark_duplicate(d: Document) -> None:
+    """같은 사업 안에서 내용이 같은(SHA-256) 더 이른 문서가 있으면 그 문서의 사본으로 표시"""
+    n = d.notice
+    if not n.project_id or d.duplicate_of_id is not None:
+        return
+    same = (Document.objects.filter(sha256=d.sha256, notice__project_id=n.project_id, duplicate_of__isnull=True)
+            .exclude(pk=d.pk).order_by("notice__posted", "pk").first())
+    if same and (same.notice.posted or date.max) <= (n.posted or date.max):
+        d.duplicate_of = same
+        d.save(update_fields=["duplicate_of"])
+
+
 def register_documents(n: Notice, folder: Path, rfp_name: str = "") -> list[Document]:
     """folder/원본/* 를 첨부로 등록 (folder/텍스트/<이름>.txt 가 있으면 함께).
     원본이 없고 텍스트만 남은 문서도 텍스트 기준으로 등록한다 (path 비움)"""
@@ -179,6 +191,10 @@ def register_documents(n: Notice, folder: Path, rfp_name: str = "") -> list[Docu
     text_only = sorted(t for t in (folder / "텍스트").glob("*.txt")
                        if t.stem not in stems and t.stem not in registered)
     docs = [d for s, d in registered.items() if s not in stems]
+    for d in docs:  # 원본이 사라진 문서: 텍스트가 DB에 없고 파일이 남아 있으면 채움
+        if not d.text and d.text_path and (settings.BASE_DIR / d.text_path).exists():
+            d.text = (settings.BASE_DIR / d.text_path).read_text(encoding="utf-8")
+            d.save(update_fields=["text"])
     for f in originals + text_only:
         is_text_only = f in text_only
         txt = f if is_text_only else folder / "텍스트" / (f.stem + ".txt")
@@ -188,14 +204,9 @@ def register_documents(n: Notice, folder: Path, rfp_name: str = "") -> list[Docu
             notice=n, file_name=name,
             defaults=dict(kind=kind, path="" if is_text_only else rel(f),
                           text_path=rel(txt) if txt.exists() else "",
+                          text=txt.read_text(encoding="utf-8") if txt.exists() else "",
                           sha256=sha256(f), size=f.stat().st_size))
-        if n.project_id and d.duplicate_of_id is None:
-            same = (Document.objects.filter(sha256=d.sha256, notice__project_id=n.project_id,
-                                            duplicate_of__isnull=True)
-                    .exclude(pk=d.pk).order_by("notice__posted", "pk").first())
-            if same and (same.notice.posted or date.max) <= (n.posted or date.max):
-                d.duplicate_of = same
-                d.save(update_fields=["duplicate_of"])
+        mark_duplicate(d)
         docs.append(d)
     if docs and n.status == Notice.Status.COLLECTED:
         n.status = Notice.Status.DOCS
@@ -203,13 +214,21 @@ def register_documents(n: Notice, folder: Path, rfp_name: str = "") -> list[Docu
     return docs
 
 
+def doc_text(d: Document) -> str:
+    """DB에 저장된 텍스트, 없으면 텍스트 파일"""
+    if d.text:
+        return d.text
+    path = settings.BASE_DIR / d.text_path if d.text_path else None
+    return path.read_text(encoding="utf-8") if path and path.exists() else ""
+
+
 def parse_document(d: Document, force: bool = False) -> int | None:
     """제안요청서 요구사항 저장. 건너뛰면 None, 아니면 저장한 행 수"""
-    if d.kind != Document.Kind.RFP or d.duplicate_of_id or not d.text_path:
+    if d.kind != Document.Kind.RFP or d.duplicate_of_id or not (d.text or d.text_path):
         return None
     if d.parsed and not force:
         return None
-    rows = reqparse.parse((settings.BASE_DIR / d.text_path).read_text(encoding="utf-8"))
+    rows = reqparse.parse(doc_text(d))
     with transaction.atomic():
         # 다시 파싱하면 기존 행을 지우고 새로 넣음 (기능 태그 검수가 시작되면 보존 방식으로 바꿀 것)
         d.requirements.all().delete()
@@ -225,3 +244,104 @@ def parse_document(d: Document, force: bool = False) -> int | None:
             n.status = Notice.Status.PARSED
             n.save(update_fields=["status"])
     return len(rows)
+
+
+# ---------------------------------------------------------------- 직접 등록 (화면 업로드)
+
+NOTICE_NO_PATTERNS = [
+    (re.compile(r"^(R\d{2}BK\d{8})(?:-(\d{3}))?$"), Source.G2B_BID, "000"),
+    (re.compile(r"^(R\d{2}BD\d{8})$"), Source.G2B_PRESPEC, ""),
+    (re.compile(r"^(\d{7}-\d{2})$"), Source.KORAIL_BID, "00"),
+]
+
+
+def identify_notice_no(text: str) -> tuple[str, str, str] | None:
+    """공고번호 → (출처, 공고번호, 차수). 수집기가 쓰는 것과 같은 형태로 맞춰
+    나중에 같은 공고를 수집해도 같은 행이 되게 한다. 형식을 모르면 None"""
+    t = re.sub(r"\s+", "", text or "").upper()
+    for pat, source, default_ord in NOTICE_NO_PATTERNS:
+        m = pat.match(t)
+        if m:
+            no = m.group(1)
+            ord_ = (m.group(2) if m.lastindex and m.lastindex >= 2 and m.group(2) else default_ord)
+            return source, no, ord_
+    return None
+
+
+def find_document_by_hash(digest: str) -> Document | None:
+    return Document.objects.filter(sha256=digest).select_related("notice__project").first()
+
+
+def register_upload(*, title: str, org: str, demand_org: str = "", posted: date | None = None,
+                    amount: int | None = None, notice_no: str = "", source: str = "",
+                    detail_url: str = "", files: list[tuple[str, bytes]], rfp_names: set[str],
+                    user=None, log=None) -> dict:
+    """화면에서 올린 파일 등록 → 텍스트 추출 → 요구사항 파싱.
+
+    - 이미 DB에 있는 파일(SHA-256 같음)은 건너뛰고 기존 사업을 알려 준다
+    - 공고번호가 수집기 형식이면 같은 (출처, 번호, 차수)로 저장 → 나중에 수집해도 중복 없음
+    - 이미 있는 공고에 붙일 때는 공고 정보(사업명 등)를 덮어쓰지 않는다
+    반환: {"notice": Notice|None, "results": [{name, status, chars, reqs, kind, existing}]}
+    """
+    from .docs.extract import extract_file
+    from .sources.http import safe_name
+
+    results, new_files = [], []
+    for name, data in files:
+        digest = hashlib.sha256(data).hexdigest()
+        existing = find_document_by_hash(digest)
+        if existing:
+            results.append(dict(name=name, status="이미 등록된 파일", existing=existing))
+        else:
+            new_files.append((name, data, digest))
+    if not new_files:
+        return {"notice": None, "results": results}
+
+    ident = identify_notice_no(notice_no) if notice_no else None
+    if source and ident and source != ident[0]:
+        ident = (source, ident[1], ident[2])
+    if ident:
+        src, no, ord_ = ident
+    elif notice_no:
+        src, no, ord_ = source or Source.MANUAL, re.sub(r"\s+", "", notice_no), ""
+    else:
+        src, no, ord_ = Source.MANUAL, f"UP-{date.today():%Y%m%d}-{new_files[0][2][:8]}", ""
+
+    notice, created = Notice.objects.get_or_create(
+        source=src, notice_no=no, notice_ord=ord_,
+        defaults=dict(title=title, org=org, demand_org=demand_org or org, posted=posted or date.today(),
+                      amount=amount, detail_url=detail_url, uploaded_by=user,
+                      raw={"직접등록": True, "원문링크": detail_url}))
+    project = assign_project(notice)
+
+    folder = settings.RFP_DIR / "직접등록" / safe_name(
+        f"{notice.posted:%Y%m%d}_{normalize_org(notice.demand_org or notice.org)}_{notice.title}")[:120]
+    (folder / "원본").mkdir(parents=True, exist_ok=True)
+    (folder / "텍스트").mkdir(parents=True, exist_ok=True)
+    start = len(list((folder / "원본").glob("*")))
+    for i, (name, data, digest) in enumerate(new_files, start + 1):
+        fname = f"{i:02d}_{safe_name(name)}"
+        orig = folder / "원본" / fname
+        orig.write_bytes(data)
+        try:
+            text = extract_file(orig)
+        except Exception as e:  # 손상·암호 문서 등
+            text, err = None, f"추출 실패: {e.__class__.__name__}"
+        else:
+            err = "" if text is not None else "지원하지 않는 형식"
+        txt = folder / "텍스트" / (orig.stem + ".txt")
+        if text:
+            txt.write_text(text, encoding="utf-8")
+        kind = Document.Kind.RFP if name in rfp_names else doc_kind(name)
+        d = Document.objects.create(
+            notice=notice, file_name=fname, kind=kind, path=rel(orig),
+            text_path=rel(txt) if text else "", text=text or "", sha256=digest, size=len(data))
+        mark_duplicate(d)
+        reqs = parse_document(d)
+        results.append(dict(name=name, status=err or "등록", chars=len(text or ""),
+                            reqs=reqs, kind=d.get_kind_display(), document=d))
+    if notice.status == Notice.Status.COLLECTED:
+        notice.status = Notice.Status.DOCS
+        notice.save(update_fields=["status"])
+    refresh_project(project)
+    return {"notice": notice, "created": created, "results": results}

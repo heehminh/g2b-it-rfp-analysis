@@ -118,3 +118,173 @@ class AdminPagesTests(TestCase):
         for m in ("project", "notice", "document", "requirement", "tag", "run"):
             r = self.client.get(f"/admin/pipeline/{m}/")
             self.assertEqual(r.status_code, 200, m)
+
+
+# ---------------------------------------------------------------- 직원용 화면
+
+def make_hwpx(rows: list[list[str]], heading: str = "Ⅳ. 요구사항") -> bytes:
+    """테스트용 최소 HWPX: 제목 문단 + 행마다 표 하나"""
+    import io
+    import zipfile
+    from xml.sax.saxutils import escape as x
+
+    def cell(t):
+        return f"<hp:tc><hp:p><hp:t>{x(t)}</hp:t></hp:p></hp:tc>"
+    body = f"<hp:p><hp:t>{x(heading)}</hp:t></hp:p>" + "".join(
+        "<hp:tbl>" + "".join(cell(c) for c in r) + "</hp:tbl>" for r in rows)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Contents/section0.xml", f'<?xml version="1.0" encoding="UTF-8"?><hs:sec>{body}</hs:sec>')
+    return buf.getvalue()
+
+
+HWPX_ROWS = [
+    ["요구사항 분류", "기능 요구사항", "요구사항 고유번호", "SFR-001", "요구사항 명칭", "예산 편성",
+     "요구사항 상세설명", "정의", "예산 편성 기능", "세부 내용", "○ 예산 요구 등록 ○ 예산 조정", "산출정보", "설계서"],
+    ["요구사항 분류", "기능 요구사항", "요구사항 고유번호", "SFR-002", "요구사항 명칭", "전자결재",
+     "정의", "결재 기능", "세부 내용", "○ 결재선 지정 ○ 대결·전결"],
+]
+
+
+class StaffViewTests(TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+
+        from django.contrib.auth.models import User
+        from django.test import override_settings
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        ov = override_settings(RFP_DIR=Path(self.tmp.name))
+        ov.enable()
+        self.addCleanup(ov.disable)
+        self.user = User.objects.create_user("staff1", password="pw-test-only")
+        self.client.force_login(self.user)
+
+    def upload(self, name="OO_제안요청서.hwpx", data=None, **extra):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        post = {"title": "OO 경영지원시스템 구축", "org": "OO기관", "files": SimpleUploadedFile(name, data or make_hwpx(HWPX_ROWS))}
+        post.update(extra)
+        return self.client.post("/upload/", post)
+
+    def test_anonymous_redirected_to_login(self):
+        self.client.logout()
+        for url in ("/", "/search/", "/projects/", "/upload/", "/drafts/", "/drafts/new/"):
+            r = self.client.get(url)
+            self.assertEqual(r.status_code, 302, url)
+            self.assertIn("/accounts/login/", r["Location"], url)
+
+    def test_upload_hwpx_parses_requirements(self):
+        r = self.upload()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(Document.objects.count(), 1)
+        d = Document.objects.get()
+        self.assertEqual(d.kind, Document.Kind.RFP)
+        self.assertIn("SFR-001", d.text)
+        self.assertEqual(Requirement.objects.count(), 2)
+        self.assertEqual(Notice.objects.get().source, Source.MANUAL)
+
+    def test_same_file_twice_is_one_document(self):
+        self.upload()
+        r = self.upload(title="다른 이름으로 다시 올림")
+        self.assertContains(r, "이미 등록된 파일")
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(Notice.objects.count(), 1)
+        self.assertEqual(Requirement.objects.count(), 2)
+
+    def test_upload_then_collect_same_notice(self):
+        self.upload(notice_no="R26BK00000077")
+        n = Notice.objects.get()
+        self.assertEqual((n.source, n.notice_no, n.notice_ord), (Source.G2B_BID, "R26BK00000077", "000"))
+        it = {"bidNtceNo": "R26BK00000077", "bidNtceOrd": "000", "bidNtceNm": "OO 경영지원시스템 구축",
+              "ntceInsttNm": "OO기관", "dminsttNm": "OO기관", "bidNtceDt": "2026-11-01 09:00:00"}
+        n2, _ = store.upsert_notice(Source.G2B_BID, store.g2b_fields(Source.G2B_BID, it), it)
+        store.assign_project(n2)
+        self.assertEqual(Notice.objects.count(), 1)
+        self.assertEqual(Project.objects.count(), 1)
+
+    def test_bad_extension_rejected(self):
+        r = self.upload(name="목록.csv", data=b"a,b")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(Document.objects.count(), 0)
+        self.assertContains(r, "HWP·HWPX·PDF 파일만")
+
+    def test_pages_open(self):
+        self.upload()
+        p, d = Project.objects.get(), Document.objects.get()
+        for url in ("/", "/search/", "/search/?q=결재&mode=req", "/search/?q=예산&mode=text",
+                    "/search/?category=SFR", "/projects/", f"/projects/{p.pk}/", f"/documents/{d.pk}/?q=예산",
+                    "/upload/", "/drafts/", "/drafts/new/"):
+            self.assertEqual(self.client.get(url).status_code, 200, url)
+        self.assertContains(self.client.get("/search/?q=결재선&mode=req"), "SFR-002")
+
+    def test_draft_flow(self):
+        from .models import Draft, DraftItem
+        r = self.client.post("/drafts/new/", {"title": "테스트 초안", "system": "업무포털", "memo": ""})
+        draft = Draft.objects.get()
+        self.assertRedirects(r, f"/drafts/{draft.pk}/")
+        self.client.post(f"/drafts/{draft.pk}/items/new/", {
+            "category": "SFR", "name": "모바일 결재", "actions": "결재 요청 푸시 알림\n첨부파일 미리보기 가능 (20MB 이하)",
+            "integrations": "SSO", "constraints": "", "definition": "", "problem": "", "users": "", "detail": "", "output": ""})
+        it = DraftItem.objects.get()
+        self.assertEqual(it.req_id, "SFR-001")
+        self.assertIn("○ 첨부파일 미리보기(20MB 이하)가 가능하여야 함", it.detail)
+        self.assertIn("○ SSO와 연계하여야 함", it.detail)
+        r = self.client.get(f"/drafts/{draft.pk}/")
+        self.assertContains(r, "SFR-001")
+        r = self.client.get(f"/drafts/{draft.pk}/export.xlsx")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.content.startswith(b"PK"))
+        # 사람이 고친 세부내용은 다시 저장해도 덮어쓰지 않음
+        self.client.post(f"/drafts/{draft.pk}/items/{it.pk}/", {
+            "category": "SFR", "name": "모바일 결재", "actions": "승인 처리", "integrations": "", "constraints": "",
+            "definition": it.definition, "problem": "", "users": "", "detail": "직접 쓴 문장", "output": it.output})
+        it.refresh_from_db()
+        self.assertEqual(it.detail, "직접 쓴 문장")
+        self.assertEqual(it.suggested_detail, "○ 승인을 처리하여야 함")
+
+    def test_other_users_draft_hidden(self):
+        from django.contrib.auth.models import User
+
+        from .models import Draft
+        other = User.objects.create_user("staff2", password="pw-test-only")
+        d = Draft.objects.create(title="남의 초안", owner=other)
+        for url in (f"/drafts/{d.pk}/", f"/drafts/{d.pk}/edit/", f"/drafts/{d.pk}/items/new/", f"/drafts/{d.pk}/export.xlsx"):
+            self.assertEqual(self.client.get(url).status_code, 404, url)
+        self.assertNotContains(self.client.get("/drafts/"), "남의 초안")
+
+
+class DraftingRuleTests(TestCase):
+    def test_batchim(self):
+        from .drafting import has_batchim, josa
+        self.assertTrue(has_batchim("결재선"))
+        self.assertFalse(has_batchim("미리보기"))
+        self.assertTrue(has_batchim("HTML"))      # 엘
+        self.assertFalse(has_batchim("API"))      # 아이
+        self.assertTrue(has_batchim("단계 3"))    # 삼
+        self.assertEqual(josa("ERP", "을", "를"), "ERP를")
+
+    def test_to_sentence(self):
+        from .drafting import to_sentence
+        cases = {
+            "결재 요청 푸시 알림": "결재 요청 푸시 알림 기능을 제공하여야 함",
+            "첨부파일 미리보기 가능 (20MB 이하)": "첨부파일 미리보기(20MB 이하)가 가능하여야 함",
+            "OCR 지원": "OCR을 지원하여야 함",
+            "SSO 연계": "SSO와 연계하여야 함",
+            "그룹웨어 연동": "그룹웨어와 연동하여야 함",
+            "통합검색 기능": "통합검색 기능을 제공하여야 함",
+        }
+        for phrase, want in cases.items():
+            self.assertEqual(to_sentence(phrase), (want, True), phrase)
+        # 이미 문장이거나 절이 섞인 구절은 그대로
+        self.assertEqual(to_sentence("반려하면 기안자에게 알림"), ("반려하면 기안자에게 알림", False))
+        self.assertEqual(to_sentence("로그를 보관하여야 함."), ("로그를 보관하여야 함", False))
+
+    def test_lint(self):
+        from types import SimpleNamespace
+
+        from .drafting import lint
+        it = SimpleNamespace(name="통합검색", definition="", detail="○ 신속한 검색을 제공하여야 함 (OO공사 방식)", suggested_detail="")
+        w = lint(it, ["OO공사"])
+        self.assertTrue(any("신속한" in x for x in w))
+        self.assertTrue(any("OO공사" in x for x in w))

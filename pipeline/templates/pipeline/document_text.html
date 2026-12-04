@@ -1,0 +1,8 @@
+{% extends "pipeline/base.html" %}
+{% block title %}{{ d.file_name }}{% endblock %}
+{% block content %}
+<h1>{{ d.file_name }}</h1>
+<p class="muted"><a href="{% url 'pipeline:project_detail' d.notice.project_id %}">{{ d.notice.project.name }}</a> · {{ d.get_kind_display }}{% if not d.path %} · 원본 없음(텍스트만){% endif %}</p>
+<form class="inline" method="get"><input type="search" name="q" value="{{ q }}" placeholder="이 문서에서 강조할 단어"><button type="submit">강조</button></form>
+<div class="doc">{{ body }}</div>
+{% endblock %}

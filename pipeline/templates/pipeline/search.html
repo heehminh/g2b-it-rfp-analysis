@@ -1,0 +1,44 @@
+{% extends "pipeline/base.html" %}
+{% block title %}검색{% endblock %}
+{% block content %}
+<h1>검색</h1>
+<form class="inline" method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="검색어 (여러 단어는 모두 포함)">
+  <select name="mode">
+    <option value="req" {% if mode != "text" %}selected{% endif %}>요구사항</option>
+    <option value="text" {% if mode == "text" %}selected{% endif %}>제안요청서 원문</option>
+  </select>
+  {% if mode != "text" %}
+  <select name="category"><option value="">분류 전체</option>
+    {% for c in cats %}<option value="{{ c }}" {% if c == category %}selected{% endif %}>{{ c }}</option>{% endfor %}
+  </select>
+  {% endif %}
+  <button type="submit">검색</button>
+</form>
+<p class="muted">요구사항: 다른 기관 제안요청서에서 뽑은 요구사항 표 · 원문: 요구사항 표가 없는 제안요청서·과업지시서까지 본문 전체</p>
+
+{% if page %}
+<p class="muted">{{ page.paginator.count }}건</p>
+{% if mode == "text" %}
+<table><tr><th>사업 / 문서</th><th>내용</th><th>횟수</th></tr>
+{% for d in page %}<tr>
+  <td style="width:32%"><a href="{% url 'pipeline:project_detail' d.notice.project_id %}">{{ d.notice.project.name }}</a>
+      <div class="muted">{{ d.notice.posted|date:"Y-m-d" }} · <a href="{% url 'pipeline:document_text' d.pk %}?q={{ q|urlencode }}">{{ d.file_name }}</a></div></td>
+  <td>{{ d.snip }}</td><td class="num">{{ d.hits }}</td></tr>
+{% endfor %}</table>
+{% else %}
+<table><tr><th>ID</th><th>명칭 · 정의</th><th>세부내용</th><th>사업</th></tr>
+{% for r in page %}<tr>
+  <td>{{ r.req_id }}</td>
+  <td style="width:24%"><b>{{ r.name_h }}</b><div class="muted">{{ r.def_h }}</div></td>
+  <td>{{ r.snip }}</td>
+  <td style="width:22%"><a href="{% url 'pipeline:project_detail' r.project_id %}#req-{{ r.pk }}">{{ r.project.name }}</a><div class="muted">{{ r.project.first_seen|date:"Y-m-d" }}</div></td></tr>
+{% endfor %}</table>
+{% endif %}
+<div class="pager">
+  {% if page.has_previous %}<a href="?{{ query }}&page={{ page.previous_page_number }}">이전</a>{% endif %}
+  <span class="muted">{{ page.number }} / {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a href="?{{ query }}&page={{ page.next_page_number }}">다음</a>{% endif %}
+</div>
+{% elif q %}<p>결과가 없습니다.</p>{% endif %}
+{% endblock %}

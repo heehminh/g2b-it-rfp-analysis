@@ -1,0 +1,36 @@
+{% extends "pipeline/base.html" %}
+{% block title %}요구사항 입력{% endblock %}
+{% block content %}
+<h1>{% if item %}{{ item.req_id }} 수정{% else %}요구사항 추가{% endif %} <span class="muted">· {{ draft.title }}</span></h1>
+<p class="muted">처리 내용·제약은 한 줄에 하나씩 짧게 적으면 "~하여야 함" 문장으로 바꿔 드립니다. 바뀐 문장은 제안이고, 아래 '세부내용(최종)'에서 고칠 수 있습니다.</p>
+<form method="post">{% csrf_token %}
+  <div class="grid2">
+    <div>
+      <div class="field">{{ form.category.label_tag }}{{ form.category }}{{ form.category.errors }}</div>
+      <div class="field">{{ form.name.label_tag }}{{ form.name }}{{ form.name.errors }}
+        <div class="help"><a href="#" id="similar">다른 기관의 비슷한 요구사항 보기</a></div></div>
+      <div class="field">{{ form.definition.label_tag }}{{ form.definition }}<div class="help">비워 두면 명칭으로 채웁니다</div></div>
+      <div class="field">{{ form.users.label_tag }}{{ form.users }}</div>
+      <div class="field">{{ form.integrations.label_tag }}{{ form.integrations }}<div class="help">쉼표로 구분</div></div>
+      <div class="field">{{ form.output.label_tag }}{{ form.output }}<div class="help">비워 두면 분류별 기본값</div></div>
+    </div>
+    <div>
+      <div class="field">{{ form.problem.label_tag }}{{ form.problem }}<div class="help">요구사항 표에는 들어가지 않고 '현황 및 문제점' 작성용으로 모아 둡니다</div></div>
+      <div class="field">{{ form.actions.label_tag }}{{ form.actions }}</div>
+      <div class="field">{{ form.constraints.label_tag }}{{ form.constraints }}</div>
+    </div>
+  </div>
+  {% if item %}<div class="field"><label>자동 변환 문장</label><div class="doc">{{ item.suggested_detail|default:"(없음)" }}</div></div>{% endif %}
+  <div class="field">{{ form.detail.label_tag }}{{ form.detail }}{{ form.detail.errors }}</div>
+  <button type="submit" name="continue" value="1">저장하고 계속 고치기</button>
+  <button type="submit" class="light">저장하고 목록으로</button>
+  <a href="{% url 'pipeline:draft_detail' draft.pk %}">취소</a>
+</form>
+<script>
+document.getElementById("similar").addEventListener("click", function (e) {
+  e.preventDefault();
+  var q = document.getElementById("id_name").value.trim();
+  window.open("{% url 'pipeline:search' %}?mode=req&q=" + encodeURIComponent(q), "_blank");
+});
+</script>
+{% endblock %}

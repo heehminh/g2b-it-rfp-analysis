@@ -1,0 +1,28 @@
+{% load static %}<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}정보화사업 동향{% endblock %}</title>
+<link rel="stylesheet" href="{% static 'pipeline/app.css' %}">
+</head>
+<body>
+<header>
+  <a class="brand" href="{% url 'pipeline:home' %}">정보화사업 동향</a>
+  {% if user.is_authenticated %}
+  <a href="{% url 'pipeline:search' %}">검색</a>
+  <a href="{% url 'pipeline:project_list' %}">사업 목록</a>
+  <a href="{% url 'pipeline:upload' %}">제안요청서 등록</a>
+  <a href="{% url 'pipeline:draft_list' %}">초안 작성</a>
+  <span class="right">
+    {% if user.is_staff %}<a href="{% url 'admin:index' %}">관리자</a>{% endif %}
+    <span>{{ user.get_username }}</span>
+    <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit">로그아웃</button></form>
+  </span>
+  {% endif %}
+</header>
+<main>
+{% if messages %}<ul class="messages">{% for m in messages %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>
