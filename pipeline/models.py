@@ -20,8 +20,9 @@ class Source(models.TextChoices):
 
 
 class Project(models.Model):
-    key = models.CharField("묶음 키", max_length=300, unique=True,
-                           help_text="기관 + 정규화한 사업명. 재공고·변경공고를 같은 사업으로 묶는 데 사용")
+    key = models.CharField("묶음 키", max_length=300, db_index=True,
+                           help_text="기관 + 정규화한 사업명. 재공고·변경공고를 같은 사업으로 묶는 데 사용. "
+                                     "매년 같은 이름으로 나오는 갱신 사업은 키가 같아도 기간으로 구분")
     name = models.CharField("사업명", max_length=500)
     org = models.CharField("발주기관", max_length=200, blank=True)
     demand_org = models.CharField("수요기관", max_length=200, blank=True)

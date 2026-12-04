@@ -74,6 +74,18 @@ class GroupingTests(TestCase):
         self.assertEqual(p.amount, 90909090)
 
 
+    def test_yearly_renewal_is_separate_project(self):
+        def bid(no, dt):
+            return {"bidNtceNo": no, "bidNtceOrd": "000", "bidNtceNm": "정보시스템 통합유지관리 용역",
+                    "ntceInsttNm": "OO기관", "dminsttNm": "OO기관", "bidNtceDt": dt}
+        for it in (bid("R25BK00000001", "2025-03-05 10:00:00"), bid("R25BK00000002", "2025-03-20 10:00:00"),
+                   bid("R26BK00000003", "2026-03-04 10:00:00")):
+            n, _ = store.upsert_notice(Source.G2B_BID, store.g2b_fields(Source.G2B_BID, it), it)
+            store.assign_project(n)
+        self.assertEqual(Project.objects.count(), 2)  # 2025 재공고는 묶이고 2026 갱신은 따로
+        self.assertEqual(sorted(p.first_seen.year for p in Project.objects.all()), [2025, 2026])
+
+
 class AdminPagesTests(TestCase):
     def test_changelists_open(self):
         from django.contrib.auth.models import User

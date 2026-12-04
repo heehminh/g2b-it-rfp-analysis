@@ -107,13 +107,25 @@ def _linked_project(n: Notice) -> Project | None:
     return None
 
 
+# 같은 키라도 이 기간보다 떨어져 있으면 다른 사업 (매년 같은 이름으로 나오는 유지관리 갱신 등)
+SAME_PROJECT_DAYS = 180
+
+
+def _project_by_key(key: str, posted: date | None) -> Project | None:
+    for p in Project.objects.filter(key=key).order_by("-first_seen"):
+        dates = [d for d in p.notices.values_list("posted", flat=True) if d]
+        if posted is None or not dates or min(abs((posted - d).days) for d in dates) <= SAME_PROJECT_DAYS:
+            return p
+    return None
+
+
 def assign_project(n: Notice) -> Project:
     owner = n.demand_org or n.org
     project = n.project or _linked_project(n)
     if project is None:
-        project, _ = Project.objects.get_or_create(
-            key=project_key(owner, n.title),
-            defaults=dict(name=n.title, org=n.org, demand_org=n.demand_org))
+        key = project_key(owner, n.title)
+        project = _project_by_key(key, n.posted) or Project.objects.create(
+            key=key, name=n.title, org=n.org, demand_org=n.demand_org)
     n.project = project
     n.save(update_fields=["project"])
     refresh_project(project)
@@ -160,6 +172,8 @@ def register_documents(n: Notice, folder: Path, rfp_name: str = "") -> list[Docu
     원본이 없고 텍스트만 남은 문서도 텍스트 기준으로 등록한다 (path 비움)"""
     originals = sorted(f for f in (folder / "원본").glob("*") if f.is_file())
     stems = {f.stem for f in originals}
+    # 원본이 다시 생기면 텍스트만으로 등록했던 문서는 지움 (요구사항 중복 방지)
+    Document.objects.filter(notice=n, path="", file_name__in=stems).delete()
     text_only = sorted(t for t in (folder / "텍스트").glob("*.txt") if t.stem not in stems)
     docs = []
     for f in originals + text_only:
