@@ -159,10 +159,8 @@ class ScheduleTaskTests(TestCase):
 
     def test_not_registered_message(self):
         with self.assertRaisesMessage(CommandError, "등록되어 있지 않습니다"):
-            self.ps("--remove", returncode=1, stderr="Unregister-ScheduledTask : 'RFP-Trend-Daily'... 개체가 없습니다.
-"
-                    "    + CategoryInfo          : ObjectNotFound: (RFP-Trend-Daily:String)
-"
+            self.ps("--remove", returncode=1, stderr="Unregister-ScheduledTask : 'RFP-Trend-Daily'... 개체가 없습니다.\n"
+                    "    + CategoryInfo          : ObjectNotFound: (RFP-Trend-Daily:String)\n"
                     "    + FullyQualifiedErrorId : CmdletizationQuery_NotFound_TaskName,Unregister-ScheduledTask")
         with self.assertRaisesMessage(CommandError, "작업 스케줄러 오류"):  # 그 밖의 오류는 그대로 보여 줌
             self.ps("--status", returncode=1, stderr="Access is denied. + FullyQualifiedErrorId : HRESULT 0x80070005")
