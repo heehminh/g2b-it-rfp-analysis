@@ -4,6 +4,8 @@
 <h1>{{ p.name }}</h1>
 <p class="muted">{{ p.demand_org|default:p.org }} · 최초 확인일 {{ p.first_seen|date:"Y-m-d" }} · 금액 {{ p.amount|default_if_none:"-" }}원</p>
 
+{% if user.is_staff %}<p><a class="btn light" href="{% url 'pipeline:project_edit' p.pk %}">사업 정보 수정</a></p>{% endif %}
+
 <h2>공고와 문서</h2>
 <table><tr><th>출처</th><th>공고번호</th><th>게시일</th><th>문서</th></tr>
 {% for n in notices %}<tr>
@@ -36,7 +38,7 @@
       <tr><td class="label">세부 내용</td><td class="detail-lines">{% for kind, text in r.lines %}<div class="{{ kind }}">{{ text }}</div>{% empty %}-{% endfor %}</td></tr>
       <tr><td class="label">산출정보</td><td colspan="2">{{ r.output|default:"-" }}</td></tr>
     </table>
-    <div class="muted"><a href="{% url 'pipeline:document_text' r.document_id %}?q={{ r.req_id|urlencode }}">제안요청서 원문에서 보기</a></div>
+    <div class="muted"><a href="{% url 'pipeline:document_text' r.document_id %}?q={{ r.req_id|urlencode }}">제안요청서 원문에서 보기</a>{% if user.is_staff %} · <a href="{% url 'pipeline:requirement_edit' r.pk %}">수정·삭제</a>{% endif %}</div>
   </td></tr>
   {% endfor %}
 </table>

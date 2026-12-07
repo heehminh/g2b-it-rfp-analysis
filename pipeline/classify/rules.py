@@ -11,6 +11,7 @@ import re
 RULE_VERSION = "0.1"
 OTHER = "기타"
 THRESHOLD = 2
+DRAFT_FIELDS = ("ERP", "업무포털", "경영지원")   # 제안요청서 초안을 쓰는 분야 (동향은 정보화사업 전체)
 
 # 분야 → [(패턴, 점수)], 제외 패턴. 제외 패턴이 걸리면 그 분야는 0점.
 FIELD_RULES = {

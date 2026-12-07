@@ -195,9 +195,6 @@ class Run(models.Model):
         return f"{self.kind} {self.started:%Y-%m-%d %H:%M} {self.get_status_display()}"
 
 
-# ---------------------------------------------------------------- 제안요청서 초안 (작성 도우미)
-# 초안에는 우리 기관 내부 정보(현행 문제 등)가 들어가므로 로컬 DB에만 둔다.
-
 class ReqCategory(models.TextChoices):
     ECR = "ECR", "시스템 장비 구성 요구사항"
     SFR = "SFR", "기능 요구사항"
@@ -291,3 +288,17 @@ class DraftItem(models.Model):
 
     def __str__(self):
         return f"{self.req_id} {self.name}"
+
+
+class Profile(models.Model):
+    """회원 추가 정보. Django 기본 사용자(User)에는 부서 칸이 없어서 따로 둔다 (이름은 User.first_name).
+    부서는 선택 사항이라 행이 없어도 된다(부서 없음)."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, verbose_name="사용자", on_delete=models.CASCADE,
+                                related_name="profile")
+    department = models.CharField("부서", max_length=100, blank=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "회원 추가 정보"
+
+    def __str__(self):
+        return f"{self.user} · {self.department or '부서 없음'}"

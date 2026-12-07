@@ -1,0 +1,30 @@
+{% extends "pipeline/base.html" %}
+{% load ui %}
+{% block title %}회원 목록{% endblock %}
+{% block content %}
+<h1>회원 목록</h1>
+{% include "pipeline/_manage_tabs.html" %}
+<form class="inline" method="get">
+  <input type="search" name="q" value="{{ q }}" aria-label="사번·이름·부서·이메일" placeholder="사번·이름·부서·이메일">
+  <select name="status" aria-label="상태">
+    <option value="">상태 전체 ({{ total }})</option>
+    {% for k, label in statuses %}<option value="{{ k }}"{% if k == status %} selected{% endif %}>{{ label }} ({{ counts|get_item:k }})</option>{% endfor %}
+  </select>
+  <button type="submit">찾기</button>
+</form>
+<p class="muted">{{ rows|length }}명 · 사번, 이름, 부서, 이메일로 검색합니다. 정지·관리자 지정·비밀번호·사번 수정은 사번을 눌러 들어가서 합니다.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="회원 표">
+<table><tr><th>사번</th><th>이름</th><th>부서</th><th>구분</th><th>상태</th><th>가입일</th><th>마지막 로그인</th><th>초안</th></tr>
+{% for u in rows %}<tr>
+  <td><a href="{% url 'pipeline:member_detail' u.pk %}">{{ u.get_username }}</a></td><td>{{ u.first_name|default:"-" }}{% if u.email %}<div class="muted">{{ u.email }}</div>{% endif %}</td>
+  <td>{{ u.profile.department|default:"-" }}</td>
+  <td>{{ u.kind }}</td>
+  <td><span class="st-{{ u.status }}">{{ u.status_label }}</span></td>
+  <td class="id">{{ u.date_joined|date:"Y-m-d" }}</td>
+  <td class="id">{{ u.last_login|date:"Y-m-d H:i"|default:"-" }}</td>
+  <td class="num" title="내가 쓴 초안 / 공유받은 초안">{{ u.n_drafts }} / {{ u.n_shared }}</td>
+</tr>
+{% empty %}<tr><td colspan="8" class="muted">조건에 맞는 회원이 없습니다.</td></tr>{% endfor %}
+</table>
+</div>
+{% endblock %}

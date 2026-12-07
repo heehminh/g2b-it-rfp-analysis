@@ -24,6 +24,18 @@ ROLE_LABELS = {OWNER: "작성자", EDITOR: "편집자", VIEWER: "보기 전용"}
 PRESENCE_TTL = 20  # 초: 이 안에 화면이 신호를 보냈으면 '지금 보고 있는 사람'
 
 
+def department_of(user) -> str:
+    """부서 (선택 사항이라 없으면 빈 문자열)"""
+    return getattr(getattr(user, "profile", None), "department", "") or ""
+
+
+def label(user) -> str:
+    """사람에게 보여 줄 이름: '부서 이름(사번)', 부서가 없으면 '이름(사번)', 이름도 없으면 사번"""
+    dept, name = department_of(user), user.first_name
+    base = f"{dept} {name}" if dept and name else (name or dept)
+    return f"{base}({user.get_username()})" if base else user.get_username()
+
+
 def max_participants() -> int:
     return int(getattr(settings, "DRAFT_MAX_PARTICIPANTS", 4))
 
@@ -58,7 +70,7 @@ def my_roles(user) -> dict[int, str]:
 def participants(draft: Draft) -> list[tuple[object, str]]:
     """[(사용자, 권한)] 작성자가 맨 앞"""
     out = [(draft.owner, OWNER)]
-    out += [(m.user, m.role) for m in draft.members.select_related("user")]
+    out += [(m.user, m.role) for m in draft.members.select_related("user__profile")]
     return out
 
 
@@ -66,9 +78,23 @@ def seats_left(draft: Draft) -> int:
     return max_participants() - 1 - draft.members.count()
 
 
+def find_candidates(query: str) -> list:
+    """공유할 수 있는 사용자 (승인된 계정만). 사번이 정확히 맞으면 그 한 명,
+    아니면 이름이 정확히 같은 사람, 그것도 없으면 이름에 검색어가 들어간 사람."""
+    q = query.strip()
+    if not q:
+        return []
+    users = get_user_model().objects.filter(is_active=True).select_related("profile")
+    exact = list(users.filter(username=q)[:1])
+    if exact:
+        return exact
+    same = list(users.filter(first_name=q).order_by("first_name", "username")[:10])
+    return same or list(users.filter(first_name__icontains=q).order_by("first_name", "username")[:10])
+
+
 def find_candidate(username: str):
-    """공유할 수 있는 사용자 (승인된 계정만)"""
-    return get_user_model().objects.filter(username=username.strip(), is_active=True).first()
+    found = find_candidates(username)
+    return found[0] if len(found) == 1 else None
 
 
 # ---------------------------------------------------------------- 변경 감지
@@ -88,7 +114,7 @@ def _key(draft_pk: int, user_pk: int) -> str:
 
 
 def beat(draft: Draft, user, item_pk: int | None) -> None:
-    cache.set(_key(draft.pk, user.pk), {"name": user.get_username(), "item": item_pk}, PRESENCE_TTL)
+    cache.set(_key(draft.pk, user.pk), {"name": label(user), "item": item_pk}, PRESENCE_TTL)
 
 
 def others(draft: Draft, user) -> list[dict]:

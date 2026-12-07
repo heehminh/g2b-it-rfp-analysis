@@ -3,12 +3,25 @@ from pathlib import Path
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import UserCreationForm
+from django.core.validators import RegexValidator
 from django.conf import settings
 
 from . import style
-from .models import Draft, DraftItem, ReqCategory, Source
+from .classify.rules import DRAFT_FIELDS
+from .models import Draft, DraftItem, Profile, Project, ReqCategory, Requirement, Source
 
 User = get_user_model()
+
+EMP_NO_LENGTH = 6
+EMP_NO_RULE = RegexValidator(rf"^[0-9]{{{EMP_NO_LENGTH}}}\Z", f"사번은 숫자 {EMP_NO_LENGTH}자리로 입력해 주세요.")
+
+
+def employee_number_field(field) -> None:
+    """사번 입력칸을 숫자 6자리로: 서버 검사 + 브라우저 입력 제한(숫자 키패드, 6자까지)"""
+    field.validators.append(EMP_NO_RULE)
+    field.max_length = EMP_NO_LENGTH
+    field.widget.attrs.update({"maxlength": EMP_NO_LENGTH, "inputmode": "numeric", "pattern": rf"[0-9]{{{EMP_NO_LENGTH}}}",
+                               "autocomplete": "username", "title": f"숫자 {EMP_NO_LENGTH}자리", "data-counter": "1"})
 
 
 class MultipleFileInput(forms.ClearableFileInput):
@@ -90,6 +103,13 @@ class DraftForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if not self.instance.pk:
             self.initial.setdefault("style_ref", settings.STYLE_REF)
+        # 대상 시스템은 ERP·업무포털·경영지원 중에서 고른다 (예전에 다른 값으로 만든 초안은 그 값도 남겨 둠)
+        choices = [(f, f) for f in DRAFT_FIELDS]
+        cur = self.instance.system
+        if cur and cur not in DRAFT_FIELDS:
+            choices.append((cur, f"{cur} (예전 값)"))
+        self.fields["system"] = forms.ChoiceField(label="대상 시스템", choices=[("", "선택")] + choices,
+                                                  help_text="초안은 ERP, 업무포털, 경영지원만 작성합니다")
 
 
 class DraftItemForm(forms.ModelForm):
@@ -110,26 +130,128 @@ class DraftItemForm(forms.ModelForm):
     category = forms.ChoiceField(label="분류", choices=ReqCategory.choices)
 
 
-class SignupForm(UserCreationForm):
-    """가입 신청: 관리자가 승인(활성)해야 로그인할 수 있음"""
+class DepartmentMixin:
+    """이름(User.first_name)과 따로 부서를 받는다 (선택). 부서는 Profile 에 저장한다"""
+
+    def add_department(self, order: list[str]):
+        initial = getattr(getattr(self.instance, "profile", None), "department", "") if self.instance.pk else ""
+        self.fields["department"] = forms.CharField(label="부서", required=False, max_length=100, initial=initial,
+                                                    help_text="선택 사항입니다")
+        self.fields["first_name"].required = True
+        self.order_fields(order)
+
+    def save_department(self, user):
+        Profile.objects.update_or_create(user=user, defaults={"department": (self.cleaned_data.get("department") or "").strip()})
+
+
+class SignupForm(DepartmentMixin, UserCreationForm):
+    """가입 신청: 관리자가 승인(활성)해야 로그인할 수 있음. 사번·이름은 필수, 부서는 선택"""
     class Meta(UserCreationForm.Meta):
         fields = ("username", "first_name")
-        labels = {"first_name": "이름·부서"}
-        help_texts = {"first_name": "관리자가 가입을 승인할 때 확인합니다"}
+        labels = {"username": "사번", "first_name": "이름"}
+        help_texts = {"username": "숫자 6자리 사번을 입력해 주세요. 로그인할 때 이 사번을 씁니다",
+                      "first_name": "관리자가 가입을 승인할 때 확인합니다"}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["first_name"].required = True
+        employee_number_field(self.fields["username"])
+        self.add_department(["username", "first_name", "department", "password1", "password2"])
 
 
-class ProfileForm(forms.ModelForm):
-    """마이페이지: 내 이름·부서와 이메일 (아이디·권한은 여기서 바꾸지 않음)"""
+class ProfileForm(DepartmentMixin, forms.ModelForm):
+    """마이페이지: 내 이름·부서·이메일 (사번·권한은 여기서 바꾸지 않음)"""
     class Meta:
         model = User
         fields = ("first_name", "email")
-        labels = {"first_name": "이름·부서", "email": "이메일"}
+        labels = {"first_name": "이름", "email": "이메일"}
         help_texts = {"first_name": "관리자와 같이 쓰는 사람이 나를 알아볼 수 있게 적어 주세요", "email": "선택 사항입니다"}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["first_name"].required = True
+        self.add_department(["first_name", "department", "email"])
+
+    def save(self, commit=True):
+        user = super().save(commit)
+        if commit:
+            self.save_department(user)
+        return user
+
+
+class MemberEditForm(DepartmentMixin, forms.ModelForm):
+    """관리자가 고치는 회원 정보: 사번(로그인 이름)·이름·부서·이메일. 사번은 중복·형식을 검사한다"""
+    class Meta:
+        model = User
+        fields = ("username", "first_name", "email")
+        labels = {"username": "사번", "first_name": "이름", "email": "이메일"}
+        help_texts = {"username": "숫자 6자리. 로그인할 때 쓰는 사번이고, 바꾸면 그 사람은 새 사번으로 로그인해야 합니다",
+                      "email": "선택 사항입니다"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # 6자리 규칙 이전에 만든 계정(예: 시험용 계정)은 사번을 그대로 두면 다른 칸을 고칠 수 있게 규칙을 적용하지 않는다
+        self.legacy = bool(self.instance.pk) and not EMP_NO_RULE.regex.match(self.instance.username)
+        if not self.legacy:
+            employee_number_field(self.fields["username"])
+        self.add_department(["username", "first_name", "department", "email"])
+
+    def clean_username(self):
+        value = self.cleaned_data["username"]
+        if self.legacy and value != self.instance.username:  # 바꾼다면 새 사번은 6자리여야 함
+            EMP_NO_RULE(value)
+        return value
+
+    def save(self, commit=True):
+        user = super().save(commit)
+        if commit:
+            self.save_department(user)
+        return user
+
+
+class ProjectEditForm(forms.ModelForm):
+    """사업 정보 수정. 묶음 키(key)는 재공고·변경공고를 묶는 데 쓰이므로 고치지 않는다"""
+    fields_text = forms.CharField(label="분야 목록", required=False,
+                                  help_text="쉼표로 구분, 점수 높은 순. 분류 규칙을 다시 돌리면(classify_projects) 덮어쓸 수 있습니다")
+
+    class Meta:
+        model = Project
+        fields = ["name", "org", "demand_org", "amount", "first_seen", "field", "biz_type", "org_type", "note"]
+        widgets = {"first_seen": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"), "note": forms.Textarea(attrs={"rows": 3})}
+        help_texts = {"field": "주 분야 하나. 분류 규칙을 다시 돌리면 덮어쓸 수 있습니다"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["fields_text"].initial = ", ".join(self.instance.fields or [])
+
+    def clean(self):
+        data = super().clean()
+        names = [x.strip() for x in (data.get("fields_text") or "").replace("，", ",").split(",") if x.strip()]
+        main = (data.get("field") or "").strip()
+        if main and main not in names:
+            names.insert(0, main)
+        data["fields_list"] = list(dict.fromkeys(names))
+        return data
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        obj.fields = self.cleaned_data["fields_list"]
+        if commit:
+            obj.save()
+        return obj
+
+
+class RequirementEditForm(forms.ModelForm):
+    class Meta:
+        model = Requirement
+        fields = ["req_id", "category", "name", "definition", "detail", "output"]
+        widgets = {"definition": forms.Textarea(attrs={"rows": 3}), "detail": forms.Textarea(attrs={"rows": 10}),
+                   "output": forms.Textarea(attrs={"rows": 2})}
+        help_texts = {"detail": "항목마다 한 줄. '· '로 시작하면 세부항목 수에 셉니다"}
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        lines = [l for l in (obj.detail or "").splitlines() if l.strip()]
+        bullets = [l for l in lines if l.lstrip().startswith("·")]
+        obj.detail_count = len(bullets) or len(lines)
+        if commit:
+            obj.save()
+        return obj

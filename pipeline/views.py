@@ -14,9 +14,12 @@ from urllib.parse import quote
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
+from functools import wraps
+
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import PasswordChangeView
 from django.db import IntegrityError, transaction
+from django.core.exceptions import PermissionDenied
 from django.db.models import Count, F, Max, Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -54,7 +57,7 @@ def snippet(text: str, terms: list[str], width: int = 90) -> str:
 # ---------------------------------------------------------------- 가입 신청
 
 def signup(request):
-    """가입 신청 → 비활성 계정. 관리자가 관리자 화면에서 '활성'을 켜야 로그인 가능"""
+    """가입 신청 → 비활성 계정. 관리자가 '가입 승인' 화면에서 승인해야 로그인 가능. 이름은 필수, 부서는 선택"""
     if request.user.is_authenticated:
         return redirect("pipeline:home")
     form = SignupForm(request.POST or None)
@@ -62,6 +65,7 @@ def signup(request):
         user = form.save(commit=False)
         user.is_active = False
         user.save()
+        form.save_department(user)
         return render(request, "registration/signup_done.html", {"username": user.username})
     return render(request, "registration/signup.html", {"form": form})
 
@@ -75,6 +79,11 @@ def relevant_projects(qs=None):
     return qs.exclude(rule_version__gt="", field=OTHER_FIELD)
 
 
+def tour(request):
+    """로그인 없이 보는 기능 소개. 실제 데이터는 하나도 쓰지 않고 가상의 예시만 보여 준다."""
+    return render(request, "pipeline/tour.html")
+
+
 @login_required
 def home(request):
     ctx = {
@@ -84,8 +93,7 @@ def home(request):
         },
         "recent": relevant_projects().order_by("-first_seen")[:8],
         "my_drafts": collab.visible_drafts(request.user)[:5],
-        "pending": (get_user_model().objects.filter(is_active=False, last_login__isnull=True).count()
-                    if request.user.is_staff else 0),
+        "pending": get_user_model().objects.filter(PENDING).count() if request.user.is_staff else 0,
         "daily": Run.objects.filter(kind="daily").first(),
     }
     ctx["daily_new"] = (ctx["daily"].counts or {}).get("나라장터 새 공고") if ctx["daily"] else None
@@ -232,6 +240,74 @@ def upload(request):
     return render(request, "pipeline/upload.html", {"form": form})
 
 
+# ---------------------------------------------------------------- 회원 관리 (관리자만)
+
+def staff_required(view):
+    """로그인한 관리자(staff)만. 로그인 전이면 로그인 화면으로, 일반 사용자면 403"""
+    @login_required
+    @wraps(view)
+    def wrapper(request, *args, **kwargs):
+        if not request.user.is_staff:
+            raise PermissionDenied("관리자만 볼 수 있습니다.")
+        return view(request, *args, **kwargs)
+    return wrapper
+
+
+PENDING = Q(is_active=False, last_login__isnull=True)      # 가입 신청 후 아직 승인 전 (한 번도 로그인한 적 없음)
+SUSPENDED = Q(is_active=False, last_login__isnull=False)   # 로그인한 적 있는데 지금은 막힌 계정
+MEMBER_STATUS = {"active": ("사용 중", Q(is_active=True)), "pending": ("승인 대기", PENDING),
+                 "suspended": ("정지", SUSPENDED)}
+
+
+def _status_of(u) -> str:
+    return "active" if u.is_active else ("pending" if u.last_login is None else "suspended")
+
+
+@staff_required
+def member_approvals(request):
+    """가입 신청 승인·거절"""
+    User = get_user_model()
+    if request.method == "POST":
+        user = User.objects.filter(PENDING, pk=request.POST.get("user")).first()
+        action = request.POST.get("action")
+        if user is None:  # 이미 처리됐거나 승인 대기가 아닌 계정
+            messages.error(request, "승인 대기 중인 신청을 찾지 못했습니다. 이미 처리되었을 수 있습니다.")
+        elif action == "approve":
+            user.is_active = True
+            user.save(update_fields=["is_active"])
+            messages.info(request, f"{user.get_username()}님의 가입을 승인했습니다. 이제 로그인할 수 있습니다.")
+        elif action == "reject":
+            name = user.get_username()
+            user.delete()  # 승인 전 계정이라 만든 초안이 없다. 지우면 같은 사번으로 다시 신청할 수 있다
+            messages.info(request, f"{name}님의 가입 신청을 거절하고 지웠습니다.")
+        return redirect("pipeline:member_approvals")
+    pending = User.objects.select_related("profile").filter(PENDING).order_by("date_joined")
+    return render(request, "pipeline/member_approvals.html", {"pending": pending, "tab": "approvals"})
+
+
+@staff_required
+def members(request):
+    """회원 조회: 사번·이름·부서·이메일 검색, 상태별 보기"""
+    User = get_user_model()
+    q = (request.GET.get("q") or "").strip()
+    status = request.GET.get("status") if request.GET.get("status") in MEMBER_STATUS else ""
+    qs = User.objects.select_related("profile").annotate(n_drafts=Count("drafts", distinct=True), n_shared=Count("shared_drafts", distinct=True))
+    for term in q.split():
+        qs = qs.filter(Q(username__icontains=term) | Q(first_name__icontains=term) | Q(email__icontains=term)
+                       | Q(profile__department__icontains=term))
+    if status:
+        qs = qs.filter(MEMBER_STATUS[status][1])
+    rows = list(qs.order_by("-date_joined"))
+    for u in rows:
+        u.status = _status_of(u)
+        u.status_label = MEMBER_STATUS[u.status][0]
+        u.kind = "최고 관리자" if u.is_superuser else ("관리자" if u.is_staff else "일반 사용자")
+    counts = {k: User.objects.filter(cond).count() for k, (_, cond) in MEMBER_STATUS.items()}
+    return render(request, "pipeline/members.html", {
+        "rows": rows, "q": q, "status": status, "statuses": [(k, v[0]) for k, v in MEMBER_STATUS.items()],
+        "counts": counts, "total": sum(counts.values()), "tab": "list"})
+
+
 # ---------------------------------------------------------------- 마이페이지
 
 @login_required
@@ -271,7 +347,7 @@ def _collab_ctx(request, draft, role, item=None) -> dict:
 
 def _my_drafts(user) -> list[Draft]:
     """내가 쓴 초안 + 공유받은 초안 (작성자·내 권한·요구사항 수 포함)"""
-    drafts = list(collab.visible_drafts(user).select_related("owner").annotate(n=Count("items", distinct=True)))
+    drafts = list(collab.visible_drafts(user).select_related("owner__profile").annotate(n=Count("items", distinct=True)))
     roles = collab.my_roles(user)
     for d in drafts:
         d.my_role = collab.ROLE_LABELS[collab.OWNER if d.owner_id == user.pk else roles.get(d.pk, collab.VIEWER)]
@@ -416,7 +492,7 @@ def item_edit(request, pk, item_pk=None):
             return redirect("pipeline:draft_detail", pk=draft.pk)
         # 저장하지 않음: 입력한 글은 폼에 그대로 두고, 다시 저장하면 덮어쓴다는 것을 알린다
         if state == "conflict":
-            conflict = {"editor": cur.last_editor.get_username() if cur.last_editor else "다른 사람",
+            conflict = {"editor": collab.label(cur.last_editor) if cur.last_editor else "다른 사람",
                         "when": cur.updated, "rows": _conflict_rows(form, cur)}
             base_rev = cur.rev
         else:
@@ -465,7 +541,7 @@ def draft_live(request, pk):
     if item_pk:
         it = draft.items.select_related("last_editor").filter(pk=item_pk).first()
         data["item"] = ({"deleted": True} if it is None else
-                        {"rev": it.rev, "editor": it.last_editor.get_username() if it.last_editor else ""})
+                        {"rev": it.rev, "editor": collab.label(it.last_editor) if it.last_editor else ""})
     resp = JsonResponse(data)
     resp["Cache-Control"] = "no-store"
     return resp
@@ -481,20 +557,24 @@ def draft_share(request, pk):
         new_role = request.POST.get("role") if request.POST.get("role") in roles else DraftRole.EDITOR.value
         if action == "add":
             name = (request.POST.get("username") or "").strip()
-            user = collab.find_candidate(name) if name else None
+            found = collab.find_candidates(name)
+            user = found[0] if len(found) == 1 else None
             if not name:
-                messages.error(request, "아이디를 입력해 주세요.")
+                messages.error(request, "사번이나 이름을 입력해 주세요.")
+            elif not found:
+                messages.error(request, f"'{name}'에 맞는 승인된 계정이 없습니다.")
             elif user is None:
-                messages.error(request, f"'{name}' 아이디의 승인된 계정이 없습니다.")
+                who = ", ".join(collab.label(u) for u in found)
+                messages.error(request, f"'{name}'에 맞는 사람이 여러 명입니다. 사번으로 다시 입력해 주세요: {who}")
             elif user.pk == draft.owner_id:
                 messages.error(request, "작성자는 이미 이 초안에 참여하고 있습니다.")
             elif draft.members.filter(user=user).exists():
-                messages.error(request, f"{name}님은 이미 추가되어 있습니다.")
+                messages.error(request, f"{collab.label(user)}님은 이미 추가되어 있습니다.")
             elif collab.seats_left(draft) <= 0:
                 messages.error(request, f"작성자를 포함해 최대 {collab.max_participants()}명까지 같이 쓸 수 있습니다.")
             else:
                 DraftMember.objects.create(draft=draft, user=user, role=new_role)
-                messages.info(request, f"{name}님을 {DraftRole(new_role).label}(으)로 추가했습니다.")
+                messages.info(request, f"{collab.label(user)}님을 {DraftRole(new_role).label}(으)로 추가했습니다.")
         elif action in ("role", "remove"):
             m = draft.members.filter(pk=request.POST.get("member")).select_related("user").first()
             if m is None:

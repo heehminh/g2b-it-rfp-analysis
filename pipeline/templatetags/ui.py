@@ -59,3 +59,17 @@ def field_widget(field, describedby: str = "", has_help=False, invalid=False):
     if field.errors or invalid:
         attrs["aria-invalid"] = "true"
     return mark_safe(field.as_widget(attrs=attrs))
+
+
+@register.simple_tag
+def pending_signups() -> int:
+    """승인 대기 중인 가입 신청 수 (관리자 메뉴의 알림 표시용)"""
+    from django.contrib.auth import get_user_model
+    return get_user_model().objects.filter(is_active=False, last_login__isnull=True).count()
+
+
+@register.filter
+def who(user) -> str:
+    """{{ 사용자|who }} → '부서 이름(사번)' (부서·이름이 없으면 생략, 모두 없으면 사번)"""
+    from .. import collab
+    return collab.label(user)

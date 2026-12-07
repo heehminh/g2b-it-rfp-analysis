@@ -8,7 +8,7 @@
 import re
 
 from .classify import classify_fields
-from .classify.rules import OTHER
+from .classify.rules import DRAFT_FIELDS, OTHER
 from .models import Project, ReqCategory, Requirement
 
 MIN_POOL = 3        # 같은 분야 사업이 이보다 적으면 전체로 넓힘
@@ -60,6 +60,8 @@ def category_of(req: Requirement) -> str:
 
 
 def draft_fields(draft) -> list[str]:
+    if draft.system in DRAFT_FIELDS:   # 초안은 3개 분야 중 하나로 고르므로 분류를 추측하지 않고 그대로 씀
+        return [draft.system]
     return classify_fields(f"{draft.system} {draft.title}")
 
 

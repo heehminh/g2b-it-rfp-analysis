@@ -120,13 +120,23 @@ class DocumentRegisterTests(TestCase):
             self.assertEqual(Requirement.objects.count(), 2)
 
 
-class AdminPagesTests(TestCase):
-    def test_changelists_open(self):
+class NoDjangoAdminTests(TestCase):
+    """Django 관리자 화면은 쓰지 않는다 (직접 만든 관리 화면으로 대체)"""
+    def test_admin_is_gone(self):
         from django.contrib.auth.models import User
         self.client.force_login(User.objects.create_superuser("t", "t@example.com", "pw"))
-        for m in ("project", "notice", "document", "requirement", "tag", "run"):
-            r = self.client.get(f"/admin/pipeline/{m}/")
-            self.assertEqual(r.status_code, 200, m)
+        for url in ("/admin/", "/admin/login/", "/admin/pipeline/project/", "/accounts/password_reset/",
+                    "/accounts/password_change/"):
+            self.assertEqual(self.client.get(url).status_code, 404, url)
+
+    def test_login_and_logout_still_work(self):
+        from django.contrib.auth.models import User
+        User.objects.create_user("w1", password="pw-test-only")
+        self.assertEqual(self.client.get("/accounts/login/").status_code, 200)
+        self.assertTrue(self.client.login(username="w1", password="pw-test-only"))
+        r = self.client.post("/accounts/logout/")
+        self.assertEqual(r.status_code, 302)  # 관리자 앱의 '로그아웃됨' 화면 없이 로그인 화면으로
+        self.assertIn("/accounts/login/", r["Location"])
 
 
 # ---------------------------------------------------------------- 직원용 화면
@@ -344,15 +354,15 @@ class SignupTests(TestCase):
     def test_signup_needs_approval(self):
         from django.contrib.auth.models import User
         self.assertEqual(self.client.get("/accounts/signup/").status_code, 200)
-        r = self.client.post("/accounts/signup/", {"username": "newbie", "first_name": "홍길동 정보화팀",
+        r = self.client.post("/accounts/signup/", {"username": "123456", "first_name": "홍길동 정보화팀",
                                                    "password1": "Rfp-test-2026!x", "password2": "Rfp-test-2026!x"})
         self.assertEqual(r.status_code, 200)
-        u = User.objects.get(username="newbie")
+        u = User.objects.get(username="123456")
         self.assertFalse(u.is_active)
-        self.assertFalse(self.client.login(username="newbie", password="Rfp-test-2026!x"))
+        self.assertFalse(self.client.login(username="123456", password="Rfp-test-2026!x"))
         u.is_active = True
         u.save()
-        self.assertTrue(self.client.login(username="newbie", password="Rfp-test-2026!x"))
+        self.assertTrue(self.client.login(username="123456", password="Rfp-test-2026!x"))
 
 
 class NaturalLanguageTests(TestCase):
@@ -452,7 +462,7 @@ class StyleProfileTests(StyleDocMixin, TestCase):
     def test_styled_draft(self):
         from .models import Draft
         self.assertEqual(self.client.get("/convert/").status_code, 404)  # 말투 변환 화면은 없앰 (초안 안의 변환은 그대로)
-        self.client.post("/drafts/new/", {"title": "초안", "system": "", "memo": "", "style_ref": self.ref})
+        self.client.post("/drafts/new/", {"title": "초안", "system": "ERP", "memo": "", "style_ref": self.ref})
         d = Draft.objects.get()
         self.assertEqual(d.style_ref, self.ref)
         self.client.post(f"/drafts/{d.pk}/items/new/", {

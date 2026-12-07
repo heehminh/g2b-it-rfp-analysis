@@ -1,0 +1,61 @@
+{% extends "pipeline/base.html" %}
+{% load ui %}
+{% block title %}회원 {{ t.get_username }}{% endblock %}
+{% block content %}
+<h1>회원 {{ t.get_username }}</h1>
+{% include "pipeline/_manage_tabs.html" %}
+<p class="muted"><a href="{% url 'pipeline:members' %}">← 회원 목록</a></p>
+
+<div class="grid2">
+<div>
+<h2>현재 상태</h2>
+<table class="profile">
+  <tr><th scope="row">사번</th><td>{{ t.get_username }}</td></tr>
+  <tr><th scope="row">이름</th><td>{{ t.first_name|default:"-" }}</td></tr>
+  <tr><th scope="row">부서</th><td>{{ t.profile.department|default:"-" }}</td></tr>
+  <tr><th scope="row">구분</th><td>{{ kind }}</td></tr>
+  <tr><th scope="row">상태</th><td><span class="st-{{ rules.status }}">{{ t.status_label }}</span></td></tr>
+  <tr><th scope="row">가입일</th><td>{{ t.date_joined|date:"Y-m-d H:i" }}</td></tr>
+  <tr><th scope="row">마지막 로그인</th><td>{{ t.last_login|date:"Y-m-d H:i"|default:"-" }}</td></tr>
+  <tr><th scope="row">초안</th><td>쓴 초안 {{ n_drafts }}개 · 공유받은 초안 {{ n_shared }}개</td></tr>
+</table>
+
+<h2>계정 상태</h2>
+{% if rules.status == "pending" %}
+<p class="muted">승인 대기 중인 신청입니다. <a href="{% url 'pipeline:member_approvals' %}">가입 승인</a>에서 처리해 주세요.</p>
+{% endif %}
+<form method="post" class="share-row">{% csrf_token %}
+  {% if rules.can_suspend %}<button type="submit" name="action" value="suspend" class="danger" onclick="return confirm('{{ t.get_username }}님의 계정을 정지할까요? 접속 중이어도 바로 로그아웃됩니다.')">계정 정지</button>{% endif %}
+  {% if rules.can_activate %}<button type="submit" name="action" value="activate">정지 풀기</button>{% endif %}
+  {% if rules.can_grant %}<button type="submit" name="action" value="grant_staff" class="light">관리자로 지정</button>{% endif %}
+  {% if rules.can_revoke %}<button type="submit" name="action" value="revoke_staff" class="light" onclick="return confirm('{{ t.get_username }}님을 관리자에서 뺄까요?')">관리자에서 빼기</button>{% endif %}
+</form>
+{% if rules.suspend_reason %}<p class="muted">{{ rules.suspend_reason }}</p>{% endif %}
+{% if rules.staff_reason %}<p class="muted">{{ rules.staff_reason }}</p>{% endif %}
+<p class="muted">계정은 지우지 않고 정지합니다. 지우면 그 사람이 쓴 초안과 공유한 내용이 같이 사라집니다.</p>
+</div>
+
+<div>
+<h2>정보 수정</h2>
+{% if rules.can_edit %}
+<form method="post">{% csrf_token %}
+  <input type="hidden" name="action" value="info">
+  {{ info_form.non_field_errors }}
+  {% for f in info_form %}{% include "pipeline/_field.html" with f=f %}{% endfor %}
+  <button type="submit">저장</button>
+</form>
+{% else %}<p class="muted">{{ rules.edit_reason }}</p>{% endif %}
+
+<h2>비밀번호 정하기</h2>
+{% if rules.can_password %}
+<form method="post">{% csrf_token %}
+  <input type="hidden" name="action" value="password">
+  {{ pw_form.non_field_errors }}
+  {% for f in pw_form %}<div class="field"><label for="{{ f.id_for_label }}">{{ f.label }}</label>{% field_widget f %}{% if f.help_text %}<div class="help" id="{{ f.auto_id }}_help">{{ f.help_text|safe }}</div>{% endif %}{% if f.errors %}<div id="{{ f.auto_id }}_err">{{ f.errors }}</div>{% endif %}</div>{% endfor %}
+  <button type="submit">비밀번호 바꾸기</button>
+</form>
+<p class="muted">정한 비밀번호는 화면에 남지 않습니다. 본인에게 직접 전달하고, 로그인한 뒤 마이페이지에서 바꾸게 안내해 주세요.</p>
+{% else %}<p class="muted">{{ rules.password_reason }}</p>{% endif %}
+</div>
+</div>
+{% endblock %}

@@ -1,0 +1,35 @@
+{% extends "pipeline/base.html" %}
+{% load listing %}
+{% block title %}실행 기록{% endblock %}
+{% block content %}
+<h1>실행 기록</h1>
+{% include "pipeline/_manage_tabs.html" %}
+<form class="inline" method="get">
+  <select name="kind" aria-label="작업">
+    <option value="">작업 전체</option>
+    {% for k in kinds %}<option value="{{ k }}"{% if k == kind %} selected{% endif %}>{{ k }}</option>{% endfor %}
+  </select>
+  <select name="status" aria-label="결과">
+    <option value="">결과 전체</option>
+    {% for v, label in statuses %}<option value="{{ v }}"{% if v == status %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  <select name="source" aria-label="출처">
+    <option value="">출처 전체</option>
+    {% for v, label in sources %}<option value="{{ v }}"{% if v == source %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  <button type="submit">찾기</button>
+</form>
+{% include "pipeline/_pager.html" %}
+<div class="table-scroll" tabindex="0" role="region" aria-label="실행 기록 표">
+<table><tr><th>시작</th><th>작업</th><th>출처</th><th>구간</th><th>결과</th><th>건수</th><th>메시지</th></tr>
+{% for r in page %}<tr>
+  <td class="id">{{ r.started|date:"Y-m-d H:i" }}</td><td>{{ r.kind }}</td><td>{{ r.source_label|default:"-" }}</td>
+  <td class="id">{% if r.window_begin %}{{ r.window_begin|date:"Y-m-d" }} ~ {{ r.window_end|date:"Y-m-d" }}{% else %}-{% endif %}</td>
+  <td><span class="st-{{ r.status }}">{{ r.get_status_display }}</span></td>
+  <td>{{ r.counts_text|default:"-" }}</td><td>{{ r.message|truncatechars:80 }}</td>
+</tr>
+{% empty %}<tr><td colspan="7" class="muted">기록이 없습니다.</td></tr>{% endfor %}
+</table>
+</div>
+{% include "pipeline/_pager.html" %}
+{% endblock %}

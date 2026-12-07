@@ -1,0 +1,52 @@
+{% extends "pipeline/base.html" %}
+{% load listing %}
+{% block title %}기능 태그 검수{% endblock %}
+{% block content %}
+<h1>기능 태그 검수</h1>
+{% include "pipeline/_manage_tabs.html" %}
+<form class="inline" method="get">
+  <input type="search" name="q" value="{{ q }}" aria-label="태그 이름·요구사항 명칭" placeholder="태그 이름·요구사항 명칭">
+  <select name="reviewed" aria-label="검수 여부">
+    <option value="">검수 여부 전체</option>
+    <option value="no"{% if reviewed == "no" %} selected{% endif %}>검수 전 ({{ unreviewed }})</option>
+    <option value="yes"{% if reviewed == "yes" %} selected{% endif %}>검수 완료</option>
+  </select>
+  <select name="method" aria-label="방식">
+    <option value="">방식 전체</option>
+    {% for v, label in methods %}<option value="{{ v }}"{% if v == method %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  <select name="version" aria-label="규칙 버전">
+    <option value="">규칙 버전 전체</option>
+    {% for v in versions %}<option value="{{ v }}"{% if v == version %} selected{% endif %}>{{ v }}</option>{% endfor %}
+  </select>
+  <button type="submit">찾기</button>
+</form>
+{% include "pipeline/_pager.html" %}
+<div class="table-scroll" tabindex="0" role="region" aria-label="기능 태그 표">
+<table><tr><th>요구사항</th><th>태그 이름</th><th>방식</th><th>규칙 버전</th><th>검수 완료</th><th>저장</th></tr>
+{% for t in page %}<tr>
+  <td><a href="{% url 'pipeline:project_detail' t.requirement.project_id %}#req-{{ t.requirement_id }}">{{ t.requirement.req_id }} {{ t.requirement.name|truncatechars:50 }}</a></td>
+  <td><input type="text" name="name" value="{{ t.name }}" form="tf-{{ t.pk }}" aria-label="{{ t.requirement.req_id }} 태그 이름" maxlength="100"></td>
+  <td>{{ t.get_method_display }}</td>
+  <td>{{ t.rule_version|default:"-" }}</td>
+  <td><label class="check"><input type="checkbox" name="reviewed" value="1" form="tf-{{ t.pk }}"{% if t.reviewed %} checked{% endif %}> 완료</label></td>
+  <td>
+    <form id="tf-{{ t.pk }}" method="post">{% csrf_token %}
+      <input type="hidden" name="action" value="save"><input type="hidden" name="tag" value="{{ t.pk }}">
+      <input type="hidden" name="back" value="{{ back }}">
+      <button type="submit" class="light small" aria-label="{{ t.requirement.req_id }} 태그 저장">저장</button>
+    </form>
+  </td>
+</tr>
+{% empty %}<tr><td colspan="6" class="muted">조건에 맞는 태그가 없습니다.</td></tr>{% endfor %}
+</table>
+</div>
+{% if page.object_list %}
+<form method="post">{% csrf_token %}
+  <input type="hidden" name="action" value="review_page"><input type="hidden" name="back" value="{{ back }}">
+  {% for t in page %}{% if not t.reviewed %}<input type="hidden" name="ids" value="{{ t.pk }}">{% endif %}{% endfor %}
+  <button type="submit" class="light">이 쪽의 태그를 모두 검수 완료로 표시</button>
+</form>
+{% endif %}
+{% include "pipeline/_pager.html" %}
+{% endblock %}

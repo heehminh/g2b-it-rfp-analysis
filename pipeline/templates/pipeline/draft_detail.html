@@ -1,9 +1,10 @@
 {% extends "pipeline/base.html" %}
+{% load ui %}
 {% block title %}{{ draft.title }}{% endblock %}
 {% block content %}
 <h1>{{ draft.title }}</h1>
 <p class="muted">{{ draft.system }} · 요구사항 {{ items|length }}개 · 문체 기준: {{ profile.title }}{% if can_edit %} · <a href="{% url 'pipeline:draft_edit' draft.pk %}">초안 정보 수정</a>{% endif %}
- · 작성자 {{ draft.owner.get_username }}{% if not is_owner %} · 내 권한: <b>{{ role_label }}</b>{% endif %}{% if is_owner %} · <a href="{% url 'pipeline:draft_share' draft.pk %}">같이 쓰기 설정</a>{% endif %}</p>
+ · 작성자 {{ draft.owner|who }}{% if not is_owner %} · 내 권한: <b>{{ role_label }}</b>{% endif %}{% if is_owner %} · <a href="{% url 'pipeline:draft_share' draft.pk %}">같이 쓰기 설정</a>{% endif %}</p>
 {% include "pipeline/_collab_bar.html" %}
 <p>
   {% if can_edit %}<a class="btn" href="{% url 'pipeline:item_new' draft.pk %}">요구사항 추가</a>{% endif %}
@@ -28,9 +29,9 @@
   <tr><th scope="row" class="label">세부 내용</th><td class="pre">{{ it.final }}</td></tr>
   <tr><th scope="row" class="label">산출정보</th><td colspan="2">{{ it.output }}</td></tr>
 </table>
-{% if can_edit %}<div class="noprint" style="margin:-10px 0 18px">
-  <a href="{% url 'pipeline:item_edit' draft.pk it.pk %}">수정</a>
-  <form method="post" action="{% url 'pipeline:item_delete' draft.pk it.pk %}" style="display:inline" onsubmit="return confirm('삭제할까요?')">{% csrf_token %}<button class="danger" type="submit">삭제</button></form>
+{% if can_edit %}<div class="item-actions noprint">
+  <a class="btn light small" href="{% url 'pipeline:item_edit' draft.pk it.pk %}" aria-label="{{ it.display_id }} 수정">수정</a>
+  <form method="post" action="{% url 'pipeline:item_delete' draft.pk it.pk %}" onsubmit="return confirm('{{ it.display_id }}을(를) 삭제할까요?')">{% csrf_token %}<button class="danger small" type="submit" aria-label="{{ it.display_id }} 삭제">삭제</button></form>
 </div>{% endif %}
 {% empty %}<p class="muted">{% if can_edit %}요구사항을 추가해 주세요.{% else %}아직 요구사항이 없습니다.{% endif %}</p>{% endfor %}
 </div>

@@ -1,17 +1,26 @@
 from django.urls import path
 
-from . import views
+from . import staff, views
 
 app_name = "pipeline"
 
 urlpatterns = [
     path("", views.home, name="home"),
+    path("tour/", views.tour, name="tour"),
     path("search/", views.search, name="search"),
     path("search/suggest/", views.search_suggest, name="search_suggest"),
     path("projects/", views.project_list, name="project_list"),
     path("projects/<int:pk>/", views.project_detail, name="project_detail"),
     path("documents/<int:pk>/", views.document_text, name="document_text"),
     path("upload/", views.upload, name="upload"),
+    path("members/", views.members, name="members"),
+    path("members/approvals/", views.member_approvals, name="member_approvals"),
+    path("members/<int:pk>/", staff.member_detail, name="member_detail"),
+    path("manage/tags/", staff.tags_review, name="tags_review"),
+    path("manage/runs/", staff.runs, name="runs"),
+    path("projects/<int:pk>/edit/", staff.project_edit, name="project_edit"),
+    path("requirements/<int:pk>/edit/", staff.requirement_edit, name="requirement_edit"),
+    path("requirements/<int:pk>/delete/", staff.requirement_delete, name="requirement_delete"),
     path("me/", views.mypage, name="mypage"),
     path("me/password/", views.MyPasswordChangeView.as_view(), name="mypage_password"),
     path("drafts/", views.draft_list, name="draft_list"),

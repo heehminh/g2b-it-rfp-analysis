@@ -1,0 +1,118 @@
+{% extends "pipeline/base.html" %}
+{% block title %}둘러보기{% endblock %}
+{% block content %}
+<h1>둘러보기</h1>
+<div class="tour-intro">
+  <p><b>정보화사업 동향</b>은 나라장터·한국철도공사 전자조달 공고를 매일 모아, 제안요청서에서 요구사항을 뽑아 분석하고 제안 초안까지 같이 쓰는 도구입니다.</p>
+  <p class="muted">아래 화면은 기능을 보여 주기 위한 <b>가상의 예시</b>입니다. 실제 사업·사용자 정보는 로그인 후에만 볼 수 있습니다.</p>
+  <p class="page-actions"><a class="btn" href="{% url 'login' %}">로그인</a> <a class="btn light" href="{% url 'signup' %}">가입 신청</a></p>
+</div>
+
+<nav class="tour-toc" aria-label="기능 바로가기">
+  <a href="#t-collect">자동 수집</a><a href="#t-search">검색</a><a href="#t-projects">사업·요구사항</a><a href="#t-report">동향 리포트</a>
+  <a href="#t-upload">제안요청서 등록</a><a href="#t-draft">초안 작성</a><a href="#t-collab">같이 쓰기</a><a href="#t-manage">관리</a>
+</nav>
+
+<section class="tour-sec" id="t-collect" aria-labelledby="h-collect">
+  <div class="tour-text">
+    <h2 id="h-collect">자동 수집</h2>
+    <p>매일 새 공고를 가져와 분야(ERP·경영지원·업무포털·정보계·정보시스템 구축)별로 나눕니다. 관련 없는 공고는 걸러 냅니다.</p>
+    <ul><li>공고, 첨부 문서, 요구사항을 한곳에 모아 둡니다</li><li>수집 이력과 실패 내역을 관리자가 확인합니다</li></ul>
+  </div>
+  <figure class="tour-shot" aria-label="홈 화면 예시"><figcaption>예시 · 홈</figcaption>
+    <div class="cards"><div class="card">사업<b>128</b></div><div class="card">공고<b>342</b></div><div class="card">문서<b>905</b></div><div class="card">요구사항<b>4,310</b></div></div>
+    <p class="muted">오늘 새 공고 7건</p>
+  </figure>
+</section>
+
+<section class="tour-sec" id="t-search" aria-labelledby="h-search">
+  <div class="tour-text">
+    <h2 id="h-search">검색</h2>
+    <p>사업명, 발주기관, 요구사항 내용까지 한 번에 찾습니다. 입력하는 동안 추천어가 뜹니다.</p>
+  </div>
+  <figure class="tour-shot" aria-label="검색 화면 예시"><figcaption>예시 · 검색</figcaption>
+    <div class="mock-input">전자결재 연계</div>
+    <table><tr><th>구분</th><th>내용</th></tr>
+    <tr><td>요구사항</td><td>전자결재 시스템과 인사정보를 연계한다</td></tr>
+    <tr><td>사업</td><td>가나다공사 차세대 업무포털 구축</td></tr></table>
+  </figure>
+</section>
+
+<section class="tour-sec" id="t-projects" aria-labelledby="h-projects">
+  <div class="tour-text">
+    <h2 id="h-projects">사업·요구사항</h2>
+    <p>사업별로 공고 이력, 문서, 뽑아낸 요구사항과 태그를 모아 봅니다. 표 머리를 눌러 정렬하고, 쪽 이동도 됩니다.</p>
+    <ul><li>요구사항 분류(기능·성능·보안 등)와 태그</li><li>문서 원문 텍스트 보기</li><li>관리자는 사업·요구사항을 고치고 지울 수 있습니다</li></ul>
+  </div>
+  <figure class="tour-shot" aria-label="사업 상세 예시"><figcaption>예시 · 사업 상세</figcaption>
+    <table class="profile"><tr><th scope="row">사업명</th><td>가나다공사 차세대 ERP 구축</td></tr><tr><th scope="row">분야</th><td>ERP</td></tr><tr><th scope="row">요구사항</th><td>86건</td></tr></table>
+    <table><tr><th>번호</th><th>요구사항</th><th>분류</th></tr>
+    <tr><td>SFR-001</td><td>회계 전표를 자동 생성한다</td><td>기능</td></tr>
+    <tr><td>SER-003</td><td>접근 기록을 1년 보관한다</td><td>보안</td></tr></table>
+  </figure>
+</section>
+
+<section class="tour-sec" id="t-report" aria-labelledby="h-report">
+  <div class="tour-text">
+    <h2 id="h-report">동향 리포트</h2>
+    <p>기간을 정하면 그 사이의 공고·요구사항 흐름을 한 장으로 정리합니다.</p>
+  </div>
+  <figure class="tour-shot" aria-label="리포트 예시"><figcaption>예시 · 동향 리포트</figcaption>
+    <table><tr><th>분야</th><th>신규 사업</th><th>자주 나온 요구</th></tr>
+    <tr><td>ERP</td><td>12</td><td>회계 연계, 클라우드</td></tr>
+    <tr><td>업무포털</td><td>8</td><td>모바일, 통합 인증</td></tr></table>
+  </figure>
+</section>
+
+<section class="tour-sec" id="t-upload" aria-labelledby="h-upload">
+  <div class="tour-text">
+    <h2 id="h-upload">제안요청서 등록</h2>
+    <p>가지고 있는 제안요청서(hwpx 등)를 올리면 글자를 뽑고 요구사항을 자동으로 찾아 사업에 연결합니다.</p>
+  </div>
+  <figure class="tour-shot" aria-label="등록 예시"><figcaption>예시 · 제안요청서 등록</figcaption>
+    <div class="mock-input">제안요청서.hwpx</div><p class="muted">공고번호를 알면 기존 사업에 붙고, 없으면 새 사업으로 만듭니다.</p>
+  </figure>
+</section>
+
+<section class="tour-sec" id="t-draft" aria-labelledby="h-draft">
+  <div class="tour-text">
+    <h2 id="h-draft">초안 작성</h2>
+    <p>비슷한 사업의 요구사항을 참고해 우리 사업의 요구사항 정의서 초안을 만듭니다. 빠진 항목을 짚어 주고, 결과는 엑셀로 내려받습니다.</p>
+    <ul><li>정의·세부 내용·산출정보를 표 형태로 정리</li><li>누락 점검, 자동 채우기</li><li>엑셀 내려받기, 인쇄</li></ul>
+  </div>
+  <figure class="tour-shot" aria-label="초안 예시"><figcaption>예시 · 요구사항 정의서</figcaption>
+    <table class="rfp-table"><tr><th scope="row" class="label">요구사항 고유번호</th><td>SFR-001</td></tr>
+    <tr><th scope="row" class="label">요구사항 명칭</th><td>결재선 관리</td></tr>
+    <tr><th scope="row" class="label">세부 내용</th><td>결재선을 조직도에서 지정하고 저장한다</td></tr></table>
+    <div class="item-actions"><span class="btn light small">수정</span><span class="btn small" style="background:var(--surface);color:var(--danger);border-color:var(--danger)">삭제</span></div>
+  </figure>
+</section>
+
+<section class="tour-sec" id="t-collab" aria-labelledby="h-collab">
+  <div class="tour-text">
+    <h2 id="h-collab">같이 쓰기</h2>
+    <p>초안을 작성자 포함 최대 4명이 함께 씁니다. 사번이나 이름으로 사람을 추가하고 권한을 나눕니다.</p>
+    <ul><li><b>편집자</b>: 항목을 추가·수정·삭제</li><li><b>보기 전용</b>: 보고 내려받기만</li><li>지금 같이 보는 사람 표시, 같은 항목을 동시에 고치면 충돌 확인 화면</li></ul>
+  </div>
+  <figure class="tour-shot" aria-label="같이 쓰기 예시"><figcaption>예시 · 같이 쓰기 설정</figcaption>
+    <table><tr><th>이름</th><th>부서</th><th>권한</th></tr>
+    <tr><td>김하늘</td><td>정보화팀</td><td>작성자</td></tr>
+    <tr><td>이바다</td><td>기획팀</td><td>편집자</td></tr>
+    <tr><td>박나무</td><td>재무팀</td><td>보기 전용</td></tr></table>
+  </figure>
+</section>
+
+<section class="tour-sec" id="t-manage" aria-labelledby="h-manage">
+  <div class="tour-text">
+    <h2 id="h-manage">관리 (관리자)</h2>
+    <p>가입 신청 승인, 회원 조회·권한·비밀번호 관리, 태그 검수, 수집 이력 확인을 한 화면 묶음에서 합니다.</p>
+    <ul><li>사번 6자리로 가입 신청 → 관리자가 승인해야 로그인</li><li>회원 정지·복구, 직원 권한 부여</li></ul>
+  </div>
+  <figure class="tour-shot" aria-label="관리 예시"><figcaption>예시 · 가입 승인</figcaption>
+    <table><tr><th>사번</th><th>이름</th><th>처리</th></tr>
+    <tr><td>123456</td><td>홍길동</td><td><span class="btn small">승인</span></td></tr></table>
+  </figure>
+</section>
+
+<p class="page-actions tour-end"><a class="btn" href="{% url 'login' %}">로그인</a> <a class="btn light" href="{% url 'signup' %}">가입 신청</a></p>
+{% endblock %}

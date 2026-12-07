@@ -112,7 +112,7 @@ class ShareTests(CollabBase):
         self.assertContains(self.add("off"), "승인된 계정이 없습니다")
         self.assertContains(self.add(self.user.username), "이미 이 초안에 참여")
         self.assertContains(self.add("editor1"), "이미 추가되어 있습니다")
-        self.assertContains(self.add(""), "아이디를 입력")
+        self.assertContains(self.add(""), "사번이나 이름을 입력")
 
     def test_change_role_and_remove(self):
         m = self.draft.members.get(user=self.editor)
@@ -231,3 +231,31 @@ class LiveTests(CollabBase):
         self.assertRegex(h, r'<div id="collab" class="collab-bar" hidden')
         h = self.client.get(self.url()).content.decode()
         self.assertNotRegex(h, r'<div id="collab" class="collab-bar" hidden')
+
+
+class ShareByNameTests(CollabBase):
+    def add(self, q):
+        DraftMember.objects.filter(user=self.stranger).delete()
+        return self.client.post(self.url("share/"), {"action": "add", "username": q, "role": "viewer"}, follow=True)
+
+    def test_add_by_name_and_by_number(self):
+        self.stranger.first_name = "김하늘"
+        self.stranger.save()
+        self.draft.members.filter(user=self.viewer).delete()  # 자리 확보
+        self.assertTrue(self.add("김하늘").status_code == 200)
+        self.assertTrue(DraftMember.objects.filter(draft=self.draft, user=self.stranger).exists())
+        DraftMember.objects.filter(user=self.stranger).delete()
+        self.add("stranger1")
+        self.assertTrue(DraftMember.objects.filter(draft=self.draft, user=self.stranger).exists())
+
+    def test_partial_name_and_ambiguous(self):
+        self.draft.members.filter(user=self.viewer).delete()
+        self.stranger.first_name = "김하늘"
+        self.stranger.save()
+        self.viewer.first_name = "김바다"
+        self.viewer.save()
+        r = self.add("김")
+        self.assertContains(r, "여러 명")
+        self.assertFalse(DraftMember.objects.filter(user=self.stranger).exists())
+        self.add("하늘")
+        self.assertTrue(DraftMember.objects.filter(user=self.stranger).exists())
