@@ -50,7 +50,7 @@ class CollectDailyTests(StaffMixin, TestCase):
     def test_steps_in_order_and_home_shows_result(self):
         fake = FakeSteps(g2b_runs=[(Run.Status.OK, 5), (Run.Status.OK, 2)])
         out = self.run_daily(fake, "--docs-limit", "7")
-        self.assertEqual([c for c, _ in fake.calls], ["g2b_collect", "korail_rfps", "g2b_docs"])
+        self.assertEqual([c for c, _ in fake.calls], ["g2b_collect", "korail_rfps", "g2b_docs", "hot_terms"])
         self.assertEqual(fake.calls[2][1], ["--limit", "7"])
         run = Run.objects.get(kind="daily")
         self.assertEqual(run.status, Run.Status.OK)
@@ -66,7 +66,7 @@ class CollectDailyTests(StaffMixin, TestCase):
     def test_failed_step_does_not_stop_others(self):
         fake = FakeSteps(fail={"korail_rfps"})
         out = self.run_daily(fake)
-        self.assertEqual([c for c, _ in fake.calls], ["g2b_collect", "korail_rfps", "g2b_docs"])
+        self.assertEqual([c for c, _ in fake.calls], ["g2b_collect", "korail_rfps", "g2b_docs", "hot_terms"])
         run = Run.objects.get(kind="daily")
         self.assertEqual(run.status, Run.Status.PARTIAL)
         self.assertIn("코레일 제안요청서: 실패 RuntimeError: korail_rfps 접속 실패", run.message)
@@ -82,7 +82,7 @@ class CollectDailyTests(StaffMixin, TestCase):
 
     def test_all_failed_and_skip(self):
         fake = FakeSteps(fail={"g2b_collect", "g2b_docs"})
-        self.run_daily(fake, "--skip", "korail")
+        self.run_daily(fake, "--skip", "korail", "hot")
         self.assertEqual([c for c, _ in fake.calls], ["g2b_collect", "g2b_docs"])
         self.assertEqual(Run.objects.get(kind="daily").status, Run.Status.FAIL)
 
@@ -97,14 +97,14 @@ class CollectDailyTests(StaffMixin, TestCase):
         self.assertFalse(Run.objects.filter(kind="daily").exists())
         held.release()
         self.run_daily(fake)  # 풀리면 다시 실행됨
-        self.assertEqual(len(fake.calls), 3)
+        self.assertEqual(len(fake.calls), 4)
 
     def test_old_logs_removed(self):
         old = self.logs / "daily_20000101.log"
         old.write_text("x", encoding="utf-8")
         keep = self.logs / "daily_error.log"
         keep.write_text("x", encoding="utf-8")
-        self.run_daily(FakeSteps(), "--skip", "g2b", "korail", "docs")
+        self.run_daily(FakeSteps(), "--skip", "g2b", "korail", "docs", "hot")
         self.assertFalse(old.exists())
         self.assertTrue(keep.exists())
 
@@ -113,7 +113,7 @@ class CollectDailyTests(StaffMixin, TestCase):
         cmd = collect_daily.Command()
         defaults = vars(cmd.create_parser("manage.py", "collect_daily").parse_args([]))
         steps = cmd.steps(defaults)
-        self.assertEqual(len(steps), 3)
+        self.assertEqual(len(steps), 4)
         for _, _, name, args in steps:
             parser = load_command_class("pipeline", name).create_parser("manage.py", name)
             parser.parse_args(args)  # 모르는 옵션이면 SystemExit/CommandError

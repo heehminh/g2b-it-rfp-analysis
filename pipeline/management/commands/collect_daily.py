@@ -1,5 +1,5 @@
 """
-매일 자동 수집 (작업 스케줄러가 실행): 나라장터 공고 → 코레일 제안요청서 → 나라장터 제안요청서
+매일 자동 수집 (작업 스케줄러가 실행): 나라장터 공고 → 코레일 제안요청서 → 나라장터 제안요청서 → 업계 핫 용어(IT 뉴스)
 
     python manage.py collect_daily                 # 전체
     python manage.py collect_daily --docs-limit 50 # 제안요청서를 하루 50건까지
@@ -10,6 +10,7 @@
 - 나라장터 공고(g2b_collect)는 받은 구간을 건너뛰므로 PC가 며칠 꺼져 있었어도 빠진 날을 이어서 받습니다.
   하루 호출 한도에 걸리면 멈췄다가 다음 날 이어서 받습니다.
 - 제안요청서(g2b_docs)는 최근 공고부터 하루 --docs-limit 건씩 받습니다 (남은 과거 공고도 날마다 조금씩).
+- 업계 핫 용어(hot_terms)는 IT 뉴스 RSS에서 용어를 새로 뽑아 갱신합니다 (사람이 '제외'한 용어는 그대로 둠).
 - 이미 실행 중이면(이전 실행이 길어진 경우) 바로 끝납니다.
 - 기록: 실행 기록(Run, 작업 'daily')과 05_산출물/logs/daily_YYYYMMDD.log (60일 지난 로그는 지움)
 """
@@ -94,7 +95,7 @@ class Command(BaseCommand):
         parser.add_argument("--docs-limit", type=int, default=20, help="나라장터 제안요청서 하루 최대 건수 (기본 20)")
         parser.add_argument("--max-calls", type=int, default=900, help="나라장터 API 하루 호출 상한 (기본 900)")
         parser.add_argument("--korail-days", type=int, default=60, help="코레일 사전공개를 며칠 전부터 볼지 (기본 60)")
-        parser.add_argument("--skip", nargs="*", default=[], choices=["g2b", "korail", "docs"], help="건너뛸 단계")
+        parser.add_argument("--skip", nargs="*", default=[], choices=["g2b", "korail", "docs", "hot"], help="건너뛸 단계")
 
     def steps(self, o) -> list[tuple[str, str, str, list]]:
         """(키, 이름, 명령, 인자)"""
@@ -103,6 +104,7 @@ class Command(BaseCommand):
             ("g2b", "나라장터 공고", "g2b_collect", ["--max-calls", str(o["max_calls"])]),
             ("korail", "코레일 제안요청서", "korail_rfps", ["--begin", korail_begin]),
             ("docs", "나라장터 제안요청서", "g2b_docs", ["--limit", str(o["docs_limit"])]),
+            ("hot", "업계 핫 용어", "hot_terms", []),
         ] if s[0] not in o["skip"]]
 
     def handle(self, *args, **o):

@@ -91,8 +91,10 @@ Django 관리자 화면(`/admin/`)은 쓰지 않습니다(주소 자체를 없�
 |---|---|
 | `g2b_collect` | 나라장터 입찰공고(용역)·사전규격(용역) 중 정보화사업을 DB에 모음 (공공조달분류 'ICT 서비스'·SW사업 여부·세부품명·사업명 키워드). 구간(입찰 7일, 사전규격 30일)별로 받고 이미 받은 구간은 건너뛰어 이어 받음. 하루 호출 한도에 걸리면 멈췄다가 다음 실행에 이어서. 담당자 개인정보는 저장하지 않음 |
 | `g2b_docs` | DB에 모은 나라장터 공고 중 중점 분야(ERP·경영지원·업무포털·정보계, 정보시스템 구축·컨설팅) 건의 제안요청서·과업지시서만 받아 바로 텍스트 추출 → 요구사항 저장 (`--limit` 건씩, 최근 공고부터, 같은 사업은 한 번만) |
-| `collect_daily` | 매일 자동 수집: `g2b_collect` → `korail_rfps`(최근 60일) → `g2b_docs`(하루 20건). 한 단계가 실패해도 다음 단계 진행, 이미 실행 중이면 건너뜀. 기록은 관리 화면 '실행 기록'(`/manage/runs/`)(작업 daily)과 `05_산출물/logs/daily_YYYYMMDD.log` |
+| `collect_daily` | 매일 자동 수집: `g2b_collect` → `korail_rfps`(최근 60일) → `g2b_docs`(하루 20건) → `hot_terms`(IT 뉴스에서 핫 용어 갱신). 한 단계가 실패해도 다음 단계 진행, 이미 실행 중이면 건너뜀. 기록은 관리 화면 '실행 기록'(`/manage/runs/`)(작업 daily)과 `05_산출물/logs/daily_YYYYMMDD.log` |
 | `schedule_task` | Windows 작업 스케줄러에 `collect_daily` 매일 실행 등록(`--install [--time HH:MM]`)·확인(`--status`)·지금 실행(`--run-now`)·삭제(`--remove`) |
+| `hot_terms` | 업계 핫 기술 용어 가져오기: IT 뉴스 RSS(전자신문·ZDNet Korea·ITWorld)에서 RAG·피지컬 AI 같은 용어를 뽑아 DB에 반영 (`--dry-run`). `--report [--csv]` 는 핫 용어가 나온 제안요청서·사업을 출력. 화면은 '핫 용어'(`/trends/`), 잡음은 관리 화면 '핫 용어'(`/manage/hot-terms/`)에서 상태를 '제외'로 |
+| `trend_keywords` | 동향 키워드 집계: IT 용어 사전(RAG·피지컬 AI·생성형 AI 등, 별칭 포함)의 용어가 사업(사업명·공고명·요구사항)에 몇 건 나오는지 월별/연별로 셈 (`--by year`, `--top N`, `--csv`). 용어 추가는 `99_참고자료/IT용어사전.csv` 에 `용어,별칭1|별칭2,분류` |
 | `import_rfps` | `03_RFP수집/RFP_수집목록.csv`의 제안요청서 폴더를 DB에 적재 (사업 묶기, 같은 내용 문서 표시, 요구사항 파싱). 여러 번 실행해도 중복 없음 |
 | `g2b_search` | 나라장터 입찰공고(7일 단위)·사전규격(90일 단위) 기간 검색 → `01_데이터수집/raw/search/` JSON·CSV |
 | `g2b_fetch` | 나라장터 사전규격(`--prespec`)·입찰공고(`--bid`) 1건의 첨부 다운로드 |

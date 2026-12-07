@@ -302,3 +302,26 @@ class Profile(models.Model):
 
     def __str__(self):
         return f"{self.user} · {self.department or '부서 없음'}"
+
+
+class HotTerm(models.Model):
+    """업계에서 요즘 자주 나오는 기술 용어 (IT 뉴스 RSS에서 뽑음). 제안요청서에 나오는지 보여 주는 기준"""
+    class Status(models.TextChoices):
+        AUTO = "auto", "자동"
+        APPROVED = "approved", "승인"
+        IGNORED = "ignored", "제외"
+
+    name = models.CharField("용어", max_length=100, unique=True)
+    aliases = models.CharField("별칭", max_length=300, blank=True, help_text="| 로 구분. 비우면 용어 이름만 찾음")
+    articles = models.PositiveIntegerField("기사 수", default=0, help_text="마지막 수집 때 이 용어가 나온 기사 수")
+    last_seen = models.DateField("마지막 확인일", null=True, blank=True)
+    status = models.CharField("상태", max_length=10, choices=Status.choices, default=Status.AUTO,
+                              help_text="잡음이면 '제외'. 제외한 용어는 다시 수집해도 살아나지 않음")
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "핫 용어"
+        ordering = ["-articles", "name"]
+
+    def __str__(self):
+        return self.name

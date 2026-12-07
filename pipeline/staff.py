@@ -21,7 +21,7 @@ from django.views.decorators.http import require_POST
 
 from . import listing
 from .forms import MemberEditForm, ProjectEditForm, RequirementEditForm
-from .models import Project, Requirement, Run, Source, Tag
+from .models import HotTerm, Project, Requirement, Run, Source, Tag
 from .views import MEMBER_STATUS, PENDING, _status_of, staff_required
 
 
@@ -126,6 +126,32 @@ def member_detail(request, pk):
 # ---------------------------------------------------------------- 기능 태그 검수
 
 TAG_PER_PAGE = 50
+
+
+@staff_required
+def hot_terms_review(request):
+    """핫 용어 관리: 잡음은 '제외', 별칭은 직접 고침 (제외한 용어는 다시 수집해도 살아나지 않음)"""
+    if request.method == "POST":
+        t = HotTerm.objects.filter(pk=request.POST.get("term")).first()
+        status = request.POST.get("status")
+        aliases = " | ".join(a.strip() for a in (request.POST.get("aliases") or "").split("|") if a.strip())
+        if t is None:
+            messages.error(request, "용어를 찾지 못했습니다. 이미 지워졌을 수 있습니다.")
+        elif status not in HotTerm.Status.values or len(aliases) > 300:
+            messages.error(request, "상태가 올바르지 않거나 별칭이 너무 깁니다(300자 이내).")
+        else:
+            t.status, t.aliases = status, aliases.replace(" | ", "|")
+            t.save(update_fields=["status", "aliases", "updated"])
+            messages.info(request, f"'{t.name}' 을(를) 저장했습니다.")
+        return redirect(_back(request, "pipeline:hot_terms_review"))
+    status = request.GET.get("status") if request.GET.get("status") in HotTerm.Status.values else ""
+    qs = HotTerm.objects.all()
+    if status:
+        qs = qs.filter(status=status)
+    page = listing.paginate(request, qs, listing.per_page(request, 50))
+    return render(request, "pipeline/hot_terms_review.html", {
+        "page": page, "status": status, "statuses": HotTerm.Status.choices, "tab": "hot",
+        "back": request.GET.urlencode()})
 
 
 @staff_required

@@ -1,0 +1,111 @@
+"""뉴스 기사에서 핫 용어 뽑기 + 제안요청서에서 찾기
+
+뽑는 후보: ① 영문 약어(RAG, MCP, LLM …)  ② '○○ AI' 꼴(피지컬 AI, 온디바이스 AI …)
+③ 기술 말꼬리가 붙은 한글 낱말(○○에이전트, ○○플랫폼 …).
+기사 MIN_ARTICLES 건 이상에 나온 것만 용어로 올리고, 잡음은 관리자 화면에서 '제외'로 바꿉니다.
+"""
+import re
+from collections import defaultdict
+
+from django.db import transaction
+
+from . import glossary
+
+MIN_ARTICLES = 3
+# 너무 일반적이거나 회사·직함이라 용어가 아닌 것 (대소문자 무시, 공백 제거 비교)
+STOP = {w.lower() for w in """
+AI IT SW CEO CTO CIO CISO CFO COO KT SK LG KB NH IBM AWS MS USA US UK EU UN OECD GDP IPO M&A R&D PR HR
+MOU AUD CES IDC IP OS CI CPI KRW USD ICT KOSPI KOSDAQ ETF NFT APP API OK TV PC 오픈AI 챗GPT SNS KAIST ETRI NIA KISA NIPA KIAT TTA 과기정통부 AI·SW
+""".split()}
+RE_ENG = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,7}|[A-Z][a-z]+[A-Z][A-Za-z]*|[A-Za-z]+[0-9]+[A-Za-z]*)(?![A-Za-z0-9])")
+RE_AI = re.compile(r"(?<![가-힣A-Za-z])([가-힣]{2,8})\s?AI(?![A-Za-z])")
+SUFFIX = ("에이전트", "플랫폼", "컴퓨팅", "트윈", "자율주행", "반도체", "클라우드", "로봇", "양자", "블록체인",
+          "메타버스", "제로트러스트", "마이데이터", "오픈소스", "모델", "챗봇", "칩")
+RE_KO = re.compile(r"(?<![가-힣])([가-힣]{0,6}(?:%s))(?![가-힣])" % "|".join(SUFFIX))
+# '○○ AI' 에서 ○○ 가 용어가 아니라 수식어·조사 붙은 말인 경우
+RE_JOSA = re.compile(r"(?:는|은|인|한|의|을|를|에|도|로|과|와|서|이|가)$")
+KO_AI_STOP = {"글로벌", "국내", "한국", "규모", "대규모", "소규모", "전체", "일반", "자체", "모든", "새로운", "다양한", "주요", "기업", "정부"}
+KO_STOP = set(SUFFIX) | {"플랫폼", "서비스플랫폼", "신모델", "새모델", "비즈니스모델"}  # 말꼬리만 있는 낱말은 용어가 아님
+
+
+def _key(name: str) -> str:
+    return re.sub(r"\s+", "", name).lower()
+
+
+def extract(text: str) -> set:
+    """기사 한 건에서 후보 용어 이름 집합 (같은 기사에서 여러 번 나와도 한 번)"""
+    found = {}
+    for m in RE_AI.finditer(text):
+        if m.group(1) in KO_AI_STOP or RE_JOSA.search(m.group(1)):
+            continue
+        found.setdefault(_key(m.group(1) + "AI"), f"{m.group(1)} AI")
+    for rx in (RE_ENG, RE_KO):
+        for m in rx.finditer(text):
+            w = m.group(1)
+            found.setdefault(_key(w), w)
+    return {v for k, v in found.items() if k not in STOP and v not in KO_STOP}
+
+
+def rank(items, min_articles: int = MIN_ARTICLES) -> list[tuple]:
+    """기사 목록 → [(용어, 기사 수, 마지막 날짜)] 기사 수 많은 순"""
+    count, last, names = defaultdict(int), {}, {}
+    for it in items:
+        for w in extract(f"{it['title']} {it['desc']}"):
+            k = _key(w)
+            count[k] += 1
+            names.setdefault(k, w)
+            if it.get("day") and it["day"] > last.get(k, it["day"].min):
+                last[k] = it["day"]
+    return sorted(((names[k], n, last.get(k)) for k, n in count.items() if n >= min_articles),
+                  key=lambda r: (-r[1], r[0]))
+
+
+@transaction.atomic
+def save(rows) -> tuple[int, int]:
+    """뽑은 용어를 DB에 반영. 이미 있는 용어는 기사 수·날짜만 갱신(상태·별칭은 그대로). 반환: (새 용어, 갱신)"""
+    from .models import HotTerm
+    have = {_key(t.name): t for t in HotTerm.objects.all()}
+    new = upd = 0
+    for name, n, day in rows:
+        t = have.get(_key(name))
+        if t:
+            t.articles, t.last_seen = n, day or t.last_seen
+            t.save(update_fields=["articles", "last_seen", "updated"])
+            upd += 1
+        else:
+            HotTerm.objects.create(name=name, articles=n, last_seen=day)
+            new += 1
+    return new, upd
+
+
+def compiled_active():
+    """제외하지 않은 핫 용어 → compile_terms 입력. 기본 사전에 있는 용어는 그 별칭도 함께 찾음"""
+    from .models import HotTerm
+    known = {_key(t): (a, c) for t, a, c in glossary.load_terms()}
+    terms = []
+    for h in HotTerm.objects.exclude(status=HotTerm.Status.IGNORED):
+        al = [a.strip() for a in h.aliases.split("|") if a.strip()]
+        al += known.get(_key(h.name), ([], ""))[0] + [h.name]
+        terms.append((h.name, list(dict.fromkeys(al)), "핫 용어"))
+    return glossary.compile_terms(terms)
+
+
+def find_in_rfps(compiled=None, context: int = 40) -> list[dict]:
+    """핫 용어별로 나온 제안요청서·사업. 같은 내용 문서(duplicate_of)는 한 번만.
+    반환: [{term, projects: [{project, file, document_id, snippet}], n_projects}] 사업 수 많은 순"""
+    from .models import Document
+    compiled = compiled if compiled is not None else compiled_active()
+    hits = {t: {} for t, _c, _r in compiled}
+    docs = Document.objects.filter(kind=Document.Kind.RFP, duplicate_of__isnull=True).exclude(text="") \
+        .select_related("notice__project")
+    for d in docs.iterator():
+        proj = d.notice.project
+        if not proj:
+            continue
+        for term, _c, rx in compiled:
+            m = rx.search(d.text)
+            if m and proj.id not in hits[term]:
+                s = re.sub(r"\s+", " ", d.text[max(m.start() - context, 0):m.end() + context])
+                hits[term][proj.id] = {"project": proj, "file": d.file_name, "document_id": d.id, "snippet": s}
+    out = [{"term": t, "projects": list(h.values()), "n_projects": len(h)} for t, h in hits.items()]
+    return sorted(out, key=lambda r: (-r["n_projects"], r["term"]))

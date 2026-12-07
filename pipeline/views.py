@@ -28,7 +28,7 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
-from . import collab, drafting, gaps, listing, store, style
+from . import collab, drafting, gaps, hotterms, listing, store, style
 from .classify.rules import OTHER as OTHER_FIELD
 from .forms import DraftForm, DraftItemForm, ProfileForm, SearchForm, SignupForm, UploadForm
 from .models import (Document, Draft, DraftItem, DraftMember, DraftRole, Notice, Project, ReqCategory,
@@ -52,6 +52,18 @@ def snippet(text: str, terms: list[str], width: int = 90) -> str:
     start = max(pos - width, 0)
     part = re.sub(r"\s+", " ", text[start:pos + width * 2])
     return highlight(("…" if start else "") + part + "…", terms)
+
+
+@login_required
+def trends(request):
+    """업계 핫 용어가 나온 제안요청서"""
+    from .models import HotTerm
+    res = hotterms.find_in_rfps()
+    for r in res:
+        r["projects"] = r["projects"][:10]
+    n_terms = HotTerm.objects.exclude(status=HotTerm.Status.IGNORED).count()
+    return render(request, "pipeline/trends.html", {"results": res, "n_terms": n_terms,
+                  "updated": HotTerm.objects.aggregate(m=Max("updated"))["m"]})
 
 
 # ---------------------------------------------------------------- 가입 신청

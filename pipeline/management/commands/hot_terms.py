@@ -1,0 +1,58 @@
+"""업계 핫 용어 가져오기 + 제안요청서에서 찾기
+
+    python manage.py hot_terms                # IT 뉴스 RSS에서 용어를 뽑아 DB에 반영
+    python manage.py hot_terms --dry-run      # 저장하지 않고 후보만 보기
+    python manage.py hot_terms --report [--csv]   # 핫 용어가 나온 제안요청서·사업 (--csv: 05_산출물/핫용어_제안요청서.csv)
+잡음 용어는 관리자 화면 '핫 용어'에서 상태를 '제외'로 바꿉니다.
+"""
+import csv
+
+from django.conf import settings
+from django.core.management.base import BaseCommand
+
+from ... import hotterms
+from ...sources import news
+
+
+class Command(BaseCommand):
+    help = "IT 뉴스에서 핫 기술 용어를 뽑고, 제안요청서에 나오는지 보여 줌"
+
+    def add_arguments(self, parser):
+        parser.add_argument("--min-articles", type=int, default=hotterms.MIN_ARTICLES, help="용어로 올릴 최소 기사 수")
+        parser.add_argument("--dry-run", action="store_true")
+        parser.add_argument("--report", action="store_true", help="수집하지 않고 제안요청서 매칭 결과만 출력")
+        parser.add_argument("--csv", action="store_true", help="--report 결과를 CSV로도 저장")
+
+    def handle(self, *a, **o):
+        if o["report"]:
+            return self.report(o["csv"])
+        items = news.fetch_all(log=lambda n, e: self.stderr.write(f"[{n}] 받지 못함: {e}"))
+        if not items:
+            self.stderr.write(self.style.ERROR("받은 기사가 없습니다."))
+            return
+        rows = hotterms.rank(items, o["min_articles"])
+        self.stdout.write(f"기사 {len(items)}건 → 용어 {len(rows)}개")
+        for name, n, day in rows[:30]:
+            self.stdout.write(f"  {name:<16}{n:>4}건  {day or ''}")
+        if not o["dry_run"]:
+            new, upd = hotterms.save(rows)
+            self.stdout.write(self.style.SUCCESS(f"저장: 새 용어 {new}, 갱신 {upd}"))
+
+    def report(self, to_csv):
+        res = hotterms.find_in_rfps()
+        if not res:
+            self.stdout.write("핫 용어가 없습니다. 먼저 `hot_terms` 로 가져오세요.")
+            return
+        for r in res:
+            self.stdout.write(f"{r['term']:<16}{r['n_projects']:>4}개 사업")
+        if to_csv:
+            out = settings.BASE_DIR / "05_산출물" / "핫용어_제안요청서.csv"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with open(out, "w", encoding="utf-8-sig", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["용어", "사업", "발주기관", "파일", "문맥"])
+                for r in res:
+                    for p in r["projects"]:
+                        pr = p["project"]
+                        w.writerow([r["term"], pr.name, pr.demand_org or pr.org, p["file"], p["snippet"]])
+            self.stdout.write(self.style.SUCCESS(f"저장: {out}"))

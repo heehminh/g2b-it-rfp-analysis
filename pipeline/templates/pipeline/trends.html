@@ -1,0 +1,21 @@
+{% extends "pipeline/base.html" %}
+{% block title %}핫 용어{% endblock %}
+{% block content %}
+<h1>업계 핫 용어 × 제안요청서</h1>
+<p class="muted">IT 뉴스(전자신문·ZDNet Korea·ITWorld)에서 자주 나오는 기술 용어 {{ n_terms }}개가 어떤 제안요청서에 나오는지 보여 줍니다.
+{% if updated %}마지막 갱신 {{ updated|date:"Y-m-d H:i" }}.{% endif %}
+용어 가져오기는 <code>python manage.py hot_terms</code>, 잡음 용어는 {% if user.is_staff %}<a href="{% url 'pipeline:hot_terms_review' %}">관리 화면</a>{% else %}관리 화면{% endif %}에서 '제외'로 바꿉니다.</p>
+{% for r in results %}
+<h2>{{ r.term }} <small class="muted">{{ r.n_projects }}개 사업</small></h2>
+{% if r.projects %}<table class="list">
+{% for p in r.projects %}<tr>
+  <td><a href="{% url 'pipeline:project_detail' p.project.pk %}">{{ p.project.name }}</a></td>
+  <td>{{ p.project.demand_org|default:p.project.org }}</td>
+  <td><a href="{% url 'pipeline:document_text' p.document_id %}">{{ p.file }}</a></td>
+  <td class="muted">…{{ p.snippet }}…</td></tr>
+{% endfor %}</table>
+{% if r.n_projects > r.projects|length %}<p class="muted">상위 {{ r.projects|length }}개만 표시. 전체는 <code>hot_terms --report --csv</code></p>{% endif %}
+{% else %}<p class="muted">아직 이 용어가 나온 제안요청서가 없습니다.</p>{% endif %}
+{% empty %}<p class="muted">핫 용어가 아직 없습니다. <code>python manage.py hot_terms</code> 로 가져오세요.</p>
+{% endfor %}
+{% endblock %}

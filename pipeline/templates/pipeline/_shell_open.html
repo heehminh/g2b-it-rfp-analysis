@@ -17,6 +17,7 @@
     <nav aria-label="주 메뉴">
       <a href="{% url 'pipeline:search' %}"{% if sec == '검색' %} class="active" aria-current="page"{% endif %}>검색</a>
       <a href="{% url 'pipeline:project_list' %}"{% if sec == '사업 목록' %} class="active" aria-current="page"{% endif %}>사업 목록</a>
+      <a href="{% url 'pipeline:trends' %}"{% if sec == '핫 용어' %} class="active" aria-current="page"{% endif %}>핫 용어</a>
       <a href="{% url 'pipeline:upload' %}"{% if sec == '제안요청서 등록' %} class="active" aria-current="page"{% endif %}>제안요청서 등록</a>
       <a href="{% url 'pipeline:draft_list' %}"{% if sec == '초안 작성' %} class="active" aria-current="page"{% endif %}>초안 작성</a>
       {% if user.is_staff %}{% pending_signups as n_pending %}<a href="{% url 'pipeline:members' %}"{% if sec == '관리' %} class="active" aria-current="page"{% endif %}>관리{% if n_pending %}<span class="badge-new" aria-label="승인 대기 {{ n_pending }}건">{{ n_pending }}</span>{% endif %}</a>{% endif %}
