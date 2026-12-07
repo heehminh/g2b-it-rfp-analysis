@@ -55,6 +55,17 @@ class G2bRuleTests(TestCase):
         self.assertTrue(g2b.is_focus("부천도시공사 업무통합관리시스템(ERP) 기능고도화"))
         self.assertFalse(g2b.is_focus("2027년 행정정보통신망 유지보수 용역"))
         self.assertFalse(g2b.is_focus("청사 CCTV 유지관리"))
+        self.assertTrue(g2b.is_focus("새마을금고 정보계시스템 재구축 PMO 용역"))
+        self.assertTrue(g2b.is_focus("그룹포털 고도화 용역"))
+        self.assertTrue(g2b.is_focus("임직원 포털 구축"))
+        self.assertTrue(g2b.is_focus("차세대 통합정보시스템 구축 ISP 수립"))
+        self.assertFalse(g2b.is_focus("정보시스템 통합 유지보수 용역"))
+        self.assertFalse(g2b.is_focus("종합정보시스템 고도화 및 유지관리"))
+        self.assertFalse(g2b.is_focus("입시종합정보시스템 임차"))
+        self.assertFalse(g2b.is_focus("광양시 버스정보시스템 재구축 용역"))
+        self.assertFalse(g2b.is_focus("2025년 공간정보시스템 고도화 용역"))
+        self.assertTrue(g2b.is_focus("부천도시공사 통합정보시스템 구축"))
+        self.assertFalse(g2b.is_focus("통합정보시스템 구축 감리 용역"))
         self.assertTrue(g2b.is_rfp_file("8. 제안요청서(최종) - 재공고.hwp"))
         self.assertTrue(g2b.is_rfp_file("(과업지시서) 2027년 행정정보.hwpx"))
         self.assertFalse(g2b.is_rfp_file("7. 입찰공고문 - 재공고.hwp"))
@@ -201,6 +212,23 @@ class DocsTests(TestCase):
         dl.assert_not_called()
         b.refresh_from_db()
         self.assertIsNotNone(b.docs_checked)
+
+    def test_notice_option_ignores_focus_and_checked(self):
+        files = dict(ntceSpecFileNm1="입찰공고문.hwp", ntceSpecDocUrl1="https://example.invalid/1",
+                     ntceSpecFileNm2="제안요청서.hwpx", ntceSpecDocUrl2="https://example.invalid/2")
+        n = self.notice("bid", bid("R25BK00000040", "OO 여신시스템 재구축 PMO 용역", **files))
+        other = self.notice("bid", bid("R25BK00000041", "OO 여신시스템 재구축 감리 용역", **files))
+        with mock.patch("pipeline.management.commands.g2b_docs.download", side_effect=self.fake_download) as dl:
+            call_command("g2b_docs", stdout=StringIO())  # 기본: 중점 분야가 아니라 받지 않음
+            dl.assert_not_called()
+            err = StringIO()
+            call_command("g2b_docs", "--notice", "R25BK00000040", "R25BK99999999", stdout=StringIO(), stderr=err)
+        self.assertEqual([c.args[3] for c in dl.call_args_list], ["제안요청서.hwpx"])
+        self.assertIn("R25BK99999999", err.getvalue())  # DB에 없는 번호는 알려 줌
+        n.refresh_from_db()
+        other.refresh_from_db()
+        self.assertGreater(Requirement.objects.filter(document__notice=n).count(), 0)
+        self.assertIsNone(other.docs_checked)  # 지정하지 않은 공고는 그대로
 
     def test_permanent_errors_leave_queue_transient_retry(self):
         import urllib.error
