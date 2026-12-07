@@ -1,0 +1,92 @@
+"""IT 용어 사전 + 동향 키워드 집계.
+
+공개 사전에는 RAG, 피지컬 AI 같은 새 용어가 늦게 올라오므로 사전을 직접 관리합니다.
+- 기본 용어는 아래 BUILTIN. 용어를 더하거나 별칭을 고치려면 `99_참고자료/IT용어사전.csv` 에
+  `용어,별칭(|로 구분),분류` 줄을 적습니다 (같은 용어 이름이면 파일 쪽이 우선).
+- 집계는 공고가 아니라 사업 단위: 한 사업에서 용어가 몇 번 나와도 1건으로 셉니다.
+  글을 훑는 범위는 사업명·공고명·요구사항 명칭·정의·세부내용.
+"""
+import csv
+import re
+from collections import Counter, defaultdict
+from pathlib import Path
+
+# (용어, [별칭], 분류). 영문 별칭은 대소문자 무시, 앞뒤에 영문자가 붙으면 다른 말로 봅니다 (RAG ≠ storage)
+BUILTIN = [
+    ("생성형 AI", ["생성형 AI", "생성형AI", "생성AI", "Generative AI", "GenAI", "LLM", "대규모 언어모델", "초거대 AI"], "AI"),
+    ("RAG", ["RAG", "검색증강생성", "검색 증강 생성"], "AI"),
+    ("피지컬 AI", ["피지컬 AI", "피지컬AI", "Physical AI"], "AI"),
+    ("AI 에이전트", ["AI 에이전트", "에이전트 AI", "AI Agent", "Agentic AI", "에이전틱"], "AI"),
+    ("챗봇", ["챗봇", "Chatbot", "대화형 AI"], "AI"),
+    ("인공지능", ["인공지능", "AI", "머신러닝", "기계학습", "딥러닝"], "AI"),
+    ("RPA", ["RPA", "로봇 프로세스 자동화"], "자동화"),
+    ("디지털 트윈", ["디지털 트윈", "디지털트윈", "Digital Twin"], "융합"),
+    ("빅데이터", ["빅데이터", "Big Data"], "데이터"),
+    ("데이터 플랫폼", ["데이터 플랫폼", "데이터플랫폼", "데이터 레이크", "데이터 웨어하우스"], "데이터"),
+    ("클라우드", ["클라우드", "Cloud", "SaaS", "PaaS", "IaaS"], "인프라"),
+    ("제로트러스트", ["제로트러스트", "제로 트러스트", "Zero Trust"], "보안"),
+    ("양자", ["양자암호", "양자내성", "PQC", "양자컴퓨팅"], "보안"),
+    ("블록체인", ["블록체인", "Blockchain"], "융합"),
+    ("메타버스", ["메타버스", "Metaverse"], "융합"),
+    ("마이데이터", ["마이데이터", "MyData"], "데이터"),
+    ("로우코드", ["로우코드", "로코드", "Low-code", "Low code", "노코드"], "개발"),
+    ("MSA", ["MSA", "마이크로서비스"], "개발"),
+    ("DevSecOps", ["DevSecOps", "DevOps"], "개발"),
+    ("ERP", ["ERP", "전사적 자원 관리", "전사적자원관리"], "업무시스템"),
+]
+CSV_PATH = Path("99_참고자료") / "IT용어사전.csv"
+
+
+def load_terms(base_dir=None):
+    """BUILTIN + 사용자 CSV → [(용어, [별칭], 분류)]"""
+    terms = {t: (list(a), c) for t, a, c in BUILTIN}
+    path = Path(base_dir or ".") / CSV_PATH
+    if path.exists():
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            for row in csv.reader(f):
+                if not row or not row[0].strip() or row[0].lstrip().startswith("#"):
+                    continue
+                name = row[0].strip()
+                aliases = [a.strip() for a in (row[1] if len(row) > 1 else "").split("|") if a.strip()] or [name]
+                terms[name] = (aliases, row[2].strip() if len(row) > 2 else "")
+    return [(t, a, c) for t, (a, c) in terms.items()]
+
+
+def _alias_regex(alias: str) -> str:
+    # 공백은 있든 없든 맞게, 영문 별칭은 앞뒤가 영문자가 아닐 때만
+    body = r"\s*".join(re.escape(p) for p in alias.split())
+    return (r"(?<![A-Za-z])" if alias[0].isascii() and alias[0].isalpha() else "") + body + \
+           (r"(?![A-Za-z])" if alias[-1].isascii() and alias[-1].isalpha() else "")
+
+
+def compile_terms(terms):
+    return [(t, c, re.compile("|".join(_alias_regex(a) for a in sorted(al, key=len, reverse=True)), re.I))
+            for t, al, c in terms]
+
+
+def find_terms(text: str, compiled) -> set:
+    return {t for t, _c, rx in compiled if rx.search(text or "")}
+
+
+def project_texts():
+    """사업 id → (최초 확인일, 훑을 글 전체)"""
+    from .models import Project, Requirement
+    out = {}
+    for p in Project.objects.prefetch_related("notices"):
+        out[p.id] = [p.first_seen, [p.name] + [n.title for n in p.notices.all()]]
+    for pid, n, d, det in Requirement.objects.values_list("project_id", "name", "definition", "detail").iterator():
+        if pid in out:
+            out[pid][1].extend((n, d, det))
+    return {pid: (day, "\n".join(x for x in parts if x)) for pid, (day, parts) in out.items()}
+
+
+def keyword_trend(base_dir=None, by="month"):
+    """용어별 사업 수와 기간별(월/연) 사업 수. 반환: [(용어, 분류, 전체, {기간: 수})] 많은 순"""
+    compiled = compile_terms(load_terms(base_dir))
+    total, per, cat = Counter(), defaultdict(Counter), {t: c for t, c, _ in compiled}
+    for day, text in project_texts().values():
+        period = (day.strftime("%Y-%m" if by == "month" else "%Y") if day else "미상")
+        for t in find_terms(text, compiled):
+            total[t] += 1
+            per[t][period] += 1
+    return [(t, cat[t], n, dict(per[t])) for t, n in total.most_common()]
