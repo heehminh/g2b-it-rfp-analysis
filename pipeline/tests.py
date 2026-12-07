@@ -230,6 +230,13 @@ class StaffViewTests(StaffMixin, TestCase):
             self.assertEqual(self.client.get(url).status_code, 200, url)
         self.assertContains(self.client.get("/search/?q=결재선&mode=req"), "SFR-002")
 
+    def test_search_suggest_names(self):
+        self.upload()
+        names = [i["name"] for i in self.client.get("/search/suggest/?q=결재").json()["items"]]
+        self.assertIn("전자결재", names)
+        self.assertEqual(self.client.get("/search/suggest/?q=").json(), {"items": []})
+        self.assertEqual(self.client.get("/search/suggest/?q=없는말").json(), {"items": []})
+
     def test_draft_flow(self):
         from .models import Draft, DraftItem
         r = self.client.post("/drafts/new/", {"title": "테스트 초안", "system": "업무포털", "memo": ""})
@@ -442,11 +449,9 @@ class StyleProfileTests(StyleDocMixin, TestCase):
         hits = style.similar(p, "모바일 결재 상신")
         self.assertIn("모바일에서 결재 상신이 가능하도록 개선하여야 함", [h["sentence"] for h in hits])
 
-    def test_convert_page_and_styled_draft(self):
+    def test_styled_draft(self):
         from .models import Draft
-        r = self.client.post("/convert/", {"text": "결재 올리면 폰으로 알림 가게 해줘", "style_ref": self.ref})
-        self.assertContains(r, "결재 상신 시 모바일로 알림을 발송하여야 함")
-        self.assertContains(r, "FUN-001")  # 비슷한 문장의 출처 고유번호
+        self.assertEqual(self.client.get("/convert/").status_code, 404)  # 말투 변환 화면은 없앰 (초안 안의 변환은 그대로)
         self.client.post("/drafts/new/", {"title": "초안", "system": "", "memo": "", "style_ref": self.ref})
         d = Draft.objects.get()
         self.assertEqual(d.style_ref, self.ref)

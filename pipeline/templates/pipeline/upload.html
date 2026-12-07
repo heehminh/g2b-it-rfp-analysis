@@ -12,7 +12,7 @@
     {% include "pipeline/_field.html" with f=f %}
   {% endif %}{% endfor %}
   </div>
-  <div class="field"><label for="{{ form.files.id_for_label }}">{{ form.files.label }} <span class="req" title="필수 입력">*</span></label>{{ form.files }}{{ form.files.errors }}
+  <div class="field"><label for="{{ form.files.id_for_label }}">{{ form.files.label }} <span class="req" title="필수 입력" aria-hidden="true">*</span></label>{{ form.files }}{{ form.files.errors }}
     <div class="help">한 번에 10개, 파일당 50MB까지. 아래에서 제안요청서 파일을 골라 주세요 (고르지 않으면 파일명에 '제안요청서'가 들어간 파일).</div>
     <div id="rfp-pick"></div>
   </div>

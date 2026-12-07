@@ -72,3 +72,26 @@ class SearchSortTests(StaffMixin, TestCase):
         ids = re.findall(r'<td class="id">(SFR-\d+)</td>', r.content.decode())
         self.assertEqual(ids, ["SFR-003", "SFR-002", "SFR-001"])
         self.assertContains(r, "전체 <b>3</b>건")
+
+
+class RelevantProjectsTests(StaffMixin, TestCase):
+    """사업 목록·홈은 우리 분야 사업만 (기타로 분류된 사업은 '전체 보기'에서만)"""
+    def setUp(self):
+        super().setUp()
+        Project.objects.create(key="a", name="그룹포털 구축", field="업무포털", fields=["업무포털"], rule_version="0.1")
+        Project.objects.create(key="b", name="청소 용역성 정보화", field="기타", fields=["기타"], rule_version="0.1")
+        Project.objects.create(key="c", name="직접 등록한 사업")  # 아직 분류 전
+
+    def test_hides_other(self):
+        html = self.client.get("/projects/").content.decode()
+        self.assertIn("그룹포털 구축", html)
+        self.assertIn("직접 등록한 사업", html)
+        self.assertNotIn("청소 용역성 정보화", html)
+
+    def test_show_all(self):
+        self.assertIn("청소 용역성 정보화", self.client.get("/projects/?all=1").content.decode())
+
+    def test_home_counts_and_recent(self):
+        html = self.client.get("/").content.decode()
+        self.assertNotIn("청소 용역성 정보화", html)
+        self.assertRegex(html, r"사업<b>2</b>")

@@ -1,4 +1,5 @@
 {% extends "pipeline/base.html" %}
+{% load ui %}
 {% block content %}
 <h1>정보화사업 동향 · 제안요청서</h1>
 {% if pending %}<ul class="messages"><li>승인 대기 중인 가입 신청 {{ pending }}건 · <a href="{% url 'admin:auth_user_changelist' %}?is_active__exact=0">관리자 화면에서 승인</a></li></ul>{% endif %}
@@ -7,15 +8,15 @@
 {% if daily %}{{ daily.started|date:"Y-m-d H:i" }} · <span class="st-{{ daily.status }}">{{ daily.get_status_display }}</span>{% if daily_new is not None %} · 나라장터 새 공고 {{ daily_new }}건{% endif %}{% if user.is_staff %} · <a href="{% url 'admin:pipeline_run_changelist' %}?kind=daily">기록</a>{% endif %}
 {% else %}아직 실행 기록이 없습니다{% if user.is_staff %} (README '매일 자동 수집' 참고){% endif %}{% endif %}</p>
 <form class="inline" method="get" action="{% url 'pipeline:search' %}" style="margin-top:18px">
-  <input type="search" name="q" placeholder="요구사항 검색 (예: 전자결재, 예산 편성)">
-  <select name="mode"><option value="req">요구사항</option><option value="text">제안요청서 원문</option></select>
+  <input type="search" name="q" aria-label="검색어" placeholder="요구사항 검색 (예: 전자결재, 예산 편성)">
+  <select name="mode" aria-label="검색 대상"><option value="req">요구사항</option><option value="text">제안요청서 원문</option></select>
   <button type="submit">검색</button>
 </form>
 <div class="grid2">
 <div>
 <h2>최근 사업</h2>
 <table><tr><th>최초 확인일</th><th>사업명</th></tr>
-{% for p in recent %}<tr><td>{{ p.first_seen|date:"Y-m-d" }}</td><td><a href="{% url 'pipeline:project_detail' p.pk %}">{{ p.name }}</a><div class="muted">{{ p.demand_org|default:p.org }}</div></td></tr>{% endfor %}
+{% for p in recent %}<tr><td>{{ p.first_seen|date:"Y-m-d" }}</td><td><a href="{% url 'pipeline:project_detail' p.pk %}">{{ p.name }}</a>{% if p.first_seen|is_new %}<span class="badge-new">NEW</span>{% endif %}<div class="muted">{{ p.demand_org|default:p.org }}</div></td></tr>{% endfor %}
 </table>
 </div>
 <div>

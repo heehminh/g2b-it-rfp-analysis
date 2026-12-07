@@ -2,17 +2,33 @@
 {% load static %}
 {% block title %}요구사항 입력{% endblock %}
 {% block content %}
+{% include "pipeline/_collab_bar.html" %}
 <h1>{% if item %}{{ display_id }} 수정{% else %}요구사항 추가{% endif %} <span class="muted">· {{ draft.title }}</span></h1>
 <p class="legend"><span class="req">*</span> 필수 · 필수값(분류, {{ profile.name_label }})을 넣으면(쓰다가 잠시 멈추거나 Enter) 정의·산출정보·세부내용이 자동으로 채워지고,
 비슷한 요구사항의 세부내용이 체크 목록으로 나옵니다. '하고 싶은 것'을 적으면 세부내용을 문체 기준(<b>{{ profile.title }}</b>)의 말투로 다시 채웁니다.
 채워진 내용은 언제든 고칠 수 있습니다.</p>
-<form method="post" data-autofill-url="{% url 'pipeline:autofill' draft.pk %}">{% csrf_token %}
+{% if conflict %}
+<div class="conflict" role="alert">
+  <p><b>{{ conflict.editor }}</b>님이 {{ conflict.when|date:"H:i:s" }}에 이 요구사항을 먼저 저장했습니다. 입력하신 내용은 아래 칸에 그대로 남아 있고 아직 저장되지 않았습니다.
+  그대로 저장하면 <b>내 내용으로 덮어씁니다.</b> 덮어쓰기 전에 달라진 칸을 확인해 주세요.</p>
+  {% if conflict.rows %}<table>
+    <tr><th>칸</th><th>{{ conflict.editor }}님이 저장한 내용</th><th>내가 입력한 내용</th></tr>
+    {% for label, theirs, mine in conflict.rows %}<tr><td>{{ label }}</td><td class="pre">{{ theirs|default:"(비어 있음)" }}</td><td class="pre">{{ mine|default:"(비어 있음)" }}</td></tr>{% endfor %}
+  </table>{% else %}<p class="muted">입력한 내용은 상대가 저장한 내용과 같습니다.</p>{% endif %}
+</div>
+{% elif deleted %}
+<div class="conflict" role="alert">
+  <p>다른 사람이 이 요구사항을 지웠습니다. 입력하신 내용은 아래 칸에 그대로 남아 있습니다. 저장하면 <b>새 요구사항으로</b> 추가됩니다.</p>
+</div>
+{% endif %}
+<form method="post"{% if deleted %} action="{% url 'pipeline:item_new' draft.pk %}"{% endif %} data-autofill-url="{% url 'pipeline:autofill' draft.pk %}">{% csrf_token %}
   <input type="hidden" name="auto_fields" id="auto_fields" value="">
+  {% if not deleted %}<input type="hidden" name="base_rev" value="{{ base_rev }}">{% endif %}
   <div class="grid2">
     <div>
       {% include "pipeline/_field.html" with f=form.category %}
       {% include "pipeline/_field.html" with f=form.name %}
-      <div class="help" style="margin-top:-6px"><a href="#" id="similar">다른 기관의 비슷한 요구사항 보기</a></div>
+      <div class="help" style="margin-top:-6px"><a href="{% url 'pipeline:search' %}?mode=req" id="similar" target="_blank" rel="noopener">다른 기관의 비슷한 요구사항 보기<span class="sr-only"> (새 창)</span></a></div>
       {% include "pipeline/_field.html" with f=form.definition help="자동으로 채워집니다" %}
       {% include "pipeline/_field.html" with f=form.users %}
       {% include "pipeline/_field.html" with f=form.integrations help="쉼표로 구분" %}
@@ -32,6 +48,7 @@
   {% if rows %}<div class="field"><label>변환 결과와 비슷한 실제 문장</label>
     {% include "pipeline/_convert_rows.html" with target="id_detail" %}</div>{% endif %}
   {% include "pipeline/_field.html" with f=form.detail %}
+  <div id="autofill-live" class="sr-only" role="status" aria-live="polite"></div>
   <div id="autofill-source"></div>
   <p style="margin-top:14px">
     <button type="submit" name="continue" value="1">저장하고 계속 고치기</button>
@@ -41,10 +58,20 @@
 </form>
 <script src="{% static 'pipeline/autofill.js' %}"></script>
 <script>
-document.getElementById("similar").addEventListener("click", function (e) {
-  e.preventDefault();
-  var q = document.getElementById("id_name").value.trim();
-  window.open("{% url 'pipeline:search' %}?mode=req&q=" + encodeURIComponent(q), "_blank");
+// 링크는 실제 주소를 갖고, 누르기·가리키기·포커스 직전에 현재 이름을 검색어로 넣는다
+var similar = document.getElementById("similar");
+["click", "mouseenter", "focus", "contextmenu"].forEach(function (ev) {
+  similar.addEventListener(ev, function () {
+    var q = document.getElementById("id_name").value.trim();
+    similar.href = "{% url 'pipeline:search' %}?mode=req&q=" + encodeURIComponent(q);
+  });
 });
+// 자동 채우기 진행 상황을 스크린리더에도 알린다 (상태 줄은 숨김 처리되었다 나타나므로 별도 알림 영역에 복사)
+(function () {
+  var st = document.getElementById("autofill-status"), live = document.getElementById("autofill-live");
+  if (!st || !live) return;
+  new MutationObserver(function () { live.textContent = st.textContent; })
+    .observe(st, {childList: true, characterData: true, subtree: true});
+})();
 </script>
 {% endblock %}

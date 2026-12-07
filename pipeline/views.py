@@ -15,17 +15,21 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
-from django.db import transaction
-from django.db.models import Count, Max, Q
+from django.contrib.auth.views import PasswordChangeView
+from django.db import IntegrityError, transaction
+from django.db.models import Count, F, Max, Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse_lazy
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
-from . import drafting, listing, store, style
-from .forms import ConvertForm, DraftForm, DraftItemForm, SearchForm, SignupForm, UploadForm
-from .models import Document, Draft, DraftItem, Notice, Project, ReqCategory, Requirement, Run
+from . import collab, drafting, gaps, listing, store, style
+from .classify.rules import OTHER as OTHER_FIELD
+from .forms import DraftForm, DraftItemForm, ProfileForm, SearchForm, SignupForm, UploadForm
+from .models import (Document, Draft, DraftItem, DraftMember, DraftRole, Notice, Project, ReqCategory,
+                     Requirement, Run)
 
 
 def _terms(q: str) -> list[str]:
@@ -64,15 +68,22 @@ def signup(request):
 
 # ---------------------------------------------------------------- 홈·검색
 
+def relevant_projects(qs=None):
+    """우리가 보는 분야(ERP·경영지원·업무포털·정보계·정보시스템 구축)의 사업만.
+    분야가 '기타'로 분류된 사업은 뺌. 아직 분류 전(직접 등록 등)인 사업은 보이게 둠."""
+    qs = Project.objects.all() if qs is None else qs
+    return qs.exclude(rule_version__gt="", field=OTHER_FIELD)
+
+
 @login_required
 def home(request):
     ctx = {
         "counts": {
-            "사업": Project.objects.count(), "공고": Notice.objects.count(),
+            "사업": relevant_projects().count(), "공고": Notice.objects.count(),
             "문서": Document.objects.count(), "요구사항": Requirement.objects.count(),
         },
-        "recent": Project.objects.order_by("-first_seen")[:8],
-        "my_drafts": Draft.objects.filter(owner=request.user)[:5],
+        "recent": relevant_projects().order_by("-first_seen")[:8],
+        "my_drafts": collab.visible_drafts(request.user)[:5],
         "pending": (get_user_model().objects.filter(is_active=False, last_login__isnull=True).count()
                     if request.user.is_staff else 0),
         "daily": Run.objects.filter(kind="daily").first(),
@@ -94,7 +105,9 @@ def search(request):
     terms = _terms(q)
     page = None
     sort = ""
+    view = "req"  # 결과 표 종류: 키워드 없는 원문 검색은 요구사항 목록으로 대체됨
     if mode == "text" and terms:
+        view = "text"
         docs = Document.objects.filter(duplicate_of__isnull=True).exclude(text="").select_related("notice__project")
         for t in terms:
             docs = docs.filter(text__contains=t)
@@ -118,7 +131,18 @@ def search(request):
     categories = (Requirement.objects.values("req_id").annotate(n=Count("id")).values_list("req_id", flat=True))
     cats = sorted({c[:3] for c in categories})
     return render(request, "pipeline/search.html", {
-        "form": form, "q": q, "mode": mode, "category": category, "page": page, "cats": cats, "sort": sort})
+        "form": form, "q": q, "mode": mode, "category": category, "page": page, "cats": cats, "sort": sort, "view": view})
+
+
+@login_required
+def search_suggest(request):
+    """요구사항 명칭 후보 (검색창 자동완성). 마지막 단어 기준이 아니라 입력 전체를 포함하는 명칭을 많이 나온 순으로"""
+    q = request.GET.get("q", "").strip()
+    if not q:
+        return JsonResponse({"items": []})
+    rows = (Requirement.objects.filter(name__contains=q)
+            .values("name").annotate(n=Count("id")).order_by("-n", "name")[:10])
+    return JsonResponse({"items": [{"name": r["name"], "n": r["n"]} for r in rows]})
 
 
 PROJECT_SORTS = {"first_seen": "first_seen", "name": "name", "org": "demand_org", "amount": "amount",
@@ -129,7 +153,8 @@ PROJECT_SORTS = {"first_seen": "first_seen", "name": "name", "org": "demand_org"
 def project_list(request):
     q = request.GET.get("q", "").strip()
     has_reqs = request.GET.get("has_reqs") == "1"
-    projects = Project.objects.all()
+    show_all = request.GET.get("all") == "1"
+    projects = Project.objects.all() if show_all else relevant_projects()
     for t in _terms(q):
         projects = projects.filter(Q(name__contains=t) | Q(org__contains=t) | Q(demand_org__contains=t))
     if has_reqs:
@@ -149,7 +174,7 @@ def project_list(request):
     for p in page:
         p.n_notices, p.n_reqs = n_notices.get(p.pk, 0), n_reqs.get(p.pk, 0)
     return render(request, "pipeline/project_list.html",
-                  {"page": page, "q": q, "has_reqs": has_reqs, "sort": sort})
+                  {"page": page, "q": q, "has_reqs": has_reqs, "show_all": show_all, "sort": sort})
 
 
 @login_required
@@ -207,40 +232,66 @@ def upload(request):
     return render(request, "pipeline/upload.html", {"form": form})
 
 
-# ---------------------------------------------------------------- 말투 변환
+# ---------------------------------------------------------------- 마이페이지
 
 @login_required
-def convert(request):
-    """평소 말투 → 참고 제안요청서 말투 + 비슷한 실제 문장 (저장하지 않음)"""
-    form = ConvertForm(request.POST or None, initial={"style_ref": settings.STYLE_REF})
-    rows, profile = [], None
+def mypage(request):
+    """내 정보(이름·부서·이메일 수정), 비밀번호 변경으로 가는 길, 내가 쓴·공유받은 초안"""
+    form = ProfileForm(request.POST or None, instance=request.user)
     if request.method == "POST" and form.is_valid():
-        profile = style.get(form.cleaned_data["style_ref"])
-        rows = drafting.convert(form.cleaned_data["text"], profile, with_similar=True)
-    return render(request, "pipeline/convert.html", {
-        "form": form, "rows": rows, "profile": profile,
-        "result": drafting.bulletize([r["sentence"] for r in rows], profile) if rows else ""})
+        form.save()
+        messages.info(request, "내 정보를 저장했습니다.")
+        return redirect("pipeline:mypage")
+    return render(request, "pipeline/mypage.html", {"form": form, "drafts": _my_drafts(request.user)})
+
+
+class MyPasswordChangeView(PasswordChangeView):
+    """비밀번호 변경 (바꾼 뒤에도 로그인 상태 유지)"""
+    template_name = "pipeline/password_change.html"
+    success_url = reverse_lazy("pipeline:mypage")
+
+    def form_valid(self, form):
+        messages.info(self.request, "비밀번호를 바꿨습니다.")
+        return super().form_valid(form)
 
 
 # ---------------------------------------------------------------- 초안 작성
 
-def _own_draft(request, pk) -> Draft:
-    return get_object_or_404(Draft, pk=pk, owner=request.user)
+def _draft(request, pk, need=collab.VIEWER):
+    """초안과 내 권한. 공유받지 않았으면 404, 권한이 모자라면 403"""
+    return collab.access(request.user, pk, need)
+
+
+def _collab_ctx(request, draft, role, item=None) -> dict:
+    """같이 쓰기 표시줄(누가 보고 있는지·변경 알림)에 필요한 값"""
+    return {"role": role, "can_edit": collab.RANK[role] >= collab.RANK[collab.EDITOR], "is_owner": role == collab.OWNER,
+            "role_label": collab.ROLE_LABELS[role], "sig": collab.signature(draft),
+            "shared": draft.members.exists()}
+
+
+def _my_drafts(user) -> list[Draft]:
+    """내가 쓴 초안 + 공유받은 초안 (작성자·내 권한·요구사항 수 포함)"""
+    drafts = list(collab.visible_drafts(user).select_related("owner").annotate(n=Count("items", distinct=True)))
+    roles = collab.my_roles(user)
+    for d in drafts:
+        d.my_role = collab.ROLE_LABELS[collab.OWNER if d.owner_id == user.pk else roles.get(d.pk, collab.VIEWER)]
+    return drafts
 
 
 @login_required
 def draft_list(request):
-    drafts = Draft.objects.filter(owner=request.user).annotate(n=Count("items"))
-    return render(request, "pipeline/draft_list.html", {"drafts": drafts})
+    return render(request, "pipeline/draft_list.html", {"drafts": _my_drafts(request.user),
+                                                        "max_people": collab.max_participants()})
 
 
 @login_required
 def draft_edit(request, pk=None):
-    draft = _own_draft(request, pk) if pk else None
+    draft = _draft(request, pk, collab.EDITOR)[0] if pk else None
     form = DraftForm(request.POST or None, instance=draft)
     if request.method == "POST" and form.is_valid():
         d = form.save(commit=False)
-        d.owner = request.user
+        if draft is None:  # 새로 만들 때만 작성자로 정함 (고치는 사람이 작성자를 가져가지 않게)
+            d.owner = request.user
         d.save()
         return redirect("pipeline:draft_detail", pk=d.pk)
     return render(request, "pipeline/draft_form.html", {"form": form, "draft": draft})
@@ -248,7 +299,7 @@ def draft_edit(request, pk=None):
 
 @login_required
 def draft_detail(request, pk):
-    draft = _own_draft(request, pk)
+    draft, role = _draft(request, pk)
     profile = style.get(draft.style_ref)
     items = list(draft.items.all())
     orgs = drafting._org_names()
@@ -258,26 +309,88 @@ def draft_detail(request, pk):
         it.display_id = profile.req_id(it.category, it.seq)
     problems = [(it.display_id, it.name, it.problem) for it in items if it.problem]
     return render(request, "pipeline/draft_detail.html", {
-        "draft": draft, "items": items, "problems": problems, "profile": profile})
+        "draft": draft, "items": items, "problems": problems, "profile": profile,
+        **_collab_ctx(request, draft, role)})
+
+
+# 폼에서 같이 쓰는 사람과 맞춰 볼 칸 (충돌 화면에 보여 줌)
+CONFLICT_FIELDS = ["category", "name", "definition", "users", "integrations", "output", "problem", "actions",
+                   "constraints", "detail"]
+
+
+def _conflict_rows(form, current: DraftItem) -> list[tuple[str, str, str]]:
+    rows = []
+    for name in CONFLICT_FIELDS:
+        if name not in form.fields:
+            continue
+        mine = str(form.cleaned_data.get(name) or "")
+        theirs = str(getattr(current, name) or "")
+        if mine.strip() != theirs.strip():
+            rows.append((form.fields[name].label or name, theirs, mine))
+    return rows
+
+
+def _next_seq(draft, category, exclude_pk=None) -> int:
+    last = draft.items.filter(category=category).exclude(pk=exclude_pk).aggregate(m=Max("seq"))["m"] or 0
+    return last + 1
+
+
+def _commit_item(draft, it, existing, base_rev) -> tuple[str, DraftItem | None]:
+    """요구사항을 저장한다. 결과: ("ok", None) · ("conflict", 지금 DB의 항목) · ("deleted", None)
+    - 이미 있던 항목은 '내가 열었을 때의 수정 번호'가 아직 같을 때만 저장한다(먼저 저장한 사람이 있으면 충돌).
+    - 번호(seq)는 저장 직전에 정하므로 두 사람이 동시에 같은 분류에 추가하면 부딪힐 수 있어, 부딪히면 다시 정한다."""
+    renumber = not it.seq or (existing is not None and existing.category != it.category)
+    for _ in range(5):
+        try:
+            with transaction.atomic():
+                if renumber:
+                    it.seq = _next_seq(draft, it.category, it.pk)
+                if existing is not None:
+                    won = DraftItem.objects.filter(pk=it.pk, draft=draft, rev=base_rev).update(rev=F("rev") + 1)
+                    if not won:
+                        cur = DraftItem.objects.filter(pk=it.pk, draft=draft).select_related("last_editor").first()
+                        return ("conflict", cur) if cur else ("deleted", None)
+                    it.rev = base_rev + 1
+                it.save()
+            return "ok", None
+        except IntegrityError:
+            renumber = True  # 다른 사람이 같은 번호를 먼저 썼음 → 번호를 다시 정해 재시도
+    raise IntegrityError("요구사항 번호를 정하지 못했습니다.")
 
 
 @login_required
 def item_edit(request, pk, item_pk=None):
-    draft = _own_draft(request, pk)
-    item = get_object_or_404(DraftItem, pk=item_pk, draft=draft) if item_pk else None
+    draft, role = _draft(request, pk, collab.EDITOR)
+    item = DraftItem.objects.filter(pk=item_pk, draft=draft).first() if item_pk else None
+    if item_pk and item is None and request.method != "POST":
+        raise Http404("요구사항이 없습니다.")
+    # 고치는 동안 다른 사람이 지움: 저장하지 않고 입력한 글을 살려 보여 주고, 새 요구사항으로 저장할지 묻는다
+    deleted = deleted_at_start = bool(item_pk and item is None)
     # 폼 검증이 instance 값을 바꾸므로 원래 값을 먼저 보관
     orig_category = item.category if item else None
     previous_suggestion = item.suggested_detail if item else ""
+    loaded_rev = item.rev if item else 0
+    try:
+        base_rev = int(request.POST.get("base_rev", loaded_rev))
+    except ValueError:
+        base_rev = loaded_rev
     profile = style.get(draft.style_ref)
-    form = DraftItemForm(request.POST or None, instance=item)
+    initial = {}
+    if not item and request.method == "GET":  # 누락 점검에서 '추가'로 넘어온 경우 명칭·분류를 미리 채움
+        if request.GET.get("name"):
+            initial["name"] = request.GET["name"][:200]
+        if request.GET.get("category") in ReqCategory.values:
+            initial["category"] = request.GET["category"]
+    form = DraftItemForm(request.POST or None, instance=item, initial=initial)
     form.fields["name"].label = profile.name_label  # 문체 기준의 항목 이름 라벨
     untouched = []
-    if request.method == "POST" and form.is_valid():
+    conflict = None
+    if request.method == "POST" and not deleted_at_start and form.is_valid():
+        existing = DraftItem(pk=item.pk, category=orig_category) if item else None  # 폼이 바꾸기 전 분류만 필요
         it = form.save(commit=False)
         it.draft = draft
-        if not it.seq or orig_category != it.category:
-            last = draft.items.filter(category=it.category).exclude(pk=it.pk).aggregate(m=Max("seq"))["m"] or 0
-            it.seq = last + 1
+        if not item:
+            it.seq = None  # 새 항목의 번호는 저장 직전에 정한다
         it.suggested_detail, untouched = drafting.suggest_detail(it, profile)
         # 사람이 고치지 않았으면(비었거나 이전 제안 그대로) 새 제안을 최종으로
         if not it.detail.strip() or it.detail.strip() == previous_suggestion.strip():
@@ -293,25 +406,37 @@ def item_edit(request, pk, item_pk=None):
             for f in auto:
                 if fill[f]:
                     setattr(it, f, fill[f])
-        it.save()
-        if untouched:
-            messages.info(request, "문장 규칙에 맞지 않아 그대로 둔 구절: " + " / ".join(untouched))
-        if "continue" in request.POST:
-            return redirect("pipeline:item_edit", pk=draft.pk, item_pk=it.pk)
-        return redirect("pipeline:draft_detail", pk=draft.pk)
+        it.last_editor = request.user
+        state, cur = _commit_item(draft, it, existing, base_rev)
+        if state == "ok":
+            if untouched:
+                messages.info(request, "문장 규칙에 맞지 않아 그대로 둔 구절: " + " / ".join(untouched))
+            if "continue" in request.POST:
+                return redirect("pipeline:item_edit", pk=draft.pk, item_pk=it.pk)
+            return redirect("pipeline:draft_detail", pk=draft.pk)
+        # 저장하지 않음: 입력한 글은 폼에 그대로 두고, 다시 저장하면 덮어쓴다는 것을 알린다
+        if state == "conflict":
+            conflict = {"editor": cur.last_editor.get_username() if cur.last_editor else "다른 사람",
+                        "when": cur.updated, "rows": _conflict_rows(form, cur)}
+            base_rev = cur.rev
+        else:
+            deleted = True
     rows = []
     if item and request.method == "GET":
         rows = drafting.convert((item.actions or "") + "\n" + (item.constraints or ""), profile, with_similar=True)
-    return render(request, "pipeline/item_form.html", {
-        "form": form, "draft": draft, "item": item, "profile": profile, "rows": rows,
-        "display_id": profile.req_id(item.category, item.seq) if item else ""})
+    ctx = {"form": form, "draft": draft, "item": item, "profile": profile, "rows": rows,
+           "display_id": profile.req_id(item.category, item.seq) if item else "",
+           "conflict": conflict, "deleted": deleted, "base_rev": base_rev,
+           "item_pk": item.pk if item and not deleted else None}
+    ctx.update(_collab_ctx(request, draft, role))
+    return render(request, "pipeline/item_form.html", ctx, status=409 if (conflict or deleted) else 200)
 
 
 @login_required
 @require_POST
 def autofill(request, pk):
     """필수값을 넣으면 나머지 칸 자동 완성 (저장하지 않음, JSON)"""
-    draft = _own_draft(request, pk)
+    draft = _draft(request, pk, collab.EDITOR)[0]
     g = request.POST.get
     category = g("category") if g("category") in ReqCategory.values else ReqCategory.SFR
     res = drafting.autofill(category, (g("name") or "").strip()[:200], g("actions") or "",
@@ -322,9 +447,69 @@ def autofill(request, pk):
 @login_required
 @require_POST
 def item_delete(request, pk, item_pk):
-    draft = _own_draft(request, pk)
+    draft = _draft(request, pk, collab.EDITOR)[0]
     get_object_or_404(DraftItem, pk=item_pk, draft=draft).delete()
     return redirect("pipeline:draft_detail", pk=draft.pk)
+
+
+@login_required
+def draft_live(request, pk):
+    """화면이 몇 초마다 부르는 신호: 나를 '지금 보고 있음'으로 알리고, 다른 사람과 바뀐 내용을 돌려준다 (GET)"""
+    draft, role = _draft(request, pk)
+    try:
+        item_pk = int(request.GET.get("item", ""))
+    except ValueError:
+        item_pk = None
+    collab.beat(draft, request.user, item_pk)
+    data = {"sig": collab.signature(draft), "role": role, "others": collab.others(draft, request.user)}
+    if item_pk:
+        it = draft.items.select_related("last_editor").filter(pk=item_pk).first()
+        data["item"] = ({"deleted": True} if it is None else
+                        {"rev": it.rev, "editor": it.last_editor.get_username() if it.last_editor else ""})
+    resp = JsonResponse(data)
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@login_required
+def draft_share(request, pk):
+    """같이 쓸 사람 관리 (작성자만): 추가·권한 바꾸기·빼기"""
+    draft, role = _draft(request, pk, collab.OWNER)
+    if request.method == "POST":
+        action = request.POST.get("action", "")
+        roles = {DraftRole.EDITOR.value, DraftRole.VIEWER.value}
+        new_role = request.POST.get("role") if request.POST.get("role") in roles else DraftRole.EDITOR.value
+        if action == "add":
+            name = (request.POST.get("username") or "").strip()
+            user = collab.find_candidate(name) if name else None
+            if not name:
+                messages.error(request, "아이디를 입력해 주세요.")
+            elif user is None:
+                messages.error(request, f"'{name}' 아이디의 승인된 계정이 없습니다.")
+            elif user.pk == draft.owner_id:
+                messages.error(request, "작성자는 이미 이 초안에 참여하고 있습니다.")
+            elif draft.members.filter(user=user).exists():
+                messages.error(request, f"{name}님은 이미 추가되어 있습니다.")
+            elif collab.seats_left(draft) <= 0:
+                messages.error(request, f"작성자를 포함해 최대 {collab.max_participants()}명까지 같이 쓸 수 있습니다.")
+            else:
+                DraftMember.objects.create(draft=draft, user=user, role=new_role)
+                messages.info(request, f"{name}님을 {DraftRole(new_role).label}(으)로 추가했습니다.")
+        elif action in ("role", "remove"):
+            m = draft.members.filter(pk=request.POST.get("member")).select_related("user").first()
+            if m is None:
+                messages.error(request, "대상을 찾지 못했습니다.")
+            elif action == "role":
+                m.role = new_role
+                m.save(update_fields=["role"])
+                messages.info(request, f"{m.user.get_username()}님의 권한을 {m.get_role_display()}(으)로 바꿨습니다.")
+            else:
+                m.delete()
+                messages.info(request, f"{m.user.get_username()}님을 뺐습니다.")
+        return redirect("pipeline:draft_share", pk=draft.pk)
+    return render(request, "pipeline/draft_share.html", {
+        "draft": draft, "members": draft.members.select_related("user"), "seats_left": collab.seats_left(draft),
+        "max_people": collab.max_participants(), "roles": DraftRole.choices})
 
 
 @login_required
@@ -332,7 +517,7 @@ def draft_export(request, pk):
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font
 
-    draft = _own_draft(request, pk)
+    draft = _draft(request, pk)[0]
     profile = style.get(draft.style_ref)
     wb = Workbook()
     ws = wb.active
@@ -355,3 +540,30 @@ def draft_export(request, pk):
     resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     resp["Content-Disposition"] = f"attachment; filename*=UTF-8''{name}"
     return resp
+
+
+@login_required
+def draft_gaps(request, pk):
+    """초안에 없는 요구사항 점검 (비슷한 다른 사업에는 많이 있는 것)"""
+    draft, role = _draft(request, pk, collab.EDITOR if request.method == "POST" else collab.VIEWER)
+    if request.method == "POST":
+        key = request.POST.get("dismiss", "")
+        if key and key not in draft.dismissed_gaps:
+            draft.dismissed_gaps = [*draft.dismissed_gaps, key]
+            draft.save(update_fields=["dismissed_gaps"])
+        if request.POST.get("reset"):
+            draft.dismissed_gaps = []
+            draft.save(update_fields=["dismissed_gaps"])
+        return redirect("pipeline:draft_gaps", pk=draft.pk)
+    res = gaps.find_gaps(draft)
+    # 관리·안전 같은 공통 항목이 위를 차지하지 않게 분류별로 나눠 보여 줌 (기본: 기능 요구사항)
+    counts = {}
+    for g in res["items"]:
+        counts[g["category"]] = counts.get(g["category"], 0) + 1
+    cat = request.GET.get("cat") if request.GET.get("cat") in counts else (
+        "SFR" if "SFR" in counts else next(iter(counts), "SFR"))
+    res["items"] = [g for g in res["items"] if g["category"] == cat][:gaps.MAX_ITEMS]
+    tabs = [(c, label, counts[c]) for c, label in ReqCategory.choices if c in counts]
+    return render(request, "pipeline/draft_gaps.html", {"draft": draft, "res": res, "cat": cat, "tabs": tabs,
+                                                          "categories": dict(ReqCategory.choices),
+                                                          "can_edit": collab.RANK[role] >= collab.RANK[collab.EDITOR]})

@@ -1,17 +1,18 @@
 {% extends "pipeline/base.html" %}
-{% load listing %}
+{% load listing ui %}
 {% block title %}사업 목록{% endblock %}
 {% block content %}
 <h1>사업 목록</h1>
 <form class="inline" method="get">
-  <input type="search" name="q" value="{{ q }}" placeholder="사업명·기관명">
+  <input type="search" name="q" value="{{ q }}" aria-label="사업명·기관명" placeholder="사업명·기관명">
   <label class="check"><input type="checkbox" name="has_reqs" value="1" {% if has_reqs %}checked{% endif %}> 요구사항 있는 사업만</label>
+  <label class="check"><input type="checkbox" name="all" value="1" {% if show_all %}checked{% endif %}> 분야 무관 전체 보기</label>
   {% if sort %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
   {% if page.per %}<input type="hidden" name="per" value="{{ page.per }}">{% endif %}
   <button type="submit">찾기</button>
 </form>
 {% include "pipeline/_pager.html" %}
-<table class="list">
+<div class="table-scroll" tabindex="0" role="region" aria-label="사업 목록 표"><table class="list">
   <tr>
     {% sort_th "first_seen" "최초 확인일" True %}
     {% sort_th "name" "사업명" %}
@@ -22,11 +23,11 @@
   </tr>
 {% for p in page %}<tr>
   <td class="id">{{ p.first_seen|date:"Y-m-d" }}</td>
-  <td><a href="{% url 'pipeline:project_detail' p.pk %}">{{ p.name }}</a></td>
+  <td><a href="{% url 'pipeline:project_detail' p.pk %}">{{ p.name }}</a>{% if p.first_seen|is_new %}<span class="badge-new">NEW</span>{% endif %}</td>
   <td>{{ p.demand_org|default:p.org }}</td>
   <td class="num">{% if p.amount %}{{ p.amount|floatformat:"0g" }}{% else %}-{% endif %}</td>
   <td class="num">{{ p.n_notices }}</td><td class="num">{{ p.n_reqs }}</td></tr>
 {% empty %}<tr><td colspan="6" class="muted">조건에 맞는 사업이 없습니다.</td></tr>
-{% endfor %}</table>
+{% endfor %}</table></div>
 {% include "pipeline/_pager.html" %}
 {% endblock %}

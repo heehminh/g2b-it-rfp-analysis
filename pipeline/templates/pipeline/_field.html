@@ -1,6 +1,6 @@
-<div class="field" id="field-{{ f.name }}">
-  <label for="{{ f.id_for_label }}">{{ f.label }}{% if f.field.required %} <span class="req" title="필수 입력">*</span>{% endif %}</label>
-  {{ f }}
-  {% if help %}<div class="help">{{ help }}</div>{% elif f.help_text %}<div class="help">{{ f.help_text }}</div>{% endif %}
-  {{ f.errors }}
+{% load ui %}<div class="field" id="field-{{ f.name }}">
+  <label for="{{ f.id_for_label }}">{{ f.label }}{% if f.field.required %} <span class="req" title="필수 입력" aria-hidden="true">*</span>{% endif %}</label>
+  {% field_widget f "" help %}
+  {% if help %}<div class="help" id="{{ f.auto_id }}_help">{{ help }}</div>{% elif f.help_text %}<div class="help" id="{{ f.auto_id }}_help">{{ f.help_text }}</div>{% endif %}
+  {% if f.errors %}<div id="{{ f.auto_id }}_err">{{ f.errors }}</div>{% endif %}
 </div>

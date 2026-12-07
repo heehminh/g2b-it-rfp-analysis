@@ -1,0 +1,44 @@
+{% extends "pipeline/base.html" %}
+{% load ui %}
+{% block title %}빠진 요구사항 점검{% endblock %}
+{% block content %}
+<h1>빠진 요구사항 점검 <span class="muted">· {{ draft.title }}</span></h1>
+<p class="muted"><a href="{% url 'pipeline:draft_detail' draft.pk %}">← 초안으로</a></p>
+
+<div class="page">
+<p>초안의 분야:
+  {% for f in res.fields %}<span class="tag">{{ f }}</span> {% endfor %}
+  <span class="muted">(대상 시스템 '{{ draft.system|default:"-" }}'과 사업명으로 판정)</span></p>
+<p>비교 대상:
+  {% if res.scope == "field" %}같은 분야 사업 <b>{{ res.pool_n }}개</b>
+  {% else %}<b>요구사항이 저장된 전체 사업 {{ res.pool_n }}개</b>
+    <span class="warn">— 같은 분야 사업이 {{ res.min_pool }}개 미만이라 범위를 넓혔습니다. 분야가 다른 사업의 요구사항도 섞여 있습니다.</span>{% endif %}</p>
+{% if res.pool_n < res.min_pool %}<ul class="messages"><li>비교할 사업이 {{ res.pool_n }}개뿐이라 결과가 거의 없습니다. 제안요청서를 더 모으면 (<code>g2b_docs</code> 또는 '제안요청서 등록') 정확해집니다.</li></ul>{% endif %}
+
+<p class="muted">초안에는 없는데 비교 대상 사업 <b>두 곳 이상</b>에 있는 요구사항을 많은 순으로 보여 줍니다. 명칭이 조금 달라도 비슷하면 같은 것으로 묶고, 초안 항목과 비슷한 것은 뺐습니다.
+(전체 후보 {{ res.total }}개, 분류별로 많은 순 최대 40개)</p>
+
+<p class="pager"><span class="pages">{% for c, label, n in tabs %}<a href="?cat={{ c }}"{% if c == cat %} class="current"{% endif %}>{{ label }} {{ n }}</a>{% endfor %}</span></p>
+{% if res.items %}
+<table>
+<tr><th>요구사항</th><th>분류</th><th>있는 사업</th><th></th></tr>
+{% for g in res.items %}
+<tr>
+  <td><b>{{ g.name }}</b>
+    {% for pname, d in g.examples %}<details><summary class="muted">{{ pname|truncatechars:40 }} 의 세부내용</summary><div class="doc" style="margin-top:6px">{{ d }}</div></details>{% endfor %}
+  </td>
+  <td>{{ categories|get_item:g.category }}</td>
+  <td class="num"><b>{{ g.n_projects }}</b> / {{ res.pool_n }} 사업
+    <div class="muted" style="text-align:left">{% for p in g.projects %}<a href="{% url 'pipeline:project_detail' p.pk %}">{{ p.name|truncatechars:22 }}</a>{% if not forloop.last %}<br>{% endif %}{% endfor %}</div></td>
+  <td style="white-space:nowrap">
+    {% if can_edit %}<a class="btn small" href="{% url 'pipeline:item_new' draft.pk %}?name={{ g.name|urlencode }}&category={{ g.category }}">추가</a>
+    <form method="post" style="display:inline">{% csrf_token %}<button class="light small" name="dismiss" value="{{ g.key }}">해당 없음</button></form>{% endif %}
+  </td>
+</tr>
+{% endfor %}
+</table>
+{% else %}<p>빠진 것으로 보이는 요구사항이 없습니다.</p>{% endif %}
+
+{% if draft.dismissed_gaps and can_edit %}<form method="post">{% csrf_token %}<p class="muted">'해당 없음'으로 숨긴 후보 {{ draft.dismissed_gaps|length }}개 · <button class="light small" name="reset" value="1">다시 보기</button></p></form>{% endif %}
+</div>
+{% endblock %}

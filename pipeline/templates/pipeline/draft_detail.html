@@ -2,12 +2,15 @@
 {% block title %}{{ draft.title }}{% endblock %}
 {% block content %}
 <h1>{{ draft.title }}</h1>
-<p class="muted">{{ draft.system }} · 요구사항 {{ items|length }}개 · 문체 기준: {{ profile.title }} · <a href="{% url 'pipeline:draft_edit' draft.pk %}">초안 정보 수정</a></p>
+<p class="muted">{{ draft.system }} · 요구사항 {{ items|length }}개 · 문체 기준: {{ profile.title }}{% if can_edit %} · <a href="{% url 'pipeline:draft_edit' draft.pk %}">초안 정보 수정</a>{% endif %}
+ · 작성자 {{ draft.owner.get_username }}{% if not is_owner %} · 내 권한: <b>{{ role_label }}</b>{% endif %}{% if is_owner %} · <a href="{% url 'pipeline:draft_share' draft.pk %}">같이 쓰기 설정</a>{% endif %}</p>
+{% include "pipeline/_collab_bar.html" %}
 <p>
-  <a class="btn" href="{% url 'pipeline:item_new' draft.pk %}">요구사항 추가</a>
+  {% if can_edit %}<a class="btn" href="{% url 'pipeline:item_new' draft.pk %}">요구사항 추가</a>{% endif %}
   <button type="button" class="light" id="copy">요구사항 표 복사 (한글에 붙여넣기)</button>
+  <a class="btn light" href="{% url 'pipeline:draft_gaps' draft.pk %}">빠진 요구사항 점검</a>
   <a class="btn light" href="{% url 'pipeline:draft_export' draft.pk %}">Excel 내려받기</a>
-  <span id="copied" class="muted"></span>
+  <span id="copied" class="muted" role="status" aria-live="polite"></span>
 </p>
 <p class="muted">복사한 표는 한글(HWP)에 바로 붙여넣을 수 있습니다. Excel 파일은 '다운로드' 폴더에 저장되므로 보안 프로그램이 지우기 전에 옮겨 두세요.</p>
 
@@ -18,18 +21,18 @@
 <div id="rfp-tables">
 {% for it in items %}
 <table class="rfp-table rfp-block">
-  <tr><td class="label">요구사항 분류</td><td colspan="2">{{ it.get_category_display }}</td></tr>
-  <tr><td class="label">요구사항 고유번호</td><td colspan="2">{{ it.display_id }}</td></tr>
-  <tr><td class="label">{{ profile.name_label }}</td><td colspan="2">{{ it.name }}</td></tr>
-  <tr><td class="label" rowspan="2">요구사항 상세설명</td><td class="label">정의</td><td>{{ it.definition }}</td></tr>
-  <tr><td class="label">세부 내용</td><td class="pre">{{ it.final }}</td></tr>
-  <tr><td class="label">산출정보</td><td colspan="2">{{ it.output }}</td></tr>
+  <tr><th scope="row" class="label">요구사항 분류</th><td colspan="2">{{ it.get_category_display }}</td></tr>
+  <tr><th scope="row" class="label">요구사항 고유번호</th><td colspan="2">{{ it.display_id }}</td></tr>
+  <tr><th scope="row" class="label">{{ profile.name_label }}</th><td colspan="2">{{ it.name }}</td></tr>
+  <tr><th scope="row" class="label" rowspan="2">요구사항 상세설명</th><th scope="row" class="label">정의</th><td>{{ it.definition }}</td></tr>
+  <tr><th scope="row" class="label">세부 내용</th><td class="pre">{{ it.final }}</td></tr>
+  <tr><th scope="row" class="label">산출정보</th><td colspan="2">{{ it.output }}</td></tr>
 </table>
-<div class="noprint" style="margin:-10px 0 18px">
+{% if can_edit %}<div class="noprint" style="margin:-10px 0 18px">
   <a href="{% url 'pipeline:item_edit' draft.pk it.pk %}">수정</a>
   <form method="post" action="{% url 'pipeline:item_delete' draft.pk it.pk %}" style="display:inline" onsubmit="return confirm('삭제할까요?')">{% csrf_token %}<button class="danger" type="submit">삭제</button></form>
-</div>
-{% empty %}<p class="muted">요구사항을 추가해 주세요.</p>{% endfor %}
+</div>{% endif %}
+{% empty %}<p class="muted">{% if can_edit %}요구사항을 추가해 주세요.{% else %}아직 요구사항이 없습니다.{% endif %}</p>{% endfor %}
 </div>
 
 {% if problems %}
@@ -47,8 +50,8 @@ document.getElementById("copy").addEventListener("click", function () {
     t.setAttribute("border", "1"); t.style.borderCollapse = "collapse"; t.style.width = "100%";
     t.insertAdjacentHTML("afterend", "<p>&nbsp;</p>");
   });
-  src.querySelectorAll("td").forEach(function (td) {
-    td.style.border = "1px solid #000"; td.style.padding = "4px 6px"; td.style.verticalAlign = "top";
+  src.querySelectorAll("td, th").forEach(function (td) {
+    td.style.border = "1px solid #000"; td.style.padding = "4px 6px"; td.style.verticalAlign = "top"; td.style.textAlign = "left";
     if (td.classList.contains("label")) { td.style.background = "#eef2f7"; td.style.fontWeight = "bold"; }
     if (td.classList.contains("pre")) { td.innerHTML = td.innerHTML.replace(/\r?\n/g, "<br>"); }
   });

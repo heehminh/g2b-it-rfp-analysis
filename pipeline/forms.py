@@ -1,11 +1,14 @@
 from pathlib import Path
 
 from django import forms
+from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import UserCreationForm
 from django.conf import settings
 
 from . import style
 from .models import Draft, DraftItem, ReqCategory, Source
+
+User = get_user_model()
 
 
 class MultipleFileInput(forms.ClearableFileInput):
@@ -89,13 +92,6 @@ class DraftForm(forms.ModelForm):
             self.initial.setdefault("style_ref", settings.STYLE_REF)
 
 
-class ConvertForm(forms.Form):
-    text = forms.CharField(label="하고 싶은 것 (평소 말투로, 한 줄에 하나씩)", widget=forms.Textarea(attrs={
-        "rows": 8, "placeholder": "결재 올리면 폰으로 알림 가게 해줘\n첨부파일도 미리 볼 수 있었으면 좋겠어\n"
-                                  "그룹웨어랑 연동돼야 하고 조회 결과는 엑셀로 뽑을 수 있게 해주세요"}))
-    style_ref = StyleChoiceField()
-
-
 class DraftItemForm(forms.ModelForm):
     class Meta:
         model = DraftItem
@@ -120,6 +116,19 @@ class SignupForm(UserCreationForm):
         fields = ("username", "first_name")
         labels = {"first_name": "이름·부서"}
         help_texts = {"first_name": "관리자가 가입을 승인할 때 확인합니다"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["first_name"].required = True
+
+
+class ProfileForm(forms.ModelForm):
+    """마이페이지: 내 이름·부서와 이메일 (아이디·권한은 여기서 바꾸지 않음)"""
+    class Meta:
+        model = User
+        fields = ("first_name", "email")
+        labels = {"first_name": "이름·부서", "email": "이메일"}
+        help_texts = {"first_name": "관리자와 같이 쓰는 사람이 나를 알아볼 수 있게 적어 주세요", "email": "선택 사항입니다"}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

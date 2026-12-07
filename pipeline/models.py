@@ -32,7 +32,8 @@ class Project(models.Model):
     first_seen = models.DateField("최초 확인일", null=True, blank=True,
                                   help_text="집계 기준일. 묶인 공고 중 가장 이른 게시일")
     # 분류 (#3 규칙으로 채움)
-    field = models.CharField("분야", max_length=50, blank=True)
+    field = models.CharField("분야", max_length=50, blank=True, help_text="주 분야(점수가 가장 높은 하나)")
+    fields = models.JSONField("분야 목록", default=list, blank=True, help_text="복수 분야, 점수 높은 순")
     biz_type = models.CharField("사업유형", max_length=50, blank=True)
     org_type = models.CharField("기관유형", max_length=50, blank=True)
     rule_version = models.CharField("분류 규칙 버전", max_length=20, blank=True)
@@ -218,6 +219,7 @@ class Draft(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="작성자", on_delete=models.CASCADE,
                               related_name="drafts")
     memo = models.TextField("메모", blank=True)
+    dismissed_gaps = models.JSONField("해당 없음으로 표시한 누락 후보", default=list, blank=True)
     style_ref = models.CharField("문체 기준", max_length=300, blank=True,
                                  help_text="이 제안요청서의 말투·고유번호·글머리를 따라 씁니다")
     created = models.DateTimeField(auto_now_add=True)
@@ -229,6 +231,28 @@ class Draft(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class DraftRole(models.TextChoices):
+    EDITOR = "editor", "편집자"
+    VIEWER = "viewer", "보기 전용"
+
+
+class DraftMember(models.Model):
+    """초안을 같이 쓰는 사람 (작성자 외). 작성자 포함 최대 settings.DRAFT_MAX_PARTICIPANTS명"""
+    draft = models.ForeignKey(Draft, verbose_name="초안", on_delete=models.CASCADE, related_name="members")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="사용자", on_delete=models.CASCADE,
+                             related_name="shared_drafts")
+    role = models.CharField("권한", max_length=10, choices=DraftRole.choices, default=DraftRole.EDITOR)
+    added = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "초안 공유 대상"
+        ordering = ["added"]
+        constraints = [models.UniqueConstraint(fields=["draft", "user"], name="uniq_draft_member")]
+
+    def __str__(self):
+        return f"{self.draft} · {self.user} ({self.get_role_display()})"
 
 
 class DraftItem(models.Model):
@@ -247,6 +271,10 @@ class DraftItem(models.Model):
     suggested_detail = models.TextField("자동 변환 세부내용", blank=True)
     detail = models.TextField("세부내용(최종)", blank=True)
     output = models.CharField("산출정보", max_length=300, blank=True)
+    # 같이 쓰기: 저장할 때마다 1씩 올라가는 번호(먼저 저장한 사람이 있는지 확인용)와 마지막으로 고친 사람
+    rev = models.PositiveIntegerField("수정 번호", default=0)
+    last_editor = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="마지막 수정자", null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name="+")
     created = models.DateTimeField(auto_now_add=True)
     updated = models.DateTimeField(auto_now=True)
 

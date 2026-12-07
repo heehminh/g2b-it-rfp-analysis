@@ -2,11 +2,11 @@
 <nav class="pager" aria-label="페이지 이동">
   <span class="count">전체 <b>{{ page.paginator.count }}</b>건 · {{ page.start_index }}–{{ page.end_index }}</span>
   <span class="pages">
-    {% if page.has_previous %}<a href="{% qs page=1 %}" title="처음">«</a><a href="{% qs page=page.previous_page_number %}" title="이전">‹ 이전</a>
-    {% else %}<span class="off">«</span><span class="off">‹ 이전</span>{% endif %}
-    {% for n in page.elided %}{% if n == page.ellipsis %}<span class="gap">…</span>{% elif n == page.number %}<span class="current" aria-current="page">{{ n }}</span>{% else %}<a href="{% qs page=n %}">{{ n }}</a>{% endif %}{% endfor %}
-    {% if page.has_next %}<a href="{% qs page=page.next_page_number %}" title="다음">다음 ›</a><a href="{% qs page=page.paginator.num_pages %}" title="마지막">»</a>
-    {% else %}<span class="off">다음 ›</span><span class="off">»</span>{% endif %}
+    {% if page.has_previous %}<a href="{% qs page=1 %}" title="처음" aria-label="처음 페이지">«</a><a href="{% qs page=page.previous_page_number %}" title="이전" aria-label="이전 페이지">‹ 이전</a>
+    {% else %}<span class="off" aria-hidden="true">«</span><span class="off" aria-hidden="true">‹ 이전</span>{% endif %}
+    {% for n in page.elided %}{% if n == page.ellipsis %}<span class="gap">…</span>{% elif n == page.number %}<span class="current" aria-current="page">{{ n }}</span>{% else %}<a href="{% qs page=n %}" aria-label="{{ n }}페이지">{{ n }}</a>{% endif %}{% endfor %}
+    {% if page.has_next %}<a href="{% qs page=page.next_page_number %}" title="다음" aria-label="다음 페이지">다음 ›</a><a href="{% qs page=page.paginator.num_pages %}" title="마지막" aria-label="마지막 페이지">»</a>
+    {% else %}<span class="off" aria-hidden="true">다음 ›</span><span class="off" aria-hidden="true">»</span>{% endif %}
   </span>
   {% if page.paginator.num_pages > 1 %}
   <form method="get" class="jump">{% hidden_params "page" %}

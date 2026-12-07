@@ -4,13 +4,14 @@
 {% block content %}
 <h1>검색</h1>
 <form class="inline" method="get">
-  <input type="search" name="q" value="{{ q }}" placeholder="검색어 (여러 단어는 모두 포함)">
-  <select name="mode">
+  <input type="search" name="q" value="{{ q }}" aria-label="검색어" placeholder="검색어 (여러 단어는 모두 포함)" list="name-candidates" autocomplete="off">
+  <datalist id="name-candidates"></datalist>
+  <select name="mode" aria-label="검색 대상">
     <option value="req" {% if mode != "text" %}selected{% endif %}>요구사항</option>
     <option value="text" {% if mode == "text" %}selected{% endif %}>제안요청서 원문</option>
   </select>
   {% if mode != "text" %}
-  <select name="category"><option value="">분류 전체</option>
+  <select name="category" aria-label="분류"><option value="">분류 전체</option>
     {% for c in cats %}<option value="{{ c }}" {% if c == category %}selected{% endif %}>{{ c }}</option>{% endfor %}
   </select>
   {% endif %}
@@ -19,24 +20,50 @@
 </form>
 <p class="muted">요구사항: 다른 기관 제안요청서에서 뽑은 요구사항 표 · 원문: 요구사항 표가 없는 제안요청서·과업지시서까지 본문 전체</p>
 
+<script>
+(function () {
+  var input = document.querySelector('input[name=q]'), mode = document.querySelector('select[name=mode]'),
+      list = document.getElementById('name-candidates'), timer, seq = 0;
+  input.addEventListener('input', function () {
+    clearTimeout(timer);
+    var v = input.value.trim();
+    if (!v || mode.value === 'text') { list.innerHTML = ''; return; }
+    timer = setTimeout(function () {
+      var me = ++seq;
+      fetch("{% url 'pipeline:search_suggest' %}?q=" + encodeURIComponent(v), {credentials: 'same-origin'})
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (me !== seq) return;
+          list.innerHTML = '';
+          d.items.forEach(function (it) {
+            var o = document.createElement('option');
+            o.value = it.name; o.label = it.name + ' (' + it.n + '건)';
+            list.appendChild(o);
+          });
+        }).catch(function () {});
+    }, 200);
+  });
+})();
+</script>
+
 {% if page %}
 {% include "pipeline/_pager.html" %}
-{% if mode == "text" %}
-<table class="list"><tr>{% sort_th "project" "사업 / 문서" %}<th>내용</th><th class="num">횟수</th>{% sort_th "posted" "게시일" True %}</tr>
+{% if view == "text" %}
+<div class="table-scroll" tabindex="0" role="region" aria-label="검색 결과 표"><table class="list"><tr>{% sort_th "project" "사업 / 문서" %}<th>내용</th><th class="num">횟수</th>{% sort_th "posted" "게시일" True %}</tr>
 {% for d in page %}<tr>
   <td style="width:32%"><a href="{% url 'pipeline:project_detail' d.notice.project_id %}">{{ d.notice.project.name }}</a>
       <div class="muted">{{ d.notice.posted|date:"Y-m-d" }} · <a href="{% url 'pipeline:document_text' d.pk %}?q={{ q|urlencode }}">{{ d.file_name }}</a></div></td>
   <td>{{ d.snip }}</td><td class="num">{{ d.hits }}</td><td class="id">{{ d.notice.posted|date:"Y-m-d" }}</td></tr>
-{% endfor %}</table>
+{% endfor %}</table></div>
 {% else %}
-<table class="list"><tr>{% sort_th "req_id" "고유번호" %}{% sort_th "name" "명칭 · 정의" %}<th>세부내용</th>{% sort_th "project" "사업" %}{% sort_th "first_seen" "최초 확인일" True %}</tr>
+<div class="table-scroll" tabindex="0" role="region" aria-label="검색 결과 표"><table class="list"><tr>{% sort_th "req_id" "고유번호" %}{% sort_th "name" "명칭 · 정의" %}<th>세부내용</th>{% sort_th "project" "사업" %}{% sort_th "first_seen" "최초 확인일" True %}</tr>
 {% for r in page %}<tr>
   <td class="id">{{ r.req_id }}</td>
   <td style="width:24%"><b>{{ r.name_h }}</b><div class="muted">{{ r.def_h }}</div></td>
   <td>{{ r.snip }}</td>
   <td style="width:22%"><a href="{% url 'pipeline:project_detail' r.project_id %}#req-{{ r.pk }}">{{ r.project.name }}</a></td>
   <td class="id">{{ r.project.first_seen|date:"Y-m-d" }}</td></tr>
-{% endfor %}</table>
+{% endfor %}</table></div>
 {% endif %}
 {% include "pipeline/_pager.html" %}
 {% if not page.paginator.count %}<p>결과가 없습니다.</p>{% endif %}

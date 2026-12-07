@@ -1,29 +1,31 @@
-{% load static %}<!doctype html>
+{% load ui %}<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}정보화사업 동향{% endblock %}</title>
-<link rel="stylesheet" href="{% static 'pipeline/app.css' %}">
+<meta name="theme-color" content="#0a2a5e">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230a2a5e'/%3E%3Cpath d='M7 22l6-7 4 4 8-10' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="{% asset 'pipeline/app.css' %}">
 </head>
-<body>
-<header>
-  <a class="brand" href="{% url 'pipeline:home' %}">정보화사업 동향</a>
-  {% if user.is_authenticated %}
-  <a href="{% url 'pipeline:search' %}">검색</a>
-  <a href="{% url 'pipeline:project_list' %}">사업 목록</a>
-  <a href="{% url 'pipeline:upload' %}">제안요청서 등록</a>
-  <a href="{% url 'pipeline:draft_list' %}">초안 작성</a>
-  <a href="{% url 'pipeline:convert' %}">말투 변환</a>
-  <span class="right">
-    {% if user.is_staff %}<a href="{% url 'admin:index' %}">관리자</a>{% endif %}
-    <span>{{ user.get_username }}</span>
-    <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit">로그아웃</button></form>
-  </span>
-  {% endif %}
-</header>
-<main>
-{% if messages %}<ul class="messages">{% for m in messages %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}
+<body id="top">
+<a class="skip" href="#main">본문 바로가기</a>
+{% with cur=request.resolver_match.url_name %}
+{% if cur == 'search' or cur == 'search_suggest' %}{% with sec='검색' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
+{% elif cur == 'project_list' or cur == 'project_detail' or cur == 'document_text' %}{% with sec='사업 목록' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
+{% elif cur == 'upload' %}{% with sec='제안요청서 등록' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
+{% elif cur == 'mypage' or cur == 'mypage_password' %}{% with sec='마이페이지' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
+{% elif cur|slice:":5" == 'draft' or cur|slice:":4" == 'item' or cur == 'autofill' %}{% with sec='초안 작성' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
+{% elif cur == 'home' %}{% with sec='홈' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
+{% elif cur == 'login' %}{% with sec='로그인' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
+{% elif cur == 'signup' or cur == 'signup_done' %}{% with sec='가입 신청' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
+{% else %}{% with sec='' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
+{% endif %}
+{% endwith %}
+<main id="main" tabindex="-1">
+{% if messages %}<ul class="messages" role="status">{% for m in messages %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}
 {% block content %}{% endblock %}
 </main>
+<footer class="site"><div class="wrap">정보화사업 동향 · 나라장터·한국철도공사 전자조달 공고를 모아 요구사항을 분석합니다. 공고 원문의 저작권은 각 발주기관에 있습니다.</div></footer>
+<a class="totop" href="#top" title="맨 위로" aria-label="맨 위로">&#8593;</a>
 </body>
 </html>

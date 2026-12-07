@@ -1,0 +1,31 @@
+{# 위 띠 + 메뉴 띠·제목 영역 + 위치 표시. base.html 이 sec(현재 메뉴 이름)을 넘겨 줌 #}
+<div class="topbar"><div class="wrap">
+  <a href="{% url 'pipeline:home' %}"{% if sec == '홈' %} class="on" aria-current="page"{% endif %}>홈</a>
+  {% if user.is_authenticated %}
+  <span class="right">
+    {% if user.is_staff %}<a href="{% url 'admin:index' %}">관리자</a>{% endif %}
+    <span class="u">{{ user.get_username }}</span>
+    <a href="{% url 'pipeline:mypage' %}"{% if sec == '마이페이지' %} aria-current="page"{% endif %}>마이페이지</a>
+    <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit">로그아웃</button></form>
+  </span>
+  {% endif %}
+</div></div>
+<div class="masthead">
+  <div class="navband"><div class="wrap">
+    <a class="logo" href="{% url 'pipeline:home' %}">정보화사업 동향</a>
+    {% if user.is_authenticated %}
+    <nav aria-label="주 메뉴">
+      <a href="{% url 'pipeline:search' %}"{% if sec == '검색' %} class="active" aria-current="page"{% endif %}>검색</a>
+      <a href="{% url 'pipeline:project_list' %}"{% if sec == '사업 목록' %} class="active" aria-current="page"{% endif %}>사업 목록</a>
+      <a href="{% url 'pipeline:upload' %}"{% if sec == '제안요청서 등록' %} class="active" aria-current="page"{% endif %}>제안요청서 등록</a>
+      <a href="{% url 'pipeline:draft_list' %}"{% if sec == '초안 작성' %} class="active" aria-current="page"{% endif %}>초안 작성</a>
+    </nav>
+    {% endif %}
+  </div></div>
+  <div class="title">{{ sec|default:"정보화사업 동향" }}</div>
+</div>
+<div class="crumb"><div class="wrap">
+  <a href="{% url 'pipeline:home' %}" aria-label="홈"><svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg></a>
+  <span class="sep"></span><span>{{ sec|default:"정보화사업 동향" }}</span>
+  <button type="button" class="print" onclick="window.print()">인쇄</button>
+</div></div>

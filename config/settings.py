@@ -125,3 +125,6 @@ LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "pipeline:home"
 LOGOUT_REDIRECT_URL = "login"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# 초안 같이 쓰기: 작성자를 포함해 한 초안에 참여할 수 있는 최대 인원
+DRAFT_MAX_PARTICIPANTS = 4
