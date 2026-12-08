@@ -22,7 +22,9 @@ def ymd(s: str) -> date:
     return datetime.strptime(s, "%Y%m%d").date()
 
 
-def save(rows, cols, path: Path):
+def save(rows, cols, path: Path, kind: str):
+    """JSON·CSV 저장. 담당자 이름·전화·이메일 등 개인정보는 남기지 않음 (g2b.sanitize: 저장할 키만 남김)"""
+    rows = [g2b.sanitize(r, kind) for r in rows]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.with_suffix(".json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     with open(path.with_suffix(".csv"), "w", newline="", encoding="utf-8-sig") as f:
@@ -64,11 +66,11 @@ class Command(BaseCommand):
                 rows = g2b.search_bids(begin, end, **filters, on_window=log)
                 if o["info_only"]:
                     rows = [r for r in rows if r.get("infoBizYn") == "Y"]
-                save(rows, g2b.BID_COLS, out / f"{tag}_bid")
+                save(rows, g2b.BID_COLS, out / f"{tag}_bid", "bid")
                 self.stdout.write(self.style.SUCCESS(f"[입찰공고] {len(rows)}건 → {out / (tag + '_bid.csv')}"))
             if o["api"] in ("prespec", "both"):
                 rows = g2b.search_prespecs(begin, end, **filters, days=o["prespec_days"], on_window=log)
-                save(rows, g2b.PRESPEC_COLS, out / f"{tag}_prespec")
+                save(rows, g2b.PRESPEC_COLS, out / f"{tag}_prespec", "prespec")
                 self.stdout.write(self.style.SUCCESS(f"[사전규격] {len(rows)}건 → {out / (tag + '_prespec.csv')}"))
         except g2b.ApiError as e:
             raise CommandError(f"API 오류: {e}")

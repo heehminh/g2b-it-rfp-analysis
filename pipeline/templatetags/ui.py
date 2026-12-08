@@ -65,7 +65,9 @@ def field_widget(field, describedby: str = "", has_help=False, invalid=False):
 def pending_signups() -> int:
     """승인 대기 중인 가입 신청 수 (관리자 메뉴의 알림 표시용)"""
     from django.contrib.auth import get_user_model
-    return get_user_model().objects.filter(is_active=False, last_login__isnull=True).count()
+
+    from ..views import PENDING
+    return get_user_model().objects.filter(PENDING).count()
 
 
 @register.filter

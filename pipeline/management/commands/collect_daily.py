@@ -96,7 +96,7 @@ class Command(BaseCommand):
         parser.add_argument("--docs-limit", type=int, default=20, help="나라장터 제안요청서 하루 최대 건수 (기본 20)")
         parser.add_argument("--max-calls", type=int, default=900, help="나라장터 API 하루 호출 상한 (기본 900)")
         parser.add_argument("--korail-days", type=int, default=60, help="코레일 사전공개를 며칠 전부터 볼지 (기본 60)")
-        parser.add_argument("--skip", nargs="*", default=[], choices=["g2b", "korail", "docs", "hot"], help="건너뛸 단계")
+        parser.add_argument("--skip", nargs="*", default=[], choices=["g2b", "korail", "docs", "hot", "embed"], help="건너뛸 단계")
 
     def steps(self, o) -> list[tuple[str, str, str, list]]:
         """(키, 이름, 명령, 인자)"""
@@ -106,6 +106,8 @@ class Command(BaseCommand):
             ("korail", "코레일 제안요청서", "korail_rfps", ["--begin", korail_begin]),
             ("docs", "나라장터 제안요청서", "g2b_docs", ["--limit", str(o["docs_limit"])]),
             ("hot", "업계 핫 용어", "hot_terms", []),
+            # 하루 최대 3,000개 (약 6분). 처음 전체 색인은 따로: python manage.py embed_requirements
+            ("embed", "요구사항 검색 색인", "embed_requirements", ["--limit", "3000"]),
         ] if s[0] not in o["skip"]]
 
     def handle(self, *args, **o):

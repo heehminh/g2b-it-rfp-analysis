@@ -45,6 +45,11 @@
 </div>
 {% if k.small %}<p class="note warn" role="note">비교한 사업이 구간별 {{ k.small_sample }}개보다 적습니다. 표본이 작아 <b>방향만 참고</b>하세요. 제안요청서가 더 쌓이면 정확해집니다.</p>{% endif %}
 {% if not k.enough %}<p class="empty">비교할 요구사항이 아직 부족해서 변화를 계산하지 못했습니다.</p>{% else %}
+{% if d.ai.summary %}<div class="rp-sum rp-ai"><h4>AI 해설 <span class="muted">· 로컬 AI({{ d.ai.model }})가 아래 집계 숫자로 쓴 초안입니다. 집계에 없는 숫자가 들어간 문장은 뺐지만, 내용은 아래 표와 함께 확인하세요.</span></h4>
+<ul>{% for line in d.ai.summary %}<li>{{ line }}</li>{% endfor %}</ul>
+{% if d.ai.add %}<h5>내 RFP에 넣을지 검토</h5><ul>{% for line in d.ai.add %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+{% if d.ai.check %}<h5>내 RFP에 있다면 낡았는지 점검</h5><ul>{% for line in d.ai.check %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+</div>{% endif %}
 {% if k.summary %}<div class="rp-sum"><h4>요약</h4><ul>{% for line in k.summary %}<li>{{ line }}</li>{% endfor %}</ul></div>{% endif %}
 <div class="rp-kw">
 {% for label, rows, hint in kw_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}

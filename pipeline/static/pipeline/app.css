@@ -201,6 +201,12 @@ tr.just-saved > td, tr.just-saved:hover > td { background:var(--hl); }
 tr.just-saved > td:first-child { box-shadow:inset 3px 0 0 var(--warn-line); }
 .autofill-bar { margin:var(--s2) 0; padding:7px 12px; background:var(--warn-soft); border:1px solid var(--warn-line); border-radius:var(--r); font-size:var(--fs-sm); display:flex; gap:var(--s2); align-items:center; flex-wrap:wrap; }
 .autofill-bar[hidden] { display:none; }
+.ai-polish { margin:var(--s3) 0; }
+.ai-polish-head { display:flex; gap:var(--s2); align-items:baseline; flex-wrap:wrap; margin:0; }
+.ai-polish-head .muted { font-size:var(--fs-sm); flex:1 1 20em; }
+.ai-polish table { width:100%; }
+.ai-polish td { font-size:var(--fs-sm); vertical-align:top; }
+.ai-polish .ai-src { display:block; margin-top:2px; }
 #autofill-source { margin-top:-4px; font-size:var(--fs-sm); }
 #autofill-source .cand-head { font-weight:bold; margin:10px 0 4px; }
 #autofill-source details.cand { border:1px solid var(--line); border-radius:var(--r); padding:4px 10px; margin:4px 0; background:var(--surface); }

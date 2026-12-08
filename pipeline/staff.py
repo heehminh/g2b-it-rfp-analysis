@@ -24,11 +24,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from . import listing
+from . import gaps, listing
 from .forms import MemberEditForm, ProjectEditForm, RequirementEditForm
 from . import collab
 from .models import Draft, DraftMember, HotTerm, Project, Requirement, Run, Source, Tag
-from .views import MEMBER_STATUS, PENDING, _status_of, staff_required
+from .views import MEMBER_STATUS, PENDING, _status_of, mark_approved, staff_required
 
 
 def _back(request, url_name: str) -> str:
@@ -106,6 +106,7 @@ def suspend_member(target, new_owner) -> int:
             Draft.objects.filter(pk__in=ids).update(owner=new_owner)
         target.is_active = False
         target.save(update_fields=["is_active"])
+        mark_approved(target)   # 사용 중이던 계정이므로, 로그인 전이었어도 정지 후 '승인 대기'로 보이지 않게
     return len(ids)
 
 
@@ -312,7 +313,8 @@ def project_edit(request, pk):
         return redirect("pipeline:project_detail", pk=p.pk)
     return render(request, "pipeline/form_page.html", {
         "title": "사업 정보 수정", "sub": p.name, "form": form, "back_url": reverse("pipeline:project_detail", args=[p.pk]),
-        "note": "묶음 키(재공고·변경공고를 같은 사업으로 묶는 기준)는 여기서 변경할 수 없습니다."})
+        "note": "여기서 고친 사업명·발주기관·수요기관·금액·최초 확인일은 공고를 다시 받아도 덮어쓰지 않습니다. "
+                "묶음 키(재공고·변경공고를 같은 사업으로 묶는 기준)는 여기서 변경할 수 없습니다."})
 
 
 @staff_required
@@ -336,5 +338,6 @@ def requirement_delete(request, pk):
     r = get_object_or_404(Requirement, pk=pk)
     project_id, label = r.project_id, r.req_id
     r.delete()
+    gaps.bump_version()
     messages.info(request, f"{label} 요구사항을 삭제했습니다.")
     return redirect("pipeline:project_detail", pk=project_id)

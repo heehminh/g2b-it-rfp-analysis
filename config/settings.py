@@ -5,6 +5,7 @@ Django 설정
 .env 는 git 에 올리지 않습니다. 형식은 .env.example 참고.
 """
 import os
+import sys
 import urllib.parse
 from pathlib import Path
 
@@ -47,6 +48,16 @@ DATA_GO_KR_KEY = urllib.parse.unquote(env("DATA_GO_KR_KEY"))
 OUR_ORG = env("OUR_ORG")
 # 초안 문체 기준 (비우면 작성 예시 문체). 예: org:<기관명>, notice:<공고번호>
 STYLE_REF = env("STYLE_REF")
+
+# 로컬 AI (Ollama, 이 PC에서 실행): 제안요청서 문장 쓰기 (llm_draft)
+OLLAMA_URL = env("OLLAMA_URL") or "http://127.0.0.1:11434"  # .env 에 빈 값으로 있어도 기본값
+LLM_MODEL = env("LLM_MODEL") or "qwen2.5:7b"  # qwen3:4b 는 Ollama 0.40 에서 think=False 를 무시하고 영어로 생각만 길게 써서 안 씀
+EMBED_MODEL = env("EMBED_MODEL") or "bge-m3"
+REPORT_MODEL = env("REPORT_MODEL") or "qwen2.5:7b"  # 리포트 해설 (느려도 되는 대신 문장이 나은 모델)
+# 테스트 중에는 로컬 AI 를 부르지 않음 (켜져 있어도 느리고 결과가 매번 달라짐)
+LLM_ENABLED = env("LLM_ENABLED", "1") not in ("0", "false", "False") and "test" not in sys.argv[1:2]
+# 요구사항 의미 검색 색인 (SQLite 파일, pipeline/vectors.py). 지워도 embed_requirements 로 다시 만들 수 있음
+VECTOR_DB = BASE_DIR / "vectors.sqlite3"
 
 # 직접 등록(업로드): 파일 1개 최대 크기, 허용 확장자
 UPLOAD_MAX_MB = 50

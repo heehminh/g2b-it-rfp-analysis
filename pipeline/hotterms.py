@@ -94,22 +94,47 @@ def compiled_active():
     return glossary.compile_terms(active_terms())
 
 
-def find_in_rfps(compiled=None, context: int = 40) -> list[dict]:
+def find_in_rfps(terms=None, context: int = 40) -> list[dict]:
     """핫 용어별로 나온 제안요청서·사업. 같은 내용 문서(duplicate_of)는 한 번만.
+    terms: [(용어, [별칭], 분류)] (없으면 제외하지 않은 핫 용어 전체)
     반환: [{term, projects: [{project, file, document_id, snippet}], n_projects}] 사업 수 많은 순"""
     from .models import Document
-    compiled = compiled if compiled is not None else compiled_active()
-    hits = {t: {} for t, _c, _r in compiled}
+    terms = terms if terms is not None else active_terms()
+    finders = [(t, glossary.Finder(al)) for t, al, _c in terms]
+    hits = {t: {} for t, _f in finders}
     docs = Document.objects.filter(kind=Document.Kind.RFP, duplicate_of__isnull=True).exclude(text="") \
         .select_related("notice__project")
     for d in docs.iterator():
         proj = d.notice.project
         if not proj:
             continue
-        for term, _c, rx in compiled:
-            m = rx.search(d.text)
-            if m and proj.id not in hits[term]:
-                s = re.sub(r"\s+", " ", d.text[max(m.start() - context, 0):m.end() + context])
+        low = d.text.lower()
+        if len(low) != len(d.text):                        # 소문자로 바꿀 때 길이가 변하는 드문 글자가 있으면 위치가 어긋나므로 대신
+            low = "".join(c if len(c.lower()) != 1 else c.lower() for c in d.text)
+        for term, f in finders:
+            if proj.id in hits[term]:
+                continue
+            m = f.search(low)
+            if m:
+                s = re.sub(r"\s+", " ", d.text[max(m[0] - context, 0):m[1] + context])
                 hits[term][proj.id] = {"project": proj, "file": d.file_name, "document_id": d.id, "snippet": s}
     out = [{"term": t, "projects": list(h.values()), "n_projects": len(h)} for t, h in hits.items()]
     return sorted(out, key=lambda r: (-r["n_projects"], r["term"]))
+
+
+def find_in_rfps_cached(timeout: int = 3600) -> list[dict]:
+    """find_in_rfps 결과를 캐시에 보관 (전체 제안요청서를 훑는 데 몇 초 걸림).
+    용어·별칭·상태를 바꾸거나 제안요청서가 늘고 바뀌면 키가 달라져서 자동으로 다시 계산"""
+    import hashlib
+    from django.core.cache import cache
+    from django.db.models import Count, Max, Sum
+    from .models import Document
+    terms = active_terms()
+    sig = Document.objects.filter(kind=Document.Kind.RFP, duplicate_of__isnull=True).exclude(text="") \
+        .aggregate(n=Count("id"), last=Max("id"), size=Sum("size"), proj=Sum("notice__project_id"))
+    key = "hotterms:rfps:" + hashlib.sha1(repr((terms, sorted(sig.items()))).encode()).hexdigest()
+    res = cache.get(key)
+    if res is None:
+        res = find_in_rfps(terms)
+        cache.set(key, res, timeout)
+    return res

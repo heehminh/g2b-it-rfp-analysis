@@ -57,6 +57,71 @@ class ReqParseTests(TestCase):
         self.assertEqual(rows[0]["세부항목수"], 2)
 
 
+APPENDIX = (
+    "│ Ⅲ. 정보보안 준수\n1. 공통사항\n가. 사업 수행 과정에서 취득한 자료는 외부에 유출해서는 안 됨\n"
+    "│ 4 │ │ 제안서 작성요령\n가. 제안서의 효력\n○ 제안서 내용은 계약서와 같은 효력이 있음\n"
+    "[별지 1] 보안서약서\n○ 본인은 보안 사항을 준수할 것을 서약함\n" * 20
+)
+
+
+class ReqParseLastRowTests(TestCase):
+    """마지막 요구사항 행이 문서 끝(제안서 작성요령·별지 등)까지 빨아들이지 않는지"""
+
+    ROWS = (
+        "│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ SFR-001 │ 요구사항 명칭 │ 예산 편성 │ "
+        "정의 │ 예산 편성 기능 │ 세부 내용 │ ○ 예산 요구 등록\n○ 예산 조정 │ 산출정보 │ 설계서\n"
+        "나. 품질 요구사항\n"
+    )
+
+    def test_last_row_with_output_cell_stops_at_its_line(self):
+        last = ("│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ SFR-002 │ 요구사항 명칭 │ 전자결재 │ "
+                "정의 │ 결재 기능 │ 세부 내용 │ ○ 결재선 지정\n○ 대결·전결 │ 산출정보 │ 화면설계서\n")
+        rows = reqparse.parse(self.ROWS + last + APPENDIX)
+        self.assertEqual([r["요구사항ID"] for r in rows], ["SFR-001", "SFR-002"])
+        self.assertEqual(rows[1]["세부항목수"], 2)          # 줄을 넘어간 세부내용은 그대로
+        self.assertEqual(rows[1]["산출정보"], "화면설계서")
+        self.assertNotIn("서약", rows[1]["세부내용"] + rows[1]["산출정보"])
+
+    def test_last_row_without_output_cell_keeps_as_many_lines_as_other_rows(self):
+        last = ("│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ SFR-002 │ 요구사항 명칭 │ 전자결재 │ "
+                "정의 │ 결재 기능 │ 세부 내용 │ ○ 결재선 지정\n○ 대결·전결\n")
+        rows = reqparse.parse(self.ROWS + last + APPENDIX)
+        self.assertEqual(rows[1]["세부항목수"], 2)
+        self.assertNotIn("정보보안", rows[1]["세부내용"])
+        self.assertNotIn("서약", rows[1]["세부내용"])
+
+    def test_heading_box_after_last_row_is_cut(self):
+        last = ("│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ SFR-002 │ 요구사항 명칭 │ 전자결재 │ "
+                "정의 │ 결재 기능 │ 세부 내용 │ ○ 결재선 지정 ○ 대결·전결\n")
+        rows = reqparse.parse(self.ROWS + "가\n나\n다\n" + last + APPENDIX)   # 다른 행이 여러 줄이어도 대제목에서 끊김
+        self.assertEqual(rows[-1]["세부항목수"], 2)
+        self.assertNotIn("제안서", rows[-1]["세부내용"])
+
+    def test_middle_rows_unchanged(self):
+        last = ("│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ SFR-002 │ 요구사항 명칭 │ 전자결재 │ "
+                "정의 │ 결재 기능 │ 세부 내용 │ ○ 결재선 지정\n")
+        with_tail, without = reqparse.parse(self.ROWS + last + APPENDIX), reqparse.parse(self.ROWS + last)
+        self.assertEqual(with_tail[0], without[0])
+        self.assertEqual(with_tail, without)
+
+    def test_layout_c_last_body_stops_at_appendix(self):
+        one = ("요구사항 분류 기능 요구사항\n요구사항 고유번호 SFR-0{n}\n요구사항 명 기능{n}\n정의 기능{n} 정의\n"
+               "세부\n내용 ❍ 첫째 항목 ❍ 둘째 항목\n산출정보 설계서\n")
+        text = "".join(one.format(n=n) for n in range(10, 13)) + "[붙임 1] 보안서약서\n❍ 서약함\n" * 50
+        rows = reqparse.parse(text)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[-1]["세부항목수"], 2)
+        self.assertEqual(rows[-1]["산출정보"], "설계서")
+
+    def test_layout_c_last_body_limited_by_other_bodies(self):
+        one = ("요구사항 분류 기능 요구사항\n요구사항 고유번호 SFR-0{n}\n요구사항 명 기능{n}\n정의 기능{n} 정의\n"
+               "세부\n내용 ❍ 첫째 항목 ❍ 둘째 항목\n")
+        text = "".join(one.format(n=n) for n in range(10, 13)) + "제안서 작성 안내 ❍ 아무 내용\n" * 200
+        rows = reqparse.parse(text)
+        self.assertLess(len(rows[-1]["세부내용"]), 300)
+        self.assertGreaterEqual(rows[-1]["세부항목수"], 2)
+
+
 class ReqParseLayoutDTests(TestCase):
     """붙여 쓴 라벨(요구사항고유번호·요구사항명)과 중간 코드가 있는 번호 (SFR-MIS-001, SFR-기술서비스-001)"""
     TEXT = chr(10).join([
