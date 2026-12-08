@@ -197,6 +197,8 @@ table.convert td { font-size:var(--fs-sm); }
 /* ── 자동 채우기 (autofill.js 가 쓰는 클래스) ── */
 .autofilled { background:var(--hl-soft); }
 .typing { background:var(--hl); outline:2px solid var(--warn-line); }
+tr.just-saved > td, tr.just-saved:hover > td { background:var(--hl); }
+tr.just-saved > td:first-child { box-shadow:inset 3px 0 0 var(--warn-line); }
 .autofill-bar { margin:var(--s2) 0; padding:7px 12px; background:var(--warn-soft); border:1px solid var(--warn-line); border-radius:var(--r); font-size:var(--fs-sm); display:flex; gap:var(--s2); align-items:center; flex-wrap:wrap; }
 .autofill-bar[hidden] { display:none; }
 #autofill-source { margin-top:-4px; font-size:var(--fs-sm); }

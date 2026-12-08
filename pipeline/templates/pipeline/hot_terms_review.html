@@ -14,8 +14,8 @@
 {% include "pipeline/_pager.html" %}
 <div class="table-scroll" tabindex="0" role="region" aria-label="핫 용어 표">
 <table><tr><th>용어</th><th>기사 수</th><th>마지막 확인일</th><th>별칭</th><th>상태</th><th>저장</th></tr>
-{% for t in page %}<tr>
-  <td>{{ t.name }}</td><td class="num">{{ t.articles }}</td><td class="id">{{ t.last_seen|date:"Y-m-d" }}</td>
+{% for t in page %}<tr id="ht-{{ t.pk }}"{% if t.pk == hl %} class="just-saved"{% endif %}>
+  <td>{{ t.name }}{% if t.pk == hl %} <span class="sr-only">(방금 저장함)</span>{% endif %}</td><td class="num">{{ t.articles }}</td><td class="id">{{ t.last_seen|date:"Y-m-d" }}</td>
   <td><input type="text" name="aliases" value="{{ t.aliases }}" form="hf-{{ t.pk }}" aria-label="{{ t.name }} 별칭" maxlength="300"></td>
   <td><select name="status" form="hf-{{ t.pk }}" aria-label="{{ t.name }} 상태">
     {% for v, label in statuses %}<option value="{{ v }}"{% if v == t.status %} selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -27,4 +27,25 @@
 {% empty %}<tr><td colspan="6" class="muted">핫 용어가 없습니다. <code>python manage.py hot_terms</code> 로 가져오세요.</td></tr>{% endfor %}
 </table>
 </div>
+<script>
+/* 저장하면 새로고침되므로, 저장한 줄이 화면에서 있던 높이 그대로 다시 보이게 한다 */
+(function () {
+  var KEY = "hotTermsScroll";
+  document.querySelectorAll('form[id^="hf-"]').forEach(function (f) {
+    f.addEventListener("submit", function () {
+      var row = document.getElementById("ht-" + f.id.slice(3));
+      try {
+        sessionStorage.setItem(KEY, JSON.stringify({
+          id: row ? row.id : "", top: row ? row.getBoundingClientRect().top : 0, y: window.scrollY}));
+      } catch (e) {}
+    });
+  });
+  var saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(KEY) || "null"); sessionStorage.removeItem(KEY); } catch (e) {}
+  if (!saved) return;
+  var row = saved.id && document.getElementById(saved.id);
+  if (row) window.scrollTo({top: window.scrollY + row.getBoundingClientRect().top - saved.top, behavior: "instant"});
+  else window.scrollTo({top: saved.y, behavior: "instant"});   /* 상태 필터 때문에 줄이 목록에서 빠진 경우 */
+})();
+</script>
 {% endblock %}

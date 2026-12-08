@@ -201,10 +201,12 @@ def hot_terms_review(request):
             t.status, t.aliases = status, aliases.replace(" | ", "|")
             t.save(update_fields=["status", "aliases", "updated"])
             messages.info(request, f"'{t.name}' 을(를) 저장했습니다.")
-        url = _back(request, "pipeline:hot_terms_review")
+        params = QueryDict(request.POST.get("back", ""), mutable=True)
+        params.pop("hl", None)
         if t is not None:                                  # 방금 저장한 줄을 배경색으로 표시
-            url += ("&" if "?" in url else "?") + f"hl={t.pk}"
-        return redirect(url)
+            params["hl"] = t.pk
+        url = reverse("pipeline:hot_terms_review")
+        return redirect(url + (f"?{params.urlencode()}" if params else ""))
     status = request.GET.get("status") if request.GET.get("status") in HotTerm.Status.values else ""
     hl = request.GET.get("hl", "")
     hl = int(hl) if hl.isdigit() else None

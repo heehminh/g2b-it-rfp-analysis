@@ -82,3 +82,13 @@ class HotTermManageTests(StaffMixin, TestCase):
         self.client.post("/manage/hot-terms/", {"term": self.t.pk, "status": "bogus", "aliases": ""})
         self.t.refresh_from_db()
         self.assertEqual(self.t.status, "ignored")  # 잘못된 상태는 무시
+
+    def test_just_saved_row_is_highlighted(self):
+        self.user.is_staff = True
+        self.user.save()
+        r = self.client.post("/manage/hot-terms/", {"term": self.t.pk, "status": "ignored", "aliases": "",
+                                                    "back": "status=ignored&hl=999"})
+        self.assertEqual(r["Location"], f"/manage/hot-terms/?status=ignored&hl={self.t.pk}")
+        r = self.client.get(r["Location"])
+        self.assertContains(r, f'<tr id="ht-{self.t.pk}" class="just-saved">')
+        self.assertNotContains(r, "hl=")           # 다음 저장의 back 에는 이전 표시가 남지 않음
