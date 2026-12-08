@@ -5,10 +5,15 @@ Django 관리자 화면(/admin/)은 쓰지 않는다. 수정은 모두 POST 이�
 
 계정 안전 장치
 - 자기 자신은 정지하거나 관리자 권한을 뺄 수 없다 (관리자가 아무도 없어지는 일을 막는다)
-- 최고 관리자(superuser) 계정은 최고 관리자만 바꿀 수 있다. 관리자 권한을 주고 빼는 것도 최고 관리자만
-- 비밀번호는 관리자가 직접 입력해서 정한다 (자동 생성해서 화면·쿠키에 남기지 않는다). 본인 것은 마이페이지에서 바꾼다
+- 최고 관리자(superuser) 계정은 최고 관리자만 변경할 수 있다. 관리자 권한을 부여하고 해제하는 것도 최고 관리자만
+- 비밀번호는 관리자가 직접 입력해서 정한다 (자동 생성해서 화면·쿠키에 남기지 않는다). 본인 것은 마이페이지에서 변경한다
+- 정지할 때 그 사람이 쓴 초안은 같은 부서의 다른 사람에게 넘겨야 한다. 넘길 사람을 고르지 않으면(또는 같은 부서가 아니면) 정지되지 않는다.
+  다른 부서 사람도 사용 중인 회원이면 고를 수 있다(목록에서 같은 부서가 먼저, 이름·사번으로 검색). 고르지 않으면 정지되지 않는다.
+  쓴 초안이 하나도 없으면 이관할 것이 없으므로 고르지 않아도 된다
 - 승인 전 신청 말고는 계정을 지우지 않는다 (작성자를 지우면 그 사람의 초안과 공유까지 같이 사라진다). 대신 정지한다
 """
+import re
+
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import SetPasswordForm
@@ -21,7 +26,8 @@ from django.views.decorators.http import require_POST
 
 from . import listing
 from .forms import MemberEditForm, ProjectEditForm, RequirementEditForm
-from .models import HotTerm, Project, Requirement, Run, Source, Tag
+from . import collab
+from .models import Draft, DraftMember, HotTerm, Project, Requirement, Run, Source, Tag
 from .views import MEMBER_STATUS, PENDING, _status_of, staff_required
 
 
@@ -44,22 +50,63 @@ def _rules(actor, target) -> dict:
     status = _status_of(target)
     r = {"me": me, "status": status}
     r["can_edit"] = not locked
-    r["edit_reason"] = "최고 관리자 계정은 최고 관리자만 바꿀 수 있습니다." if locked else ""
+    r["edit_reason"] = "최고 관리자 계정은 최고 관리자만 변경할 수 있습니다." if locked else ""
     r["can_password"] = not locked and not me
-    r["password_reason"] = ("최고 관리자 계정은 최고 관리자만 바꿀 수 있습니다." if locked else
+    r["password_reason"] = ("최고 관리자 계정은 최고 관리자만 변경할 수 있습니다." if locked else
                             "내 비밀번호는 마이페이지에서 바꿉니다." if me else "")
     r["can_suspend"] = status == "active" and not me and not locked
     r["can_activate"] = status == "suspended" and not locked
     r["suspend_reason"] = ("내 계정은 정지할 수 없습니다." if me and status == "active" else
-                           "최고 관리자 계정은 최고 관리자만 바꿀 수 있습니다." if locked else
+                           "최고 관리자 계정은 최고 관리자만 변경할 수 있습니다." if locked else
                            "승인 대기 계정은 '가입 승인'에서 처리합니다." if status == "pending" else "")
     r["can_grant"] = actor.is_superuser and not target.is_staff and not target.is_superuser and status == "active"
     r["can_revoke"] = actor.is_superuser and target.is_staff and not target.is_superuser and not me
-    r["staff_reason"] = ("관리자 권한은 최고 관리자만 주고 뺄 수 있습니다." if not actor.is_superuser else
+    r["staff_reason"] = ("관리자 권한은 최고 관리자만 부여하고 해제할 수 있습니다." if not actor.is_superuser else
                          "내 관리자 권한은 뺄 수 없습니다." if me else
                          "최고 관리자는 이미 모든 권한이 있습니다." if target.is_superuser else
                          "사용 중인 계정에만 관리자 권한을 줄 수 있습니다." if status != "active" and not target.is_staff else "")
     return r
+
+
+_TAIL_ID = re.compile(r"\(([^()]+)\)\s*$")
+
+
+def transfer_candidates(target) -> list:
+    """초안을 이관받을 수 있는 사람 [(사용자, 같은 부서인가)]: 사용 중인 모든 회원, 같은 부서가 먼저"""
+    dept = collab.department_of(target)
+    users = (get_user_model().objects.filter(is_active=True).exclude(pk=target.pk)
+             .select_related("profile").order_by("profile__department", "first_name", "username"))
+    rows = [(u, bool(dept) and collab.department_of(u) == dept) for u in users]
+    return sorted(rows, key=lambda r: not r[1])        # 안정 정렬: 같은 부서가 앞, 나머지는 부서·이름순 그대로
+
+
+def transfer_text(user, same: bool, has_dept: bool) -> str:
+    """검색 상자에 보이는 글: '[같은 부서] 경영지원팀 이동료(230002)'"""
+    tag = ("[같은 부서] " if same else "[다른 부서] ") if has_dept else ""
+    return tag + collab.label(user)
+
+
+def pick_candidate(cands, text: str):
+    """입력한 글(목록에서 고른 글 전체, 또는 사번)에 해당하는 후보. 후보가 아니면 None"""
+    text = (text or "").strip()
+    m = _TAIL_ID.search(text)
+    username = m.group(1) if m else text
+    return next((u for u, _ in cands if u.get_username() == username), None)
+
+
+def suspend_member(target, new_owner) -> int:
+    """계정을 정지하면서 쓴 초안을 new_owner 에게 넘김. 한 번에 처리하고 넘긴 초안 수를 돌려줌"""
+    with transaction.atomic():
+        ids = list(Draft.objects.filter(owner=target).values_list("pk", flat=True))
+        if ids and new_owner is None:
+            raise ValueError("쓴 초안이 있으면 이관받을 사람이 필요합니다")   # 화면에서 이미 걸러짐 (그 사이 초안이 생긴 경우 대비)
+        if ids:
+            # 받는 사람이 이미 공유받은 초안이면 공유 목록에서 빼서 작성자와 중복되지 않게 함 (자리도 하나 비워짐)
+            DraftMember.objects.filter(draft_id__in=ids, user=new_owner).delete()
+            Draft.objects.filter(pk__in=ids).update(owner=new_owner)
+        target.is_active = False
+        target.save(update_fields=["is_active"])
+    return len(ids)
 
 
 @staff_required
@@ -87,39 +134,50 @@ def member_detail(request, pk):
                 pw_form = SetPasswordForm(target, request.POST)
                 if pw_form.is_valid():
                     pw_form.save()
-                    messages.info(request, "비밀번호를 바꿨습니다. 새 비밀번호는 직접 전달해 주세요.")
+                    messages.info(request, "비밀번호를 변경했습니다. 새 비밀번호는 직접 전달해 주세요.")
                     ok = True
         elif action == "suspend":
-            if rules["can_suspend"]:
-                target.is_active = False
-                target.save(update_fields=["is_active"])
-                messages.info(request, f"{target.get_username()}님의 계정을 정지했습니다. 지금 접속 중이어도 바로 로그아웃됩니다.")
-                ok = True
-            else:
+            if not rules["can_suspend"]:
                 messages.error(request, rules["suspend_reason"] or "정지할 수 없는 계정입니다.")
+            else:
+                n = target.drafts.count()
+                cands = transfer_candidates(target)
+                chosen = pick_candidate(cands, request.POST.get("transfer_to", ""))
+                if n and chosen is None:
+                    messages.error(request, f"{target.get_username()}님이 쓴 초안 {n:,}개를 이관받을 사람을 골라야 정지할 수 있습니다. "
+                                            "목록에서 고르거나 이름·사번을 입력해 주세요(같은 부서가 먼저 나옵니다).")
+                else:
+                    moved = suspend_member(target, chosen if n else None)
+                    tail = f" 초안 {moved:,}개는 {collab.label(chosen)}님에게 이관했습니다." if moved else ""
+                    if moved and collab.department_of(chosen) != collab.department_of(target):
+                        tail += " (다른 부서입니다.)"
+                    messages.info(request, f"{target.get_username()}님의 계정을 정지했습니다. 지금 접속 중이어도 바로 로그아웃됩니다." + tail)
+                    ok = True
         elif action == "activate":
             if rules["can_activate"]:
                 target.is_active = True
                 target.save(update_fields=["is_active"])
-                messages.info(request, f"{target.get_username()}님의 정지를 풀었습니다.")
+                messages.info(request, f"{target.get_username()}님의 정지를 해제했습니다.")
                 ok = True
             else:
-                messages.error(request, "정지를 풀 수 없는 계정입니다.")
+                messages.error(request, "정지를 해제할 수 없는 계정입니다.")
         elif action in ("grant_staff", "revoke_staff"):
             if (action == "grant_staff" and rules["can_grant"]) or (action == "revoke_staff" and rules["can_revoke"]):
                 target.is_staff = action == "grant_staff"
                 target.save(update_fields=["is_staff"])
-                messages.info(request, f"{target.get_username()}님을 " + ("관리자로 지정했습니다." if target.is_staff else "관리자에서 뺐습니다."))
+                messages.info(request, f"{target.get_username()}님을 " + ("관리자로 지정했습니다." if target.is_staff else "관리자 권한을 해제했습니다."))
                 ok = True
             else:
-                messages.error(request, rules["staff_reason"] or "관리자 권한을 바꿀 수 없는 계정입니다.")
+                messages.error(request, rules["staff_reason"] or "관리자 권한을 변경할 수 없는 계정입니다.")
         if ok:
             return redirect("pipeline:member_detail", pk=target.pk)
         rules = _rules(request.user, target)
     target.status_label = MEMBER_STATUS[_status_of(target)][0]
     return render(request, "pipeline/member_detail.html", {
         "t": target, "kind": _kind(target), "rules": rules, "info_form": info_form, "pw_form": pw_form, "tab": "list",
-        "n_drafts": target.drafts.count(), "n_shared": target.shared_drafts.count()},
+        "n_drafts": target.drafts.count(), "n_shared": target.shared_drafts.count(),
+        "candidates": [(transfer_text(u, same, bool(collab.department_of(target))), same) for u, same in transfer_candidates(target)],
+        "dept": collab.department_of(target)},
         status=400 if request.method == "POST" and (info_form.errors or pw_form.errors) else 200)
 
 
@@ -143,15 +201,22 @@ def hot_terms_review(request):
             t.status, t.aliases = status, aliases.replace(" | ", "|")
             t.save(update_fields=["status", "aliases", "updated"])
             messages.info(request, f"'{t.name}' 을(를) 저장했습니다.")
-        return redirect(_back(request, "pipeline:hot_terms_review"))
+        url = _back(request, "pipeline:hot_terms_review")
+        if t is not None:                                  # 방금 저장한 줄을 배경색으로 표시
+            url += ("&" if "?" in url else "?") + f"hl={t.pk}"
+        return redirect(url)
     status = request.GET.get("status") if request.GET.get("status") in HotTerm.Status.values else ""
+    hl = request.GET.get("hl", "")
+    hl = int(hl) if hl.isdigit() else None
+    back = request.GET.copy()
+    back.pop("hl", None)
     qs = HotTerm.objects.all()
     if status:
         qs = qs.filter(status=status)
     page = listing.paginate(request, qs, listing.per_page(request, 50))
     return render(request, "pipeline/hot_terms_review.html", {
         "page": page, "status": status, "statuses": HotTerm.Status.choices, "tab": "hot",
-        "back": request.GET.urlencode()})
+        "back": back.urlencode(), "hl": hl})
 
 
 @staff_required
@@ -163,7 +228,7 @@ def tags_review(request):
             tag = Tag.objects.filter(pk=request.POST.get("tag")).first()
             name = (request.POST.get("name") or "").strip()
             if tag is None:
-                messages.error(request, "태그를 찾지 못했습니다. 이미 지워졌을 수 있습니다.")
+                messages.error(request, "태그를 찾지 못했습니다. 이미 삭제되었을 수 있습니다.")
             elif not name or len(name) > 100:
                 messages.error(request, "태그 이름은 1~100자로 적어 주세요.")
             else:
@@ -175,11 +240,11 @@ def tags_review(request):
                         tag.save()
                     messages.info(request, "태그를 저장했습니다.")
                 except IntegrityError:
-                    messages.error(request, f"같은 요구사항에 '{name}' 태그가 이미 있어 바꾸지 못했습니다.")
+                    messages.error(request, f"같은 요구사항에 '{name}' 태그가 이미 있어 변경하지 못했습니다.")
         elif action == "review_page":
             ids = [int(i) for i in request.POST.getlist("ids") if i.isdigit()]
             n = Tag.objects.filter(pk__in=ids, reviewed=False).update(reviewed=True)
-            messages.info(request, f"이 쪽의 태그 {n}개를 검수 완료로 표시했습니다.")
+            messages.info(request, f"이 쪽의 태그 {n:,}개를 검수 완료로 표시했습니다.")
         return redirect(_back(request, "pipeline:tags_review"))
     g = request.GET
     reviewed = g.get("reviewed") if g.get("reviewed") in ("yes", "no") else ""
@@ -226,7 +291,7 @@ def runs(request):
     labels = dict(Source.choices)
     for r in page:
         r.source_label = labels.get(r.source, r.source)
-        r.counts_text = " · ".join(f"{k} {v}" for k, v in (r.counts or {}).items())
+        r.counts_text = " · ".join(f"{k} {v:,}" if isinstance(v, int) else f"{k} {v}" for k, v in (r.counts or {}).items())
     kinds = list(Run.objects.order_by().values_list("kind", flat=True).distinct())
     return render(request, "pipeline/runs.html", {
         "page": page, "kind": kind, "status": status, "source": source, "kinds": sorted(kinds),
@@ -245,7 +310,7 @@ def project_edit(request, pk):
         return redirect("pipeline:project_detail", pk=p.pk)
     return render(request, "pipeline/form_page.html", {
         "title": "사업 정보 수정", "sub": p.name, "form": form, "back_url": reverse("pipeline:project_detail", args=[p.pk]),
-        "note": "묶음 키(재공고·변경공고를 같은 사업으로 묶는 기준)는 여기서 바꿀 수 없습니다."})
+        "note": "묶음 키(재공고·변경공고를 같은 사업으로 묶는 기준)는 여기서 변경할 수 없습니다."})
 
 
 @staff_required
@@ -260,7 +325,7 @@ def requirement_edit(request, pk):
     return render(request, "pipeline/form_page.html", {
         "title": "요구사항 수정", "sub": f"{r.project.name} · {r.req_id}", "form": form, "back_url": back,
         "delete_url": reverse("pipeline:requirement_delete", args=[r.pk]),
-        "delete_confirm": f"{r.req_id} 요구사항을 지울까요? 붙어 있는 기능 태그도 같이 지워집니다."})
+        "delete_confirm": f"{r.req_id} 요구사항을 삭제할까요? 연결된 기능 태그도 함께 삭제됩니다."})
 
 
 @staff_required
@@ -269,5 +334,5 @@ def requirement_delete(request, pk):
     r = get_object_or_404(Requirement, pk=pk)
     project_id, label = r.project_id, r.req_id
     r.delete()
-    messages.info(request, f"{label} 요구사항을 지웠습니다.")
+    messages.info(request, f"{label} 요구사항을 삭제했습니다.")
     return redirect("pipeline:project_detail", pk=project_id)

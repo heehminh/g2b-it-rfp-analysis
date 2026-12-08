@@ -137,7 +137,7 @@ def search(request):
             d.snip = snippet(d.text, terms)
             d.hits = sum(d.text.count(t) for t in terms)
     elif terms or category:
-        reqs = Requirement.objects.select_related("project", "document").defer("document__text")
+        reqs = Requirement.objects.select_related("project", "document__notice").defer("document__text")
         for t in terms:
             reqs = reqs.filter(Q(name__contains=t) | Q(definition__contains=t) | Q(detail__contains=t))
         if category:
@@ -172,7 +172,7 @@ PROJECT_SORTS = {"first_seen": "first_seen", "name": "name", "org": "demand_org"
 @login_required
 def project_list(request):
     q = request.GET.get("q", "").strip()
-    has_reqs = request.GET.get("has_reqs") == "1"
+    has_reqs = request.GET.get("has_reqs", "1") != "0"   # 기본: 요구사항 있는 사업만 (체크를 풀면 has_reqs=0 이 넘어옴)
     show_all = request.GET.get("all") == "1"
     projects = Project.objects.all() if show_all else relevant_projects()
     for t in _terms(q):
@@ -191,8 +191,14 @@ def project_list(request):
                      .annotate(c=Count("pk")).values_list("project_id", "c"))
     n_reqs = dict(Requirement.objects.filter(project_id__in=ids).values("project_id")
                   .annotate(c=Count("pk")).values_list("project_id", "c"))
+    # 나라장터(코레일) 공고 원문 링크: 사업마다 링크가 있는 공고 중 가장 최근 것
+    latest_url = {}
+    for pid, url in (Notice.objects.filter(project_id__in=ids).exclude(detail_url="")
+                     .order_by("posted", "pk").values_list("project_id", "detail_url")):
+        latest_url[pid] = url
     for p in page:
         p.n_notices, p.n_reqs = n_notices.get(p.pk, 0), n_reqs.get(p.pk, 0)
+        p.source_url = latest_url.get(p.pk, "")
     return render(request, "pipeline/project_list.html",
                   {"page": page, "q": q, "has_reqs": has_reqs, "show_all": show_all, "sort": sort})
 
@@ -209,14 +215,18 @@ def project_detail(request, pk):
         formats[doc_id] = SimpleNamespace(name_label=f["name_label"] or "요구사항 명칭",
                                           bullet=f["bullet"] or "○", sub_bullet=f["sub_bullet"] or "-")
     labels = dict(ReqCategory.choices)
+    # 요구사항이 나온 문서의 공고 원문 링크 (나라장터·코레일 공고 페이지)
+    doc_url = dict(Document.objects.filter(pk__in={r.document_id for r in reqs}).values_list("pk", "notice__detail_url"))
+    latest_url = next((n.detail_url for n in reversed(list(notices)) if n.detail_url), "")
     for r in reqs:
+        r.notice_url = doc_url.get(r.document_id) or ""
         r.fmt = formats.get(r.document_id) or SimpleNamespace(name_label="요구사항 명칭", bullet="○", sub_bullet="-")
         r.blocks = drafting.detail_blocks(r.detail, r.fmt, max_items=1000)
         # 줄마다 (항목/하위) 구분: 긴 줄이 넘어가도 글머리 뒤에 맞춰 들여쓰기
         r.lines = [("sub" if i else "item", line.strip()) for b in r.blocks for i, line in enumerate(b.split("\n"))]
         code = (r.category or "").strip().upper()
         r.category_label = labels.get(code, r.category) if len(code) == 3 else r.category
-    return render(request, "pipeline/project_detail.html", {"p": p, "notices": notices, "reqs": reqs})
+    return render(request, "pipeline/project_detail.html", {"p": p, "notices": notices, "reqs": reqs, "notice_url": latest_url})
 
 
 @login_required
@@ -277,7 +287,7 @@ def _status_of(u) -> str:
 
 @staff_required
 def member_approvals(request):
-    """가입 신청 승인·거절"""
+    """가입 신청 승인·반려"""
     User = get_user_model()
     if request.method == "POST":
         user = User.objects.filter(PENDING, pk=request.POST.get("user")).first()
@@ -291,7 +301,7 @@ def member_approvals(request):
         elif action == "reject":
             name = user.get_username()
             user.delete()  # 승인 전 계정이라 만든 초안이 없다. 지우면 같은 사번으로 다시 신청할 수 있다
-            messages.info(request, f"{name}님의 가입 신청을 거절하고 지웠습니다.")
+            messages.info(request, f"{name}님의 가입 신청을 반려하고 삭제했습니다.")
         return redirect("pipeline:member_approvals")
     pending = User.objects.select_related("profile").filter(PENDING).order_by("date_joined")
     return render(request, "pipeline/member_approvals.html", {"pending": pending, "tab": "approvals"})
@@ -339,7 +349,7 @@ class MyPasswordChangeView(PasswordChangeView):
     success_url = reverse_lazy("pipeline:mypage")
 
     def form_valid(self, form):
-        messages.info(self.request, "비밀번호를 바꿨습니다.")
+        messages.info(self.request, "비밀번호를 변경했습니다.")
         return super().form_valid(form)
 
 
@@ -351,7 +361,7 @@ def _draft(request, pk, need=collab.VIEWER):
 
 
 def _collab_ctx(request, draft, role, item=None) -> dict:
-    """같이 쓰기 표시줄(누가 보고 있는지·변경 알림)에 필요한 값"""
+    """공동 작성 표시줄(누가 보고 있는지·변경 알림)에 필요한 값"""
     return {"role": role, "can_edit": collab.RANK[role] >= collab.RANK[collab.EDITOR], "is_owner": role == collab.OWNER,
             "role_label": collab.ROLE_LABELS[role], "sig": collab.signature(draft),
             "shared": draft.members.exists()}
@@ -561,7 +571,7 @@ def draft_live(request, pk):
 
 @login_required
 def draft_share(request, pk):
-    """같이 쓸 사람 관리 (작성자만): 추가·권한 바꾸기·빼기"""
+    """같이 쓸 사람 관리 (작성자만): 추가·권한 변경·빼기"""
     draft, role = _draft(request, pk, collab.OWNER)
     if request.method == "POST":
         action = request.POST.get("action", "")
@@ -583,7 +593,7 @@ def draft_share(request, pk):
             elif draft.members.filter(user=user).exists():
                 messages.error(request, f"{collab.label(user)}님은 이미 추가되어 있습니다.")
             elif collab.seats_left(draft) <= 0:
-                messages.error(request, f"작성자를 포함해 최대 {collab.max_participants()}명까지 같이 쓸 수 있습니다.")
+                messages.error(request, f"작성자를 포함해 최대 {collab.max_participants()}명까지 공동으로 작성할 수 있습니다.")
             else:
                 DraftMember.objects.create(draft=draft, user=user, role=new_role)
                 messages.info(request, f"{collab.label(user)}님을 {DraftRole(new_role).label}(으)로 추가했습니다.")
@@ -594,7 +604,7 @@ def draft_share(request, pk):
             elif action == "role":
                 m.role = new_role
                 m.save(update_fields=["role"])
-                messages.info(request, f"{m.user.get_username()}님의 권한을 {m.get_role_display()}(으)로 바꿨습니다.")
+                messages.info(request, f"{m.user.get_username()}님의 권한을 {m.get_role_display()}(으)로 변경했습니다.")
             else:
                 m.delete()
                 messages.info(request, f"{m.user.get_username()}님을 뺐습니다.")

@@ -195,6 +195,26 @@ class Run(models.Model):
         return f"{self.kind} {self.started:%Y-%m-%d %H:%M} {self.get_status_display()}"
 
 
+class Report(models.Model):
+    """월간 동향 리포트. 만든 시점의 계산 결과를 JSON 으로 그대로 보존 (report.py)"""
+    month = models.CharField("대상 월", max_length=7, unique=True, help_text="YYYY-MM")
+    data = models.JSONField("내용", default=dict)
+    generated = models.DateTimeField("생성 시각", auto_now=True)
+    generated_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="생성한 사람", null=True, blank=True,
+                                     on_delete=models.SET_NULL, related_name="+")
+    auto = models.BooleanField("자동 생성", default=False)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "월간 리포트"
+        ordering = ["-month"]
+
+    def __str__(self):
+        return f"{self.month} 리포트"
+
+
+# ---------------------------------------------------------------- 제안요청서 초안 (작성 도우미)
+# 초안에는 우리 기관 내부 정보(현행 문제 등)가 들어가므로 로컬 DB에만 둔다.
+
 class ReqCategory(models.TextChoices):
     ECR = "ECR", "시스템 장비 구성 요구사항"
     SFR = "SFR", "기능 요구사항"

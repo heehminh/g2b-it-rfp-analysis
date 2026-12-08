@@ -1,0 +1,71 @@
+{% extends "pipeline/base.html" %}
+{% block title %}동향 리포트{% endblock %}
+{% block content %}
+<h1>월간 동향 리포트</h1>
+<div class="rp-bar noprint">
+  <form method="get" class="inline">
+    <label for="rp-month">대상 월</label>
+    <select id="rp-month" name="month" onchange="this.form.submit()">
+      {% for m in months %}<option value="{{ m }}"{% if report and m == report.month %} selected{% endif %}>{{ m }}</option>{% endfor %}
+    </select>
+    <noscript><button type="submit" class="light">보기</button></noscript>
+  </form>
+  <form method="post" action="{% url 'pipeline:report_generate' %}" class="inline">{% csrf_token %}
+    <label for="rp-new">만들 월</label>
+    <input id="rp-new" name="month" value="{% if report %}{{ report.month }}{% else %}{{ default_month }}{% endif %}" pattern="\d{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM" size="8" required>
+    <button type="submit">리포트 생성</button>
+  </form>
+  {% if report %}<button type="button" class="light" onclick="window.print()">인쇄 · PDF 저장</button>{% endif %}
+</div>
+<p class="muted noprint">매월 첫 자동 수집 때 지난달 리포트가 만들어집니다. 같은 달을 다시 만들면 그 시점의 데이터로 새로 계산해 덮어씁니다. 인쇄 창에서 대상을 “PDF로 저장”으로 고르면 PDF 파일이 됩니다.</p>
+
+{% if not report %}
+<p class="empty">아직 만들어진 리포트가 없습니다. 위에서 월을 확인하고 “리포트 생성”을 선택하세요.</p>
+{% else %}
+<article class="rp">
+{% if one %}{% include "pipeline/_report_one.html" %}{% endif %}
+<header class="rp-head">
+  <h2>{{ report.month }} 요구사항 키워드 변화</h2>
+  <p class="muted">제안요청서 작성자용 · 대상: {{ d.scope }} · 생성 {{ report.generated|date:"Y-m-d H:i" }} · {% if report.auto %}자동 생성{% elif report.generated_by %}{{ report.generated_by.get_username }} 생성{% else %}수동 생성{% endif %}</p>
+  <p class="muted noprint">초안에 같은 요구사항이 빠졌는지는 <a href="{% url 'pipeline:draft_list' %}">초안</a>의 ‘빠진 요구사항 점검’에서 확인합니다. (초안은 ERP·업무포털·경영지원만 작성)</p>
+</header>
+
+<section aria-labelledby="rp-kw">
+<h3 id="rp-kw">기능 요구사항 키워드 변화</h3>
+{% with k=d.keywords %}
+<div class="rp-method">
+<p>이 표는 <b>기능 요구사항(SFR)</b>의 <b>명칭</b>만 대상으로, 최근 {{ k.months }}개월({{ k.window.0 }}~{{ k.window.1 }}) 사업 <b>{{ k.projects|floatformat:"0g" }}개</b>{% if k.req_count %}(요구사항 {{ k.req_count|floatformat:"0g" }}건){% endif %}와 그 앞 {{ k.months }}개월({{ k.prev_window.0 }}~{{ k.prev_window.1 }}) 사업 <b>{{ k.prev_projects|floatformat:"0g" }}개</b>{% if k.prev_req_count %}(요구사항 {{ k.prev_req_count|floatformat:"0g" }}건){% endif %}를 비교한 것입니다.</p>
+<p class="muted">유지보수·운영, 인력지원 사업은 구축·고도화 사업과 요구사항 성격이 달라 이 비교에서 뺐습니다. 비교 구간은 사업이 구간마다 {{ k.small_sample }}개 이상 모이는 가장 짧은 기간(3·6·12개월)으로 자동 선택합니다. 요구사항을 읽어 둔 사업이 적어 기간을 길게 잡을수록 신뢰할 수 있습니다.</p>
+<ul class="muted">
+  <li><b>숫자 읽는 법</b>: “이전→최근 N개 사업 (이전%→최근%)”. 그 키워드가 요구사항 명칭에 들어 있는 사업 수와, 구간 전체 사업 중 비중입니다. 한 사업에서 여러 번 나와도 1로 셉니다.</li>
+  <li><b>분류 기준</b>: 새로 나온 말 = 이전엔 0개였던 것 · 늘어난 말/줄어든 말 = 비중 차이가 +/− 인 것 · 사라진 말 = 이전에만 있던 것. 최소 {{ k.min_docs|default:2 }}개 사업에 나온 말만 올립니다.</li>
+  <li><b>키워드 추출</b>: 요구사항 명칭에서 두 글자 이상 단어를 추출하고 조사를 떼어 묶었으며, ‘시스템·관리·기능’ 같은 상투어와 이전·최근 모두 흔한 말(사업의 10% 이상)은 변화 목록에서 뺐습니다. RAG·LLM·Agent 같은 새 기술 용어는 단어 등록부에 올려 두면 1개 사업에만 나와도 ‘주시 단어’에 보여 줍니다. 키워드를 선택하면 해당 요구사항을 검색합니다.</li>
+  <li><b>활용</b>: 새로 나온 말·늘어난 말은 내 RFP에 넣을지 검토할 요구사항, 줄어든 말·사라진 말은 내 RFP에 아직 있다면 낡았는지 확인할 요구사항입니다. 예시의 본문은 다른 기관이 실제로 쓴 문장이니 표현 참고용으로 보세요.</li>
+</ul>
+</div>
+{% if k.small %}<p class="note warn" role="note">비교한 사업이 구간별 {{ k.small_sample }}개보다 적습니다. 표본이 작아 <b>방향만 참고</b>하세요. 제안요청서가 더 쌓이면 정확해집니다.</p>{% endif %}
+{% if not k.enough %}<p class="empty">비교할 요구사항이 아직 부족해서 변화를 계산하지 못했습니다.</p>{% else %}
+{% if k.summary %}<div class="rp-sum"><h4>요약</h4><ul>{% for line in k.summary %}<li>{{ line }}</li>{% endfor %}</ul></div>{% endif %}
+<div class="rp-kw">
+{% for label, rows, hint in kw_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}
+</div>
+{% if k.basis %}<details class="rp-basis"><summary>비교에 쓴 사업 보기 (최근 {{ k.basis|length|floatformat:"0g" }}개 · 이전 {{ k.prev_basis|length|floatformat:"0g" }}개)</summary>
+<h5>최근 3개월</h5><ul>{% for p in k.basis %}<li><a href="{% url 'pipeline:project_detail' p.pid %}">{{ p.name|truncatechars:60 }}</a></li>{% endfor %}</ul>
+<h5>이전 3개월</h5><ul>{% for p in k.prev_basis %}<li><a href="{% url 'pipeline:project_detail' p.pid %}">{{ p.name|truncatechars:60 }}</a></li>{% endfor %}</ul>
+</details>{% endif %}
+{% endif %}
+{% endwith %}
+<details class="rp-all"><summary>늘 쓰는 말 보기 (변화 목록에서 뺀 흔한 말)</summary>
+<div class="rp-kw">{% for label, rows, hint in common_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div></details>
+<details class="rp-all"><summary>모든 요구사항 분류(보안·성능·테스트 포함) 기준 보기</summary>
+{% with k=d.keywords_all %}
+<div class="rp-kw">
+  {% for label, rows, hint in all_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}
+</div>
+{% endwith %}</details>
+</section>
+
+<p class="muted">키워드는 사업명이 아니라 요구사항 명칭에서 자동으로 추출한 것이라 오류가 있을 수 있습니다. 출처: 나라장터·한국철도공사 전자조달 공고의 제안요청서.</p>
+</article>
+{% endif %}
+{% endblock %}

@@ -2,8 +2,8 @@
 {% block title %}제안요청서 등록{% endblock %}
 {% block content %}
 <h1>제안요청서 등록</h1>
-<p class="muted">자동 수집에서 빠진 제안요청서를 올리면 텍스트를 뽑고 요구사항 표를 찾아 DB에 넣습니다.
-다른 기관의 공개된 공고 문서만 올려 주세요. 원본 파일은 보안 프로그램이 지울 수 있어 텍스트를 DB에 보관합니다.</p>
+<p class="muted">자동 수집에서 빠진 제안요청서를 올리면 텍스트를 추출하고 요구사항 표를 찾아 DB에 넣습니다.
+다른 기관의 공개된 공고 문서만 올려 주세요. 원본 파일은 보안 프로그램이 삭제할 수 있어 텍스트를 DB에 보관합니다.</p>
 <p class="legend"><span class="req">*</span> 필수</p>
 <form method="post" enctype="multipart/form-data" id="upform">{% csrf_token %}
   {{ form.non_field_errors }}

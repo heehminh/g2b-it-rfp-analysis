@@ -22,6 +22,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from pipeline import report
 from pipeline.models import Run
 
 LOG_DIR_NAME = ("05_산출물", "logs")
@@ -116,7 +117,7 @@ class Command(BaseCommand):
         logfile = open(logs / f"daily_{date.today():%Y%m%d}.log", "a", encoding="utf-8")
         out = Tee(self.stdout._out, logfile)
         run = Run.objects.create(kind="daily", source="all")
-        results, failed = {}, 0
+        results, failed, report_result = {}, 0, ""
         try:
             out.write(f"\n===== 자동 수집 시작 {datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
             for key, name, cmd, args in self.steps(o):
@@ -133,9 +134,16 @@ class Command(BaseCommand):
                     stopped = Run.objects.filter(kind="g2b_collect", started__gte=started, status=Run.Status.FAIL)
                     if stopped.exists() and results[name] == "완료":
                         results[name] = "일부 (API 오류·호출 한도로 멈춤, 다음 실행에 이어서)"
+            out.write("\n--- 월간 동향 리포트 (지난달 것이 없으면 만듦) ---\n")
+            try:
+                made = report.ensure_monthly()
+                report_result = f"{made.month} 생성" if made else "이미 있음"
+            except Exception as e:  # 리포트 실패는 수집 결과(성공·실패 판정)에 넣지 않고 따로 적는다
+                report_result = f"실패 {e.__class__.__name__}: {e}"[:300]
+                out.write(traceback.format_exc())
             new = sum((r.counts or {}).get("신규", 0)
                       for r in Run.objects.filter(kind="g2b_collect", started__gte=run.started, status=Run.Status.OK))
-            run.counts = {"단계": results, "나라장터 새 공고": new}
+            run.counts = {"단계": results, "나라장터 새 공고": new, "월간 리포트": report_result}
             partial = failed or any(v.startswith("일부") for v in results.values())
             run.status = Run.Status.OK if not partial else (
                 Run.Status.FAIL if failed == len(results) else Run.Status.PARTIAL)

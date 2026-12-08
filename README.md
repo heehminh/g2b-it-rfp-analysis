@@ -50,7 +50,7 @@ pipeline/               앱: 모델, 화면, 수집·추출·파싱       ← �
 ## 화면
 
 ```powershell
-.venv\Scripts\python manage.py runserver      # http://127.0.0.1:8000/
+.venv\Scripts\python manage.py runserver      # http://127.0.0.1:8010/
 ```
 지금은 이 PC에서만 사용합니다. 모든 화면은 로그인이 필요합니다.
 직원은 로그인 화면의 '가입 신청'으로 계정을 신청하고, 관리자가 '관리 → 가입 승인'(`/members/approvals/`)에서 승인하면 로그인할 수 있습니다. 로그인 이름은 사번이고, 가입할 때 사번·이름은 필수, 부서는 선택입니다.
@@ -125,6 +125,8 @@ Django 관리자 화면(`/admin/`)은 쓰지 않습니다(주소 자체를 없�
 # 테스트
 .venv\Scripts\python manage.py test pipeline
 ```
+
+동향 리포트의 '주시 기술 용어' 칸은 이 IT 용어 사전(핫 용어 DB, 아직 없으면 기본 사전)에서 가져오고, 요구사항 명칭·정의·세부내용에서 찾습니다. `report_words.txt` 의 `[watch]` 는 더 쓰지 않습니다(`[common]`·`[alias]` 는 그대로).
 
 ## 매일 자동 수집
 

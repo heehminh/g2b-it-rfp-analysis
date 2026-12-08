@@ -1,6 +1,14 @@
-{% load listing %}{% if page.paginator.count %}
-<nav class="pager" aria-label="페이지 이동">
-  <span class="count">전체 <b>{{ page.paginator.count }}</b>건 · {{ page.start_index }}–{{ page.end_index }}</span>
+{% load listing %}{% comment %}
+목록 이동 막대. 위·아래에 같은 것을 두면 어지러워서 나눠 쓴다.
+  {% include "pipeline/_pager.html" with part="top" %}     목록 위: 전체 건수와 지금 보는 범위, 몇 개씩 볼지
+  {% include "pipeline/_pager.html" with part="bottom" %}  목록 아래: 페이지 이동 (처음·이전·번호·다음·마지막, 번호 입력)
+{% endcomment %}{% if page.paginator.count %}{% if part == "top" %}
+<div class="pager pager-top">
+  <span class="count">전체 <b>{{ page.paginator.count|floatformat:"0g" }}</b>건 중 <b>{{ page.start_index|floatformat:"0g" }}–{{ page.end_index|floatformat:"0g" }}</b>번</span>
+  <span class="per" role="group" aria-label="한 번에 보는 개수">보기 {% for n in page.per_choices %}{% if n == page.per %}<span class="current" aria-current="true">{{ n }}개</span>{% else %}<a href="{% qs per=n page=None %}">{{ n }}개</a>{% endif %}{% endfor %}</span>
+</div>
+{% else %}
+<nav class="pager pager-bottom" aria-label="페이지 이동">
   <span class="pages">
     {% if page.has_previous %}<a href="{% qs page=1 %}" title="처음" aria-label="처음 페이지">«</a><a href="{% qs page=page.previous_page_number %}" title="이전" aria-label="이전 페이지">‹ 이전</a>
     {% else %}<span class="off" aria-hidden="true">«</span><span class="off" aria-hidden="true">‹ 이전</span>{% endif %}
@@ -10,10 +18,10 @@
   </span>
   {% if page.paginator.num_pages > 1 %}
   <form method="get" class="jump">{% hidden_params "page" %}
-    <input type="number" name="page" min="1" max="{{ page.paginator.num_pages }}" value="{{ page.number }}" aria-label="페이지 번호"> / {{ page.paginator.num_pages }}
+    <label for="pg-jump">페이지</label>
+    <input id="pg-jump" type="number" name="page" min="1" max="{{ page.paginator.num_pages }}" value="{{ page.number }}"> / {{ page.paginator.num_pages|floatformat:"0g" }}
     <button type="submit" class="light small">이동</button>
   </form>
   {% endif %}
-  <span class="per">{% for n in page.per_choices %}{% if n == page.per %}<span class="current">{{ n }}</span>{% else %}<a href="{% qs per=n page=None %}">{{ n }}</a>{% endif %}{% endfor %}개씩</span>
 </nav>
-{% endif %}
+{% endif %}{% endif %}

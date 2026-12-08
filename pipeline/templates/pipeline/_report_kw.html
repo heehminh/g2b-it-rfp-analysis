@@ -1,0 +1,4 @@
+<div class="rp-kwbox"><h4>{{ label }}</h4>{% if hint %}<p class="muted">{{ hint }}</p>{% endif %}
+{% if rows %}<ul class="rp-kwlist">{% for r in rows %}<li><details><summary><b>{{ r.k }}</b> <span class="muted">{{ r.prev|floatformat:"0g" }}→{{ r.cur|floatformat:"0g" }}개 ({{ r.share_prev }}→{{ r.share_cur }}%)</span></summary>
+<ul class="rp-ex">{% for e in r.examples %}<li><b>{{ e.req|truncatechars:50 }}</b>{% if e.text %}<br><span class="rp-text">{{ e.text }}</span>{% endif %}<br><span class="muted">{{ e.org|default:"기관 미상" }}{% if e.biz %} · {{ e.biz }}{% endif %} · <a href="{% url 'pipeline:project_detail' e.pid %}">{{ e.project|truncatechars:30 }}</a></span></li>{% endfor %}
+<li><a href="{% url 'pipeline:search' %}?q={{ r.k|urlencode }}">‘{{ r.k }}’ 요구사항 전부 검색</a></li></ul></details></li>{% endfor %}</ul>{% else %}<p class="muted">없음</p>{% endif %}</div>

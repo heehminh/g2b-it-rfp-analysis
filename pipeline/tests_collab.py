@@ -1,4 +1,4 @@
-"""초안 같이 쓰기: 권한, 공유 인원 제한, 충돌 처리, 번호 겹침, 접속 표시·변경 감지"""
+"""초안 공동 작성: 권한, 공유 인원 제한, 충돌 처리, 번호 겹침, 접속 표시·변경 감지"""
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -64,7 +64,7 @@ class RoleTests(CollabBase):
         self.assertNotIn("요구사항 추가", h)
         self.assertNotIn("/delete/", h)
         self.assertIn("보기 전용", h)
-        self.assertNotIn("같이 쓰기 설정", h)
+        self.assertNotIn("공동 작성 설정", h)
 
     def test_editor_can_edit_but_not_share(self):
         self.assertEqual(self.ec.get(self.url("items/new/")).status_code, 200)
@@ -163,7 +163,7 @@ class ConflictTests(CollabBase):
         r = self.item_post(self.ec, name="살릴 글", detail="입력한 세부", base_rev="0")
         self.assertEqual(r.status_code, 409)
         h = r.content.decode()
-        self.assertIn("지웠습니다", h)
+        self.assertIn("삭제했습니다", h)
         self.assertIn("입력한 세부", h)
         self.assertIn(f'action="/drafts/{self.draft.pk}/items/new/"', h)
         self.assertEqual(self.draft.items.count(), 0)  # 묻기 전에는 새로 만들지 않음

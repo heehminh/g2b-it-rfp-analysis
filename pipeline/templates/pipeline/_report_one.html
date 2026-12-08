@@ -1,0 +1,73 @@
+{# 한 장 요약: 머리띠 · 핵심 숫자 · 키워드 비중 막대 · 주시 단어 · 새로 나온/사라진 말. 값은 report.overview() #}
+<section class="rp-one" aria-labelledby="rp-one-t">
+  <div class="rp-hero">
+    <span class="rp-pill">{{ report.month|slice:":4" }}년 {{ report.month|slice:"5:"|add:0 }}월</span>
+    <h2 id="rp-one-t">요구사항 키워드 변화 요약</h2>
+    <p>제안요청서 작성자가 내 RFP에 넣고 뺄 말을 한눈에 · 구축·고도화 사업 기준</p>
+  </div>
+
+  <div class="rp-kpis">
+    <div class="rp-kpi"><span class="rp-kpi-l">비교한 사업 (최근 {{ one.months }}개월)</span>
+      <b class="rp-kpi-v">{{ one.projects|floatformat:"0g" }}<small>개</small></b>
+      {% if one.projects_pct is not None %}<span class="rp-chip {% if one.projects_pct < 0 %}down{% endif %}">{% if one.projects_pct >= 0 %}▲{% else %}▼{% endif %} {{ one.projects_pct|cut:"-" }}%</span>{% endif %}</div>
+    <div class="rp-kpi"><span class="rp-kpi-l">분석한 요구사항</span>
+      <b class="rp-kpi-v">{{ one.req_count|floatformat:"0g" }}<small>건</small></b>
+      {% if one.req_pct is not None %}<span class="rp-chip {% if one.req_pct < 0 %}down{% endif %}">{% if one.req_pct >= 0 %}▲{% else %}▼{% endif %} {{ one.req_pct|cut:"-" }}%</span>{% endif %}</div>
+  </div>
+  <p class="rp-note">증감률은 바로 앞 {{ one.months }}개월 구간 대비입니다.</p>
+
+  {% if one.fields %}
+  <div class="rp-side">
+    <div class="rp-tab" aria-hidden="true">분야별</div>
+    <div class="rp-side-body">
+      <div class="rp-donut-wrap">
+        <div class="rp-donut" style="background:{{ one.donut }}" role="img" aria-label="분야별 사업 비중 도넛 차트. 아래 목록과 같은 내용입니다."><span>사업<br><b>{{ one.fields_total|floatformat:"0g" }}</b></span></div>
+      </div>
+      <ul class="rp-fcards">
+        {% for f in one.fields %}<li class="rp-fcard{% if f.draft %} draft{% endif %}">
+          <span class="rp-dot" style="background:{{ f.color }}"></span>
+          <span class="rp-fname">{{ f.field }}{% if f.draft %}<small>초안 작성</small>{% endif %}</span>
+          <b class="rp-fnum">{{ f.cur|floatformat:"0g" }}<small>개 · {{ f.share }}%</small></b>
+          <span class="rp-farrow {% if f.diff > 0 %}up{% elif f.diff < 0 %}down{% endif %}">{% if f.diff > 0 %}▲ {{ f.diff }}{% elif f.diff < 0 %}▼ {{ f.diff|cut:"-" }}{% else %}= 0{% endif %}</span>
+        </li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+  <p class="rp-note">요구사항을 읽은 사업 전체를 분야별로 센 것이라 위 비교 사업 수와 조금 다를 수 있습니다. 분야는 사업명으로 분류한 주 분야입니다. ▲▼는 바로 앞 {{ one.months }}개월 구간과 비교한 사업 수 증감입니다.</p>
+  {% endif %}
+
+  <div class="rp-blk">
+    <h3 class="rp-h">키워드 비중 변화</h3>
+    <div class="rp-say">{% for line in one.lines %}<p>{{ line }}</p>{% endfor %}</div>
+  </div>
+  <div class="rp-diverge" role="img" aria-label="키워드별 이전 구간과 최근 구간의 사업 비중 비교 막대 그래프">
+    <div class="rp-dv-top"><span class="rp-lg prev">이전 {{ one.months }}개월</span><span class="rp-lg cur">최근 {{ one.months }}개월</span><span class="muted">(사업 중 그 말이 나온 비중, %)</span></div>
+    <p class="rp-dv-group">늘었거나 새로 나온 말</p>
+    {% for r in one.rising %}<div class="rp-dv-row"><span class="rp-dv-k">{{ r.k }}</span>
+      <span class="rp-dv-l"><i class="prev" style="width:{{ r.w_prev }}%"></i><em>{{ r.share_prev }}</em></span>
+      <span class="rp-dv-r"><i class="cur" style="width:{{ r.w_cur }}%"></i><em>{{ r.share_cur }}</em></span></div>
+    {% empty %}<p class="muted">늘어난 말이 없습니다.</p>{% endfor %}
+    <p class="rp-dv-group">줄어든 말</p>
+    {% for r in one.falling %}<div class="rp-dv-row"><span class="rp-dv-k">{{ r.k }}</span>
+      <span class="rp-dv-l"><i class="prev" style="width:{{ r.w_prev }}%"></i><em>{{ r.share_prev }}</em></span>
+      <span class="rp-dv-r"><i class="cur" style="width:{{ r.w_cur }}%"></i><em>{{ r.share_cur }}</em></span></div>
+    {% empty %}<p class="muted">줄어든 말이 없습니다.</p>{% endfor %}
+  </div>
+
+  {% if one.watch %}
+  <div class="rp-blk"><h3 class="rp-h">주시 기술 용어</h3>
+    <div class="rp-say"><p>IT 용어 사전(IT 뉴스에서 자주 나오는 RAG·피지컬 AI 같은 기술 용어)의 말이 몇 개 사업의 요구사항에 나왔는지입니다. 1개 사업에만 나와도 보여 줍니다.</p></div></div>
+  <div class="rp-cards">
+    {% for r in one.watch %}<div class="rp-card"><b>{{ r.k }}</b><span class="rp-card-v">{{ r.cur|floatformat:"0g" }}<small>개 사업</small></span>
+      <span class="rp-card-d {% if r.cur > r.prev %}up{% elif r.cur < r.prev %}down{% endif %}">이전 {{ r.prev|floatformat:"0g" }}개 → {% if r.cur > r.prev %}▲{% elif r.cur < r.prev %}▼{% else %}={% endif %}</span></div>{% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="rp-blk"><h3 class="rp-h">새로 나온 말 · 사라진 말</h3>
+    <div class="rp-say"><p>새로 나온 말은 내 RFP에 넣을지, 사라진 말은 내 RFP에 아직 있다면 갱신·삭제할지 검토하세요.</p></div></div>
+  <div class="rp-two-col">
+    <div><p class="rp-dv-group">새로 나온 말</p><p class="rp-chips">{% for r in one.new %}<span>{{ r.k }} <small>{{ r.cur|floatformat:"0g" }}</small></span>{% empty %}<span class="muted">없음</span>{% endfor %}</p></div>
+    <div><p class="rp-dv-group">사라진 말</p><p class="rp-chips gone">{% for r in one.gone %}<span>{{ r.k }} <small>{{ r.prev|floatformat:"0g" }}</small></span>{% empty %}<span class="muted">없음</span>{% endfor %}</p></div>
+  </div>
+  <p class="rp-note">칩 옆 숫자는 그 말이 나온 사업 수(새로 나온 말은 최근, 사라진 말은 이전 구간)입니다. 자세한 근거와 실제 요구사항 예시는 아래 상세를 보세요.</p>
+</section>

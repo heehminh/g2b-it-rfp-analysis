@@ -1,4 +1,4 @@
-"""회원 관리(관리자 전용): 가입 승인·거절, 회원 조회"""
+"""회원 관리(관리자 전용): 가입 승인·반려, 회원 조회"""
 from django.contrib.auth.models import User
 from django.test import Client, TestCase
 from django.utils import timezone
@@ -72,7 +72,7 @@ class ApprovalTests(MemberBase):
 
     def test_reject_deletes_pending_user(self):
         r = self.approve(self.p2, "reject")
-        self.assertContains(r, "newbie2님의 가입 신청을 거절하고 지웠습니다")
+        self.assertContains(r, "newbie2님의 가입 신청을 반려하고 삭제했습니다")
         self.assertFalse(User.objects.filter(username="newbie2").exists())
         User.objects.create_user("newbie2", password="x", is_active=False)  # 같은 사번으로 다시 신청 가능
 

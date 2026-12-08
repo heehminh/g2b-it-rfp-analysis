@@ -1,17 +1,17 @@
 {% extends "pipeline/base.html" %}
 {% load ui %}
-{% block title %}같이 쓰기 설정{% endblock %}
+{% block title %}공동 작성 설정{% endblock %}
 {% block content %}
-<h1>같이 쓰기 설정 <span class="muted">· {{ draft.title }}</span></h1>
+<h1>공동 작성 설정 <span class="muted">· {{ draft.title }}</span></h1>
 <p class="muted"><a href="{% url 'pipeline:draft_detail' draft.pk %}">← 초안으로</a></p>
 
 <div class="page">
-<p>작성자를 포함해 최대 <b>{{ max_people }}명</b>까지 같이 쓸 수 있습니다. 남은 자리 <b>{{ seats_left }}</b>개.</p>
+<p>작성자를 포함해 최대 <b>{{ max_people }}명</b>까지 공동으로 작성할 수 있습니다. 남은 자리 <b>{{ seats_left }}</b>개.</p>
 <p class="muted"><b>편집자</b>: 요구사항을 추가·수정·삭제하고 초안 정보를 고칠 수 있습니다. <b>보기 전용</b>: 보고 내려받기만 할 수 있습니다. 같은 요구사항을 두 사람이 동시에 고치면 나중에 저장하는 사람에게 충돌 확인 화면이 나옵니다.</p>
 
 <table>
 <tr><th>이름</th><th>부서</th><th>사번</th><th>권한</th><th>변경</th></tr>
-<tr><td>{{ draft.owner.first_name|default:"-" }}</td><td>{{ draft.owner.profile.department|default:"-" }}</td><td>{{ draft.owner.get_username }}</td><td>작성자</td><td class="muted">바꿀 수 없음</td></tr>
+<tr><td>{{ draft.owner.first_name|default:"-" }}</td><td>{{ draft.owner.profile.department|default:"-" }}</td><td>{{ draft.owner.get_username }}</td><td>작성자</td><td class="muted">변경할 수 없음</td></tr>
 {% for m in members %}<tr>
   <td>{{ m.user.first_name|default:"-" }}</td>
   <td>{{ m.user.profile.department|default:"-" }}</td>
@@ -21,8 +21,8 @@
     <form method="post" class="share-row">{% csrf_token %}
       <input type="hidden" name="member" value="{{ m.pk }}">
       <select name="role" aria-label="{{ m.user.get_username }}님의 권한">{% for v, label in roles %}<option value="{{ v }}"{% if v == m.role %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-      <button type="submit" name="action" value="role" class="light small">권한 바꾸기</button>
-      <button type="submit" name="action" value="remove" class="danger small" onclick="return confirm('{{ m.user.get_username }}님을 뺄까요?')">빼기</button>
+      <button type="submit" name="action" value="role" class="light small">권한 변경</button>
+      <button type="submit" name="action" value="remove" class="danger small" onclick="return confirm('{{ m.user.get_username }}님의 공유를 해제할까요?')">공유 해제</button>
     </form>
   </td>
 </tr>{% endfor %}
@@ -36,6 +36,6 @@
   <button type="submit" name="action" value="add">추가</button>
 </form>
 <p class="muted">관리자가 가입을 승인한 계정만 추가할 수 있습니다.</p>
-{% else %}<p class="muted">자리가 모두 찼습니다. 다른 사람을 추가하려면 먼저 한 명을 빼 주세요.</p>{% endif %}
+{% else %}<p class="muted">자리가 모두 찼습니다. 다른 사람을 추가하려면 먼저 한 명의 공유를 해제해 주세요.</p>{% endif %}
 </div>
 {% endblock %}

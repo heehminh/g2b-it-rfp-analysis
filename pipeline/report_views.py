@@ -1,0 +1,52 @@
+"""월간 동향 리포트 화면 (로그인한 직원 모두 볼 수 있고, 생성 버튼도 누를 수 있다)"""
+import re
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.views.decorators.http import require_POST
+
+from . import report
+from .models import Report
+
+MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+KW_LABELS = [("watch", "주시 단어 — 업계에서 뜨는 기술 용어", "IT 용어 사전(IT 뉴스에서 뽑은 핫 용어, 관리 화면에서 편집)에 올린 말. 요구사항 명칭·정의·세부내용에서 찾고 1개 사업에만 나와도 보여 줌"),
+             ("new", "새로 나온 말 — 내 RFP에 넣을지 검토", "이전 구간에는 없었는데 최근 구간에 등장"),
+             ("up", "늘어난 말 — 점점 표준이 되는 요구", "비중이 올라감"),
+             ("steady", "늘 쓰는 말 — 변화 목록에서 뺀 흔한 말", "이전·최근 모두 흔하거나 등록부에 올린 말"),
+             ("down", "줄어든 말 — 낡았을 수 있음", "비중이 내려감"),
+             ("gone", "사라진 말 — 내 RFP에 있으면 갱신·삭제 검토", "이전에만 있었음")]
+
+
+def _groups(k, keys=None):
+    return [(label, k[key], hint) for key, label, hint in KW_LABELS if not keys or key in keys]
+
+
+@login_required
+def report_view(request):
+    months = list(Report.objects.values_list("month", flat=True))
+    month = request.GET.get("month", "")
+    obj = Report.objects.filter(month=month).first() if MONTH.match(month) else (
+        Report.objects.first())
+    ctx = {"months": months, "report": obj, "default_month": report.previous_month()}
+    if obj:
+        d = obj.data
+        ctx.update(
+            d=d, one=report.overview(d["keywords"], d.get("fields")) if d["keywords"].get("enough") else None, kw_groups=_groups(d["keywords"], ("watch", "new", "up", "down", "gone")), all_groups=_groups(d["keywords_all"], ("new", "up", "down")), common_groups=_groups(d["keywords"], ("steady",)),
+        )
+    return render(request, "pipeline/report.html", ctx)
+
+
+@login_required
+@require_POST
+def report_generate(request):
+    month = request.POST.get("month", "")
+    if not MONTH.match(month):
+        messages.error(request, "대상 월을 YYYY-MM 으로 골라 주세요.")
+        return redirect("pipeline:report")
+    obj = report.generate(month, user=request.user)
+    messages.success(request, f"{month} 리포트를 새로 만들었습니다.")
+    return redirect(reverse("pipeline:report") + f"?month={obj.month}")

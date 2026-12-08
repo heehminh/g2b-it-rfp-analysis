@@ -78,8 +78,8 @@ def save(rows) -> tuple[int, int]:
     return new, upd
 
 
-def compiled_active():
-    """제외하지 않은 핫 용어 → compile_terms 입력. 기본 사전에 있는 용어는 그 별칭도 함께 찾음"""
+def active_terms() -> list[tuple]:
+    """제외하지 않은 핫 용어 → [(용어, [별칭들], 분류)]. 기본 사전에 있는 용어는 그 별칭도 함께 찾음"""
     from .models import HotTerm
     known = {_key(t): (a, c) for t, a, c in glossary.load_terms()}
     terms = []
@@ -87,7 +87,11 @@ def compiled_active():
         al = [a.strip() for a in h.aliases.split("|") if a.strip()]
         al += known.get(_key(h.name), ([], ""))[0] + [h.name]
         terms.append((h.name, list(dict.fromkeys(al)), "핫 용어"))
-    return glossary.compile_terms(terms)
+    return terms
+
+
+def compiled_active():
+    return glossary.compile_terms(active_terms())
 
 
 def find_in_rfps(compiled=None, context: int = 40) -> list[dict]:

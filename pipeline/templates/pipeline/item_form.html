@@ -18,7 +18,7 @@
 </div>
 {% elif deleted %}
 <div class="conflict" role="alert">
-  <p>다른 사람이 이 요구사항을 지웠습니다. 입력하신 내용은 아래 칸에 그대로 남아 있습니다. 저장하면 <b>새 요구사항으로</b> 추가됩니다.</p>
+  <p>다른 사람이 이 요구사항을 삭제했습니다. 입력하신 내용은 아래 칸에 그대로 남아 있습니다. 저장하면 <b>새 요구사항으로</b> 추가됩니다.</p>
 </div>
 {% endif %}
 <form method="post"{% if deleted %} action="{% url 'pipeline:item_new' draft.pk %}"{% endif %} data-autofill-url="{% url 'pipeline:autofill' draft.pk %}">{% csrf_token %}
@@ -53,7 +53,7 @@
   <p style="margin-top:14px">
     <button type="submit" name="continue" value="1">저장하고 계속 고치기</button>
     <button type="submit" class="light">저장하고 목록으로</button>
-    <a href="{% url 'pipeline:draft_detail' draft.pk %}">취소</a>
+    <a class="btn light" href="{% url 'pipeline:draft_detail' draft.pk %}">취소</a>
   </p>
 </form>
 <script src="{% static 'pipeline/autofill.js' %}"></script>

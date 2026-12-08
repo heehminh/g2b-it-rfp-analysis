@@ -19,7 +19,7 @@
   </select>
   <button type="submit">찾기</button>
 </form>
-{% include "pipeline/_pager.html" %}
+{% include "pipeline/_pager.html" with part="top" %}
 <div class="table-scroll" tabindex="0" role="region" aria-label="실행 기록 표">
 <table><tr><th>시작</th><th>작업</th><th>출처</th><th>구간</th><th>결과</th><th>건수</th><th>메시지</th></tr>
 {% for r in page %}<tr>
@@ -31,5 +31,5 @@
 {% empty %}<tr><td colspan="7" class="muted">기록이 없습니다.</td></tr>{% endfor %}
 </table>
 </div>
-{% include "pipeline/_pager.html" %}
+{% include "pipeline/_pager.html" with part="bottom" %}
 {% endblock %}

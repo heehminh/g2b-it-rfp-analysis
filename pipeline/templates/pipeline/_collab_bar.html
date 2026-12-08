@@ -1,4 +1,4 @@
-{# 같이 쓰기 표시줄: 누가 지금 보고 있는지, 다른 사람이 바꿨는지 (collab.js 가 채움). 혼자 쓰는 초안이면 숨김 #}
+{# 공동 작성 표시줄: 누가 지금 보고 있는지, 다른 사람이 바꿨는지 (collab.js 가 채움). 혼자 쓰는 초안이면 숨김 #}
 {% load static %}
 <div id="collab" class="collab-bar"{% if not shared %} hidden{% endif %}
      data-url="{% url 'pipeline:draft_live' draft.pk %}" data-sig="{{ sig }}" data-role="{{ role }}"

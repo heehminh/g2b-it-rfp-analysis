@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import staff, views
+from . import report_views, staff, views
 
 app_name = "pipeline"
 
@@ -9,6 +9,8 @@ urlpatterns = [
     path("tour/", views.tour, name="tour"),
     path("search/", views.search, name="search"),
     path("search/suggest/", views.search_suggest, name="search_suggest"),
+    path("report/", report_views.report_view, name="report"),
+    path("report/generate/", report_views.report_generate, name="report_generate"),
     path("projects/", views.project_list, name="project_list"),
     path("projects/<int:pk>/", views.project_detail, name="project_detail"),
     path("documents/<int:pk>/", views.document_text, name="document_text"),

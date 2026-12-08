@@ -8,7 +8,7 @@
   <input type="search" name="q" value="{{ q }}" aria-label="태그 이름·요구사항 명칭" placeholder="태그 이름·요구사항 명칭">
   <select name="reviewed" aria-label="검수 여부">
     <option value="">검수 여부 전체</option>
-    <option value="no"{% if reviewed == "no" %} selected{% endif %}>검수 전 ({{ unreviewed }})</option>
+    <option value="no"{% if reviewed == "no" %} selected{% endif %}>검수 전 ({{ unreviewed|floatformat:"0g" }})</option>
     <option value="yes"{% if reviewed == "yes" %} selected{% endif %}>검수 완료</option>
   </select>
   <select name="method" aria-label="방식">
@@ -21,7 +21,7 @@
   </select>
   <button type="submit">찾기</button>
 </form>
-{% include "pipeline/_pager.html" %}
+{% include "pipeline/_pager.html" with part="top" %}
 <div class="table-scroll" tabindex="0" role="region" aria-label="기능 태그 표">
 <table><tr><th>요구사항</th><th>태그 이름</th><th>방식</th><th>규칙 버전</th><th>검수 완료</th><th>저장</th></tr>
 {% for t in page %}<tr>
@@ -48,5 +48,5 @@
   <button type="submit" class="light">이 쪽의 태그를 모두 검수 완료로 표시</button>
 </form>
 {% endif %}
-{% include "pipeline/_pager.html" %}
+{% include "pipeline/_pager.html" with part="bottom" %}
 {% endblock %}

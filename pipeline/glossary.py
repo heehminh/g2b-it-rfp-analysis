@@ -40,7 +40,8 @@ CSV_PATH = Path("99_참고자료") / "IT용어사전.csv"
 def load_terms(base_dir=None):
     """BUILTIN + 사용자 CSV → [(용어, [별칭], 분류)]"""
     terms = {t: (list(a), c) for t, a, c in BUILTIN}
-    path = Path(base_dir or ".") / CSV_PATH
+    from django.conf import settings
+    path = Path(base_dir or settings.BASE_DIR) / CSV_PATH
     if path.exists():
         with open(path, encoding="utf-8-sig", newline="") as f:
             for row in csv.reader(f):

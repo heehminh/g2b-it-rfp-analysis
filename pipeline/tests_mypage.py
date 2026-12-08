@@ -54,7 +54,7 @@ class MyPageTests(StaffMixin, TestCase):
     def test_change_password_keeps_login(self):
         r = self.client.post("/me/password/", {"old_password": "pw-test-only", "new_password1": "새-비밀번호-48271",
                                                "new_password2": "새-비밀번호-48271"}, follow=True)
-        self.assertContains(r, "비밀번호를 바꿨습니다")
+        self.assertContains(r, "비밀번호를 변경했습니다")
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("새-비밀번호-48271"))
         self.assertEqual(self.client.get("/me/").status_code, 200)  # 로그아웃되지 않음

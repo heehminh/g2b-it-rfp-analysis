@@ -12,6 +12,6 @@
 </form>
 <p class="muted links">계정이 없으신가요?</p>
 <a class="btn light" href="{% url 'signup' %}">가입 신청</a>
-<a class="btn light" href="{% url 'pipeline:tour' %}">로그인 없이 둘러보기</a>
+<p class="auth-tour"><a href="{% url 'pipeline:tour' %}">로그인 없이 둘러보기</a></p>
 </div>
 {% endblock %}

@@ -168,10 +168,15 @@ SUPPORTED = {".hwp", ".hwpx", ".pdf"}
 def extract_file(path: Path) -> str | None:
     """지원 형식이면 텍스트, 아니면 None"""
     ext = path.suffix.lower()
-    if ext == ".hwp":
-        return hwp_to_text(path)
-    if ext == ".hwpx":
-        return hwpx_to_text(path)
+    if ext in (".hwp", ".hwpx"):
+        # 확장자가 실제 형식과 다른 파일이 있어(.hwpx인데 구형 HWP 등) 앞부분 내용으로 판별
+        with open(path, "rb") as f:
+            magic = f.read(4)
+        if magic[:2] == b"PK":                       # zip -> HWPX
+            return hwpx_to_text(path)
+        if magic == bytes([0xD0, 0xCF, 0x11, 0xE0]):  # OLE -> 구형 HWP
+            return hwp_to_text(path)
+        return hwp_to_text(path) if ext == ".hwp" else hwpx_to_text(path)
     if ext == ".pdf":
         return pdf_to_text(path)
     return None

@@ -18,7 +18,7 @@
   {% if page.per %}<input type="hidden" name="per" value="{{ page.per }}">{% endif %}
   <button type="submit">검색</button>
 </form>
-<p class="muted">요구사항: 다른 기관 제안요청서에서 뽑은 요구사항 표 · 원문: 요구사항 표가 없는 제안요청서·과업지시서까지 본문 전체</p>
+<p class="muted">요구사항: 다른 기관 제안요청서에서 추출한 요구사항 표 · 원문: 요구사항 표가 없는 제안요청서·과업지시서까지 본문 전체</p>
 
 <script>
 (function () {
@@ -47,12 +47,12 @@
 </script>
 
 {% if page %}
-{% include "pipeline/_pager.html" %}
+{% include "pipeline/_pager.html" with part="top" %}
 {% if view == "text" %}
 <div class="table-scroll" tabindex="0" role="region" aria-label="검색 결과 표"><table class="list"><tr>{% sort_th "project" "사업 / 문서" %}<th>내용</th><th class="num">횟수</th>{% sort_th "posted" "게시일" True %}</tr>
 {% for d in page %}<tr>
   <td style="width:32%"><a href="{% url 'pipeline:project_detail' d.notice.project_id %}">{{ d.notice.project.name }}</a>
-      <div class="muted">{{ d.notice.posted|date:"Y-m-d" }} · <a href="{% url 'pipeline:document_text' d.pk %}?q={{ q|urlencode }}">{{ d.file_name }}</a></div></td>
+      <div class="muted">{{ d.notice.posted|date:"Y-m-d" }} · <a href="{% url 'pipeline:document_text' d.pk %}?q={{ q|urlencode }}">{{ d.file_name }}</a>{% if d.notice.detail_url %} · <a href="{{ d.notice.detail_url }}" target="_blank" rel="noopener">원문 공고</a>{% endif %}</div></td>
   <td>{{ d.snip }}</td><td class="num">{{ d.hits }}</td><td class="id">{{ d.notice.posted|date:"Y-m-d" }}</td></tr>
 {% endfor %}</table></div>
 {% else %}
@@ -61,11 +61,11 @@
   <td class="id">{{ r.req_id }}</td>
   <td style="width:24%"><b>{{ r.name_h }}</b><div class="muted">{{ r.def_h }}</div></td>
   <td>{{ r.snip }}</td>
-  <td style="width:22%"><a href="{% url 'pipeline:project_detail' r.project_id %}#req-{{ r.pk }}">{{ r.project.name }}</a></td>
+  <td style="width:22%"><a href="{% url 'pipeline:project_detail' r.project_id %}#req-{{ r.pk }}">{{ r.project.name }}</a>{% if r.document.notice.detail_url %}<div class="muted"><a href="{{ r.document.notice.detail_url }}" target="_blank" rel="noopener">원문 공고</a></div>{% endif %}</td>
   <td class="id">{{ r.project.first_seen|date:"Y-m-d" }}</td></tr>
 {% endfor %}</table></div>
 {% endif %}
-{% include "pipeline/_pager.html" %}
+{% include "pipeline/_pager.html" with part="bottom" %}
 {% if not page.paginator.count %}<p>결과가 없습니다.</p>{% endif %}
 {% elif q %}<p>결과가 없습니다.</p>{% endif %}
 {% endblock %}

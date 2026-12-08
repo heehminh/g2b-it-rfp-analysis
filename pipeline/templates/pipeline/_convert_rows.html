@@ -1,9 +1,9 @@
 <table class="convert">
-  <tr><th style="width:24%">쓴 말</th><th style="width:30%">바꾼 문장</th><th>참고 제안요청서의 비슷한 문장</th></tr>
+  <tr><th style="width:24%">쓴 말</th><th style="width:30%">변환한 문장</th><th>참고 제안요청서의 비슷한 문장</th></tr>
   {% for r in rows %}
   <tr>
     <td>{{ r.original }}</td>
-    <td>{% if r.ok %}{{ r.sentence }}{% else %}<span class="warn">규칙으로 바꾸지 못함 — 오른쪽 문장을 참고해 직접 고쳐 주세요</span>{% endif %}</td>
+    <td>{% if r.ok %}{{ r.sentence }}{% else %}<span class="warn">규칙으로 변환하지 못함 — 오른쪽 문장을 참고해 직접 고쳐 주세요</span>{% endif %}</td>
     <td>{% for s in r.similar %}
       <div class="similar"><button type="button" class="light small" data-use="{{ s.sentence }}" data-row="{{ forloop.parentloop.counter0 }}" data-target="{{ target }}" data-bullet="{{ profile.bullet }}">쓰기</button>
         {{ s.sentence }} <span class="muted">{{ s.req_id }} · {{ s.title|truncatechars:24 }}</span></div>

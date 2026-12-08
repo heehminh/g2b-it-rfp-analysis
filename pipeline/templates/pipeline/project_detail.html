@@ -2,7 +2,7 @@
 {% block title %}{{ p.name }}{% endblock %}
 {% block content %}
 <h1>{{ p.name }}</h1>
-<p class="muted">{{ p.demand_org|default:p.org }} · 최초 확인일 {{ p.first_seen|date:"Y-m-d" }} · 금액 {{ p.amount|default_if_none:"-" }}원</p>
+<p class="muted">{{ p.demand_org|default:p.org }} · 최초 확인일 {{ p.first_seen|date:"Y-m-d" }} · 금액 {{ p.amount|default_if_none:"-" }}원{% if notice_url %} · <a href="{{ notice_url }}" target="_blank" rel="noopener">원문 공고 보기</a>{% endif %}</p>
 
 {% if user.is_staff %}<p><a class="btn light" href="{% url 'pipeline:project_edit' p.pk %}">사업 정보 수정</a></p>{% endif %}
 
@@ -18,7 +18,7 @@
   {% endfor %}</td></tr>
 {% endfor %}</table>
 
-<h2>요구사항 {{ reqs|length }}개
+<h2>요구사항 {{ reqs|length|floatformat:"0g" }}개
   {% if reqs %}<button type="button" class="light small" id="open-all" data-open="0">모두 펼치기</button>{% endif %}</h2>
 {% if reqs %}
 <table class="req-list">
@@ -27,7 +27,7 @@
   {% for r in reqs %}
   <tr id="req-{{ r.pk }}">
     <td class="id">{{ r.req_id }}</td><td>{{ r.name }}</td><td>{{ r.definition }}</td>
-    <td><button type="button" class="light small req-toggle" data-target="req-{{ r.pk }}-form" aria-expanded="false">{{ r.blocks|length }}개 항목 보기</button></td>
+    <td><button type="button" class="light small req-toggle" data-target="req-{{ r.pk }}-form" aria-expanded="false">{{ r.blocks|length|floatformat:"0g" }}개 항목 보기</button></td>
   </tr>
   <tr id="req-{{ r.pk }}-form" class="req-form" hidden><td colspan="4">
     <table class="rfp-table">
@@ -38,7 +38,7 @@
       <tr><td class="label">세부 내용</td><td class="detail-lines">{% for kind, text in r.lines %}<div class="{{ kind }}">{{ text }}</div>{% empty %}-{% endfor %}</td></tr>
       <tr><td class="label">산출정보</td><td colspan="2">{{ r.output|default:"-" }}</td></tr>
     </table>
-    <div class="muted"><a href="{% url 'pipeline:document_text' r.document_id %}?q={{ r.req_id|urlencode }}">제안요청서 원문에서 보기</a>{% if user.is_staff %} · <a href="{% url 'pipeline:requirement_edit' r.pk %}">수정·삭제</a>{% endif %}</div>
+    <div class="muted"><a href="{% url 'pipeline:document_text' r.document_id %}?q={{ r.req_id|urlencode }}">제안요청서 원문에서 보기</a>{% if r.notice_url %} · <a href="{{ r.notice_url }}" target="_blank" rel="noopener">원문 공고</a>{% endif %}{% if user.is_staff %} · <a href="{% url 'pipeline:requirement_edit' r.pk %}">수정·삭제</a>{% endif %}</div>
   </td></tr>
   {% endfor %}
 </table>

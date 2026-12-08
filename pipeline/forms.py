@@ -119,13 +119,13 @@ class DraftItemForm(forms.ModelForm):
                   "constraints", "detail", "output"]
         widgets = {
             "problem": forms.Textarea(attrs={"rows": 2}),
-            "actions": forms.Textarea(attrs={"rows": 5, "placeholder": "결재 올리면 폰으로 알림 가게 해줘\n첨부파일 미리보기 가능 (20MB 이하)\n승인·반려 처리"}),
+            "actions": forms.Textarea(attrs={"rows": 5, "placeholder": "결재가 올라오면 모바일로 알림이 가게 해 주세요\n첨부파일 미리보기 가능 (20MB 이하)\n승인·반려 처리"}),
             "constraints": forms.Textarea(attrs={"rows": 2, "placeholder": "iOS·Android 지원"}),
             "integrations": forms.TextInput(attrs={"placeholder": "그룹웨어 전자결재, SSO"}),
             "detail": forms.Textarea(attrs={"rows": 6}),
         }
         labels = {"detail": "세부내용 (최종, 비워 두면 자동으로 채움)"}
-        help_texts = {"actions": "한 줄에 하나씩. 짧은 구절('OCR 지원')이나 평소 말투('엑셀로 뽑을 수 있게 해줘') 모두 됩니다"}
+        help_texts = {"actions": "한 줄에 하나씩. 짧은 구절('OCR 지원')이나 평소 말투('엑셀로 내려받을 수 있게 해 주세요') 모두 됩니다"}
 
     category = forms.ChoiceField(label="분류", choices=ReqCategory.choices)
 
@@ -164,7 +164,7 @@ class ProfileForm(DepartmentMixin, forms.ModelForm):
         model = User
         fields = ("first_name", "email")
         labels = {"first_name": "이름", "email": "이메일"}
-        help_texts = {"first_name": "관리자와 같이 쓰는 사람이 나를 알아볼 수 있게 적어 주세요", "email": "선택 사항입니다"}
+        help_texts = {"first_name": "관리자와 함께 사용하는 사람이 나를 알아볼 수 있게 적어 주세요", "email": "선택 사항입니다"}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -183,7 +183,7 @@ class MemberEditForm(DepartmentMixin, forms.ModelForm):
         model = User
         fields = ("username", "first_name", "email")
         labels = {"username": "사번", "first_name": "이름", "email": "이메일"}
-        help_texts = {"username": "숫자 6자리. 로그인할 때 쓰는 사번이고, 바꾸면 그 사람은 새 사번으로 로그인해야 합니다",
+        help_texts = {"username": "숫자 6자리. 로그인할 때 쓰는 사번이고, 변경하면 그 사람은 새 사번으로 로그인해야 합니다",
                       "email": "선택 사항입니다"}
 
     def __init__(self, *args, **kwargs):

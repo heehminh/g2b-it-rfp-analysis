@@ -7,12 +7,12 @@
 <form method="post" style="max-width:720px">{% csrf_token %}
   {{ form.non_field_errors }}
   {% for f in form %}{% include "pipeline/_field.html" with f=f %}{% endfor %}
-  <button type="submit">저장</button> <a href="{{ back_url }}">취소</a>
+  <button type="submit">저장</button> <a class="btn light" href="{{ back_url }}">취소</a>
 </form>
 {% if delete_url %}
-<h2>지우기</h2>
+<h2>삭제</h2>
 <form method="post" action="{{ delete_url }}" onsubmit="return confirm('{{ delete_confirm|escapejs }}')">{% csrf_token %}
-  <button type="submit" class="danger">이 요구사항 지우기</button>
+  <button type="submit" class="danger">이 요구사항 삭제</button>
 </form>
 {% endif %}
 {% endblock %}

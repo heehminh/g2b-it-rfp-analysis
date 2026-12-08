@@ -57,6 +57,31 @@ class ReqParseTests(TestCase):
         self.assertEqual(rows[0]["세부항목수"], 2)
 
 
+class ReqParseLayoutDTests(TestCase):
+    """붙여 쓴 라벨(요구사항고유번호·요구사항명)과 중간 코드가 있는 번호 (SFR-MIS-001, SFR-기술서비스-001)"""
+    TEXT = chr(10).join([
+        "❍ 시스템 장비구성 요구사항(ECR)",
+        "│ 요구사항고유번호 │ ECR-001 │ 요구사항명 │ 인프라 구성 │ 분류 │ 시스템 장비구성 요구사항 요구사항 │ 응락수준 │ 필수 │ "
+        "요구사항 상세설명 │ 정의 │ 환경 구성 │ 세부내용 │ ◦ 운영 서버 이관 - 기관과 협의",
+        "❍ 기능 요구사항(SFR)",
+        "│ 요구사항고유번호 │ SFR-MIS-001 │ 요구사항명 │ 급여관리 │ 분류 │ 기능 요구사항 │ 응락수준 │ 필수 │ "
+        "요구사항 상세설명 │ 정의 │ 급여일할계산 │ 세부내용 │ ◦ 일할 계산 - 중도 퇴사자 ◦ 통계 화면 - 월별",
+        "│ 요구사항고유번호 │ SFR-기술서비스-012 │ 요구사항명 │ 인력 지원 │ 분류 │ 기능 요구사항 │ 정의 │ 상주 인력 │ 세부내용 │ ◦ 상주",
+    ]) + chr(10)
+
+    def test_layout_d_rows_ids_and_category(self):
+        rows = reqparse.parse(self.TEXT)
+        self.assertEqual([r["요구사항ID"] for r in rows], ["ECR-001", "SFR-MIS-001", "SFR-기술서비스-012"])
+        self.assertEqual(rows[1]["명칭"], "급여관리")
+        self.assertEqual(rows[1]["분류"], "기능 요구사항")
+        self.assertEqual(rows[1]["정의"], "급여일할계산")
+        self.assertEqual(rows[1]["세부항목수"], 2)
+
+    def test_older_layouts_unchanged_by_new_id_rule(self):
+        self.assertEqual([r["요구사항ID"] for r in reqparse.parse(LAYOUT_A)], ["SFR-001", "SFR-002"])
+        self.assertEqual(reqparse.parse(LAYOUT_B)[0]["요구사항ID"], "MAR-001")
+
+
 class GroupingTests(TestCase):
     def test_renotice_same_key(self):
         a = store.project_key("한국철도공사", "ERP 시스템 통합운영 컨설팅 용역(긴급)")
@@ -575,3 +600,89 @@ class ProjectPageTests(StyleDocMixin, TestCase):
         self.assertContains(r, '<div class="sub">- 결재선을 지정할 수 있도록 개선하여야 함</div>')
         self.assertContains(r, "2개 항목 보기")
 
+
+
+class ExtractSniffAndLayoutTests(TestCase):
+    def test_hwpx_extension_with_ole_content_goes_to_hwp_reader(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from .docs import extract
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "제안요청서.hwpx"
+            f.write_bytes(bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"x" * 20)
+            with mock.patch.object(extract, "hwp_to_text", return_value="HWP") as hwp, \
+                    mock.patch.object(extract, "hwpx_to_text", return_value="HWPX"):
+                self.assertEqual(extract.extract_file(f), "HWP")
+                hwp.assert_called_once()
+
+    def test_stray_mention_does_not_force_layout_a(self):
+        from .docs import reqparse
+        nl = chr(10)
+        rows = nl.join(
+            f"│ 요구사항 고유번호 │ MAR-{i:03d} │ 요구사항 명칭 │ 항목{i} │ 분류 │ 유지관리 │ 세부 내용 │ ① 내용{i}"
+            for i in range(1, 4))
+        text = "│ 요구사항 분류 │ 안내" + nl + rows
+        self.assertEqual([r["요구사항ID"] for r in reqparse.parse(text)], ["MAR-001", "MAR-002", "MAR-003"])
+
+
+class StaffingBizTypeTests(TestCase):
+    def test_staffing_titles_are_their_own_biz_type(self):
+        from .classify import classify_biz_type
+        for t in ("한전 ERP 구매자재 및 EDI 유지운영 인력지원", "(전문인력 상주) 2027년 전산장비 유지관리 용역"):
+            self.assertEqual(classify_biz_type(t), "인력지원", t)
+        self.assertEqual(classify_biz_type("통합정보시스템 유지관리 용역"), "유지보수·운영")
+
+
+class ReqParseIdFirstLayoutTests(TestCase):
+    """번호 칸이 행 맨 앞이고 '요구사항 분류'가 그 뒤에 오는 양식, 라벨·번호 표기 변형"""
+
+    def rows(self, label, ids):
+        return chr(10).join(
+            f"│ {label} │ {i} │ 요구사항 명칭 │ 항목{n} │ 요구사항 분류 │ 수행 요구사항 │ 정의 │ 설명 │ 세부 내용 │ ○ 내용{n}"
+            for n, i in enumerate(ids))
+
+    def ids(self, text):
+        from .docs import reqparse
+        return [r["요구사항ID"] for r in reqparse.parse(text)]
+
+    def test_two_digit_ids_with_id_first_row(self):
+        self.assertEqual(self.ids(self.rows("요구사항 고유번호", ["MAR-01", "MAR-02"])), ["MAR-01", "MAR-02"])
+
+    def test_label_without_space(self):
+        self.assertEqual(self.ids(self.rows("요구사항번호", ["SFR-001", "SFR-002"])), ["SFR-001", "SFR-002"])
+
+    def test_korean_prefix_id_in_layout_a(self):
+        nl = chr(10)
+        text = nl.join(f"│ 요구사항 분류 │ 공통 요구사항 │ 요구사항 번호 │ 기능-{i:03d}-공통 │ 요구사항 명칭 │ 항목 │ 세부 내용 │ ○ 내용"
+                       for i in (1, 2))
+        self.assertEqual(self.ids(text), ["기능-001-공통", "기능-002-공통"])
+        # 분류는 번호 앞 칸 (A 양식)
+        from .docs import reqparse
+        self.assertEqual(reqparse.parse(text)[0]["분류"], "공통 요구사항")
+
+
+class ReqParseMoreLayoutsTests(TestCase):
+    def ids(self, text):
+        from .docs import reqparse
+        return [r["요구사항ID"] for r in reqparse.parse(text)]
+
+    def test_plain_text_id_first(self):
+        nl = chr(10)
+        text = nl.join(["3. 상세 요구사항", "요구사항 고유번호 SFR-001", "요구사항 명칭 가", "요구사항 분류 총무", "정의 x", "세부 내용 ○ 하나",
+                        "요구사항 번호 SFR-002", "요구사항 명칭 나", "세부 내용 ○ 둘",
+                        "요구사항 ", "고유번호 SFR-003", "요구사항 명칭 다", "세부 내용 ○ 셋"])
+        self.assertEqual(self.ids(text), ["SFR-001", "SFR-002", "SFR-003"])
+
+    def test_id_cell_without_label(self):
+        nl = chr(10)
+        text = nl.join(f"│ SER-{i:03d} │ 요구사항 명 │ 이름{i} │ 응락수준 │ 필수 │ 요구사항 내용 │ ○ 내용" for i in (1, 2))
+        self.assertEqual(self.ids(text), ["SER-001", "SER-002"])
+
+    def test_id_cell_with_id_label(self):
+        text = chr(10).join(f"│ ID │ SFR-{i:03d} │ 요구사항명 │ 이름{i} │ 요구사항 │ ○ 내용" for i in (1, 2))
+        self.assertEqual(self.ids(text), ["SFR-001", "SFR-002"])
+
+    def test_two_middle_codes(self):
+        text = chr(10).join(f"│ 요구사항 분류 │ 제약사항 │ 요구사항 고유번호 │ COR-STD-STD-{i:02d} │ 요구사항 명칭 │ 이름 │ 세부 내용 │ ○ 내용" for i in (1, 2))
+        self.assertEqual(self.ids(text), ["COR-STD-STD-01", "COR-STD-STD-02"])

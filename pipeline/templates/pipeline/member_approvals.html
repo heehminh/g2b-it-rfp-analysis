@@ -3,7 +3,7 @@
 {% block content %}
 <h1>가입 승인</h1>
 {% include "pipeline/_manage_tabs.html" %}
-<p class="muted">가입을 신청한 계정입니다. <b>승인</b>하면 바로 로그인할 수 있고, <b>거절</b>하면 신청을 지웁니다(같은 사번으로 다시 신청할 수 있습니다). 이름과 부서를 보고 우리 기관 사람인지 확인해 주세요.</p>
+<p class="muted">가입을 신청한 계정입니다. <b>승인</b>하면 바로 로그인할 수 있고, <b>반려</b>하면 신청을 지웁니다(같은 사번으로 다시 신청할 수 있습니다). 이름과 부서를 보고 우리 기관 사람인지 확인해 주세요.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="가입 신청 표">
 <table><tr><th>신청일</th><th>사번</th><th>이름</th><th>부서</th><th>처리</th></tr>
 {% for u in pending %}<tr>
@@ -15,8 +15,8 @@
     <form method="post" class="share-row">{% csrf_token %}
       <input type="hidden" name="user" value="{{ u.pk }}">
       <button type="submit" name="action" value="approve" class="small" aria-label="{{ u.get_username }} 승인">승인</button>
-      <button type="submit" name="action" value="reject" class="danger small" aria-label="{{ u.get_username }} 거절"
-              onclick="return confirm('{{ u.get_username }}님의 가입 신청을 거절하고 지울까요?')">거절</button>
+      <button type="submit" name="action" value="reject" class="danger small" aria-label="{{ u.get_username }} 반려"
+              onclick="return confirm('{{ u.get_username }}님의 가입 신청을 반려하고 삭제할까요?')">반려</button>
     </form>
   </td>
 </tr>

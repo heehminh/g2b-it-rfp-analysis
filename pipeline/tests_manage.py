@@ -1,11 +1,12 @@
 """직접 만든 관리 화면: 회원 상세(정지·관리자 지정·비밀번호·사번 수정), 태그 검수, 실행 기록, 사업·요구사항 수정"""
+import re
 from datetime import date
 
 from django.contrib.auth.models import User
 from django.test import Client, TestCase
 from django.utils import timezone
 
-from .models import Document, Draft, Notice, Project, Requirement, Run, Source, Tag
+from .models import Document, Draft, DraftMember, Notice, Profile, Project, Requirement, Run, Source, Tag
 
 
 def make_user(name, **kw):
@@ -65,7 +66,7 @@ class MemberDetailTests(ManageBase):
         self.worker.refresh_from_db()
         self.assertFalse(self.worker.is_active)
         self.assertEqual(self.wc.get("/").status_code, 302)  # 접속 중이어도 바로 로그인 화면으로
-        self.assertContains(self.act(self.sc, self.worker, "activate"), "정지를 풀었습니다")
+        self.assertContains(self.act(self.sc, self.worker, "activate"), "정지를 해제했습니다")
         self.worker.refresh_from_db()
         self.assertTrue(self.worker.is_active)
 
@@ -127,7 +128,7 @@ class MemberDetailTests(ManageBase):
         self.assertTrue(self.worker.check_password("pw-test-only"))
         pw = "새-비밀번호-48271"
         r = self.act(self.sc, self.worker, "password", new_password1=pw, new_password2=pw)
-        self.assertContains(r, "비밀번호를 바꿨습니다")
+        self.assertContains(r, "비밀번호를 변경했습니다")
         self.assertNotContains(r, pw)
         self.worker.refresh_from_db()
         self.assertTrue(self.worker.check_password(pw))
@@ -188,7 +189,7 @@ class TagReviewTests(ManageBase):
 
     def test_duplicate_name_is_a_message_not_a_500(self):
         r = self.save(self.t1, name="모바일", reviewed="1")  # 같은 요구사항에 이미 있는 이름
-        self.assertContains(r, "이미 있어 바꾸지 못했습니다")
+        self.assertContains(r, "이미 있어 변경하지 못했습니다")
         self.t1.refresh_from_db()
         self.assertEqual(self.t1.name, "전자결재")
 
@@ -270,6 +271,107 @@ class ProjectRequirementEditTests(ManageBase):
         self.assertEqual(self.wc.post(f"/requirements/{self.req.pk}/delete/").status_code, 403)
         self.assertEqual(self.sc.get(f"/requirements/{self.req.pk}/delete/").status_code, 405)  # 주소만 열어서는 안 지워짐
         r = self.sc.post(f"/requirements/{self.req.pk}/delete/", follow=True)
-        self.assertContains(r, "SFR-001 요구사항을 지웠습니다")
+        self.assertContains(r, "SFR-001 요구사항을 삭제했습니다")
         self.assertFalse(Requirement.objects.filter(pk=self.req.pk).exists())
         self.assertEqual(Tag.objects.count(), 0)
+
+
+class SuspendTransferTests(ManageBase):
+    """정지할 때 쓴 초안을 넘기게 하고(같은 부서가 먼저, 다른 부서도 가능), 안 넘기면 정지를 막는다"""
+
+    def setUp(self):
+        super().setUp()
+        Profile.objects.create(user=self.worker, department="경영지원팀")
+        self.mate = make_user("230002", first_name="이동료")
+        Profile.objects.create(user=self.mate, department="경영지원팀")
+        self.other = make_user("230003", first_name="박타부서")
+        Profile.objects.create(user=self.other, department="전산팀")
+        self.gone = make_user("230004", first_name="정지됨", is_active=False)   # 이미 정지된 같은 부서 사람
+        Profile.objects.create(user=self.gone, department="경영지원팀")
+        self.d1 = Draft.objects.create(owner=self.worker, title="초안1")
+        self.d2 = Draft.objects.create(owner=self.worker, title="초안2")
+
+    def active(self, u):
+        u.refresh_from_db()
+        return u.is_active
+
+    def options(self):
+        html = self.sc.get(f"/members/{self.worker.pk}/").content.decode()
+        return re.findall(r'name="transfer_to" value="([^"]*)"', html)
+
+    def test_same_department_first_then_other_departments(self):
+        opts = self.options()
+        tags = [o.split("]")[0] + "]" for o in opts]
+        self.assertEqual(tags[0], "[같은 부서]")
+        self.assertIn("(230002)", opts[0])
+        self.assertIn("[다른 부서] 전산팀 박타부서(230003)", opts)        # 다른 부서도 회원이면 뜸
+        self.assertLess(tags.index("[다른 부서]"), len(tags))
+        self.assertEqual(tags, sorted(tags, key=lambda t: t != "[같은 부서]"))   # 같은 부서가 전부 앞
+        self.assertFalse(any("(230004)" in o for o in opts))              # 정지된 계정은 없음
+        self.assertFalse(any("(230001)" in o for o in opts))              # 본인은 없음
+
+    def test_dialog_has_groups_search_and_hidden_until_clicked(self):
+        html = self.sc.get(f"/members/{self.worker.pk}/").content.decode()
+        self.assertIn('<dialog id="suspend-dialog"', html)                # 누르면 팝업으로 뜸
+        self.assertIn('id="suspend-open"', html)
+        self.assertEqual(html.count('id="tr-search"'), 1)                 # 검색 칸
+        self.assertLess(html.index("같은 부서 · 경영지원팀"), html.index("다른 부서</div>"))
+        self.assertNotIn('list="transfer-list"', html)                    # 작은 datalist 입력은 더 안 씀
+
+    def test_dialog_without_drafts_has_no_picker(self):
+        Draft.objects.filter(owner=self.worker).delete()
+        html = self.sc.get(f"/members/{self.worker.pk}/").content.decode()
+        self.assertIn("쓴 초안이 없어 이관할 것이 없습니다", html)
+        self.assertNotIn('name="transfer_to"', html)
+
+    def test_blocked_without_transfer_target(self):
+        r = self.act(self.sc, self.worker, "suspend")
+        self.assertContains(r, "이관받을 사람을 골라야")
+        self.assertTrue(self.active(self.worker))
+        self.assertEqual(Draft.objects.filter(owner=self.worker).count(), 2)
+
+    def test_blocked_for_inactive_self_or_garbage(self):
+        for v in ("230004", "230001", "99999", "abc", "", "(230004)", "[같은 부서] 경영지원팀 정지됨(230004)"):
+            self.act(self.sc, self.worker, "suspend", transfer_to=v)
+            self.assertTrue(self.active(self.worker), v)
+        self.assertEqual(Draft.objects.filter(owner=self.worker).count(), 2)
+
+    def test_transfer_by_picked_text_moves_all_drafts_then_suspends(self):
+        DraftMember.objects.create(draft=self.d1, user=self.mate)   # 받는 사람이 이미 공유받은 초안
+        r = self.act(self.sc, self.worker, "suspend", transfer_to=self.options()[0])
+        self.assertContains(r, "초안 2개")
+        self.assertNotContains(r, "(다른 부서입니다.)")
+        self.assertFalse(self.active(self.worker))
+        self.assertEqual(set(Draft.objects.filter(owner=self.mate).values_list("pk", flat=True)), {self.d1.pk, self.d2.pk})
+        self.assertFalse(Draft.objects.filter(owner=self.worker).exists())
+        self.assertFalse(DraftMember.objects.filter(draft=self.d1, user=self.mate).exists())   # 작성자와 중복 안 됨
+
+    def test_other_department_member_can_receive(self):
+        r = self.act(self.sc, self.worker, "suspend", transfer_to="230003")   # 사번만 입력해도 됨
+        self.assertContains(r, "(다른 부서입니다.)")
+        self.assertFalse(self.active(self.worker))
+        self.assertEqual(Draft.objects.filter(owner=self.other).count(), 2)
+
+    def test_admin_can_be_picked_explicitly(self):
+        self.act(self.sc, self.worker, "suspend", transfer_to="staff1")
+        self.assertFalse(self.active(self.worker))
+        self.assertEqual(Draft.objects.filter(owner=self.staff).count(), 2)
+
+    def test_no_department_lists_everyone_without_tags_but_still_must_choose(self):
+        Profile.objects.filter(user=self.worker).update(department="")
+        opts = self.options()
+        self.assertTrue(opts and not any(o.startswith("[") for o in opts))
+        self.act(self.sc, self.worker, "suspend")
+        self.assertTrue(self.active(self.worker))
+        self.act(self.sc, self.worker, "suspend", transfer_to="230002")
+        self.assertFalse(self.active(self.worker))
+
+    def test_no_drafts_needs_no_transfer(self):
+        Draft.objects.filter(owner=self.worker).delete()
+        self.act(self.sc, self.worker, "suspend")
+        self.assertFalse(self.active(self.worker))
+
+    def test_activate_does_not_ask_for_transfer(self):
+        self.act(self.sc, self.worker, "suspend", transfer_to=self.mate.get_username())
+        self.act(self.sc, self.worker, "activate")
+        self.assertTrue(self.active(self.worker))

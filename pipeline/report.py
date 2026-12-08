@@ -1,0 +1,356 @@
+"""월간 동향 리포트 = 요구사항 키워드 변화 하나.
+
+- 읽는 사람: 제안요청서(RFP)를 쓰는 발주 담당자. "다른 기관 RFP에서 요구사항이 어떻게 바뀌나 → 내 RFP에 뭘 넣고 뺄까"
+- 동향은 분야 제한 없이 정보화사업 전체(요구사항을 읽어 둔 사업)를 기준으로 계산한다. (초안 작성만 ERP·업무포털·경영지원으로 한정)
+- 키워드 변화 = 최근 N개월(그 달 포함) 사업의 기능 요구사항(SFR) 명칭 vs 그 앞 3개월. 한 사업 안에서 여러 번 나와도 한 번으로 센다.
+- 결과는 JSON 으로 Report 에 저장해 두고(그 시점의 모습 그대로 보존), 화면은 저장된 것만 읽는다.
+"""
+import re
+from pathlib import Path
+from collections import Counter, defaultdict
+from datetime import date
+
+
+from . import glossary, hotterms
+from .gaps import category_of
+from .models import Project, Report, Requirement
+
+WINDOWS = (3, 6, 12)  # 키워드 비교 구간(개월) 후보: 구간마다 사업이 SMALL_SAMPLE 개 이상 되는 가장 짧은 것을 고름
+SMALL_SAMPLE = 30     # 구간별 사업이 이보다 적으면 '표본이 작다'고 화면에 표시
+MIN_DOCS = 2          # 키워드가 최소 몇 개 사업에 있어야 목록에 올리나
+TOP_KEYWORDS = 10
+EXAMPLES = 3          # 키워드마다 보여 줄 실제 요구사항 예시 수
+WORDS_FILE = Path(__file__).with_name("report_words.txt")
+COMMON_SHARE = 10     # 이전·최근 구간 둘 다 사업의 이 % 이상에 나오는 말은 '늘 쓰는 말'로 보고 변화 목록에서 뺌
+EXCERPT = 140         # 요구사항 본문 발췌 길이
+
+# 요구사항 어디에나 나오는 말 (키워드로서 의미 없음)
+STOP = set("""요구사항 시스템 기능 지원 관리 제공 구축 사업 정보 서비스 사용 위한 대한 관련 통한 수행 운영 개발 방안 계획 내용
+대상 필요 이상 이하 가능 경우 모든 각종 해당 따른 기반 방식 업무 처리 결과 자료 구성 확인 작성 적용 포함 제시 반영 구현 설계 이용
+요구 항목 현황 목적 범위 절차 기준 수준 체계 프로그램 소프트웨어 시스템의 데이터 서버 화면 기관 담당자 사용자 시스템은 시스템을 요구사항은
+요구사항을 정의 일반사항 사항 준수 수립 제출 확보 세부 일반 공통 기타 전체 부분 단위 형태 구분 방법 제안 제안사 사업자 발주 발주기관 계약 이행 협의 및 등
+제안요청서 요건 공통사항 교육계획 무상 하자보수 운영조건 활용
+관한 추진 개최 한계 의무 기존 확대 종료 일정 업무수행 사업수행""".split())
+_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9+#.\-]{1,}|[가-힣]{2,}")
+# 끝에 붙는 조사·어미를 대충 떼어 같은 말로 묶음 (길이가 3 이상일 때만)
+_JOSA = re.compile(r"(?:으로|에서|에게|까지|부터|이며|하여|하고|하는|되는|된|할|함|의|은|는|이|가|을|를|에|와|과|로|도|만)$")
+
+
+def load_words(path=None) -> dict:
+    """report_words.txt → {"common": set, "watch": list, "alias": dict}. 파일이 없거나 깨져도 빈 등록부로 동작"""
+    out = {"common": set(), "watch": [], "alias": {}}
+    try:
+        text = (path or WORDS_FILE).read_text(encoding="utf-8")
+    except OSError:
+        return out
+    sec = None
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            sec = line[1:-1].strip()
+            continue
+        norm = lambda w: w.strip().upper() if w.strip().isascii() else w.strip()
+        if sec == "alias" and "=" in line:
+            a, b = line.split("=", 1)
+            out["alias"][norm(a)] = norm(b)
+        elif sec == "common":
+            out["common"].add(norm(line))
+        elif sec == "watch" and norm(line) not in out["watch"]:
+            out["watch"].append(norm(line))
+    return out
+
+
+WORDS = load_words()
+
+
+def month_start(month: str) -> date:
+    y, m = month.split("-")
+    return date(int(y), int(m), 1)
+
+
+def add_months(d: date, n: int) -> date:
+    i = d.year * 12 + d.month - 1 + n
+    return date(i // 12, i % 12 + 1, 1)
+
+
+def month_str(d: date) -> str:
+    return f"{d.year}-{d.month:02d}"
+
+
+def raw_tokens(text: str) -> list:
+    return _TOKEN.findall(text or "")
+
+
+def tokens(text: str, vocab=None) -> set:
+    """키워드 집합. vocab(말뭉치에 단어로 나온 말 집합)이 있으면, 조사를 뗀 어간이 vocab 에 있을 때만 뗀다
+    ('기대효과'의 '과'를 조사로 오인해 '기대효'로 자르지 않도록). vocab 이 없으면 늘 뗀다."""
+    out = set()
+    for t in raw_tokens(text):
+        if t[0].isascii():
+            t = t.upper().rstrip(".-")
+        elif len(t) >= 3:
+            stem = _JOSA.sub("", t)
+            if stem != t and (vocab is None or stem in vocab or len(t) - len(stem) > 1):
+                t = stem
+        t = WORDS["alias"].get(t, t)
+        if len(t) >= 2 and t not in STOP:
+            out.add(t)
+    return out
+
+
+def _excerpt(text: str) -> str:
+    t = re.sub(r"\s+", " ", text or "").strip()
+    return t if len(t) <= EXCERPT else t[:EXCERPT].rstrip() + "…"
+
+
+def _requirement_docs(projects, sfr_only: bool):
+    """(사업 id → 요구사항 명칭에서 나온 키워드 집합, 키워드 → [(사업 id, 요구사항 명칭, 본문 발췌)...], 요구사항 수)
+    정의 문장은 상투어가 많아 쓰지 않는다. 예시는 사업이 겹치지 않게 키워드마다 EXAMPLES 개까지."""
+    docs = defaultdict(set)
+    examples = defaultdict(list)
+    n_req = 0
+    rows = list(Requirement.objects.filter(project__in=projects).only("project_id", "name", "category", "req_id", "definition", "detail"))
+    # 조사를 뗄지 가르는 기준: 그 어간이 요구사항 명칭에 단어로 따로 나오는가 (등록한 말도 포함)
+    vocab = set(WORDS["common"]) | set(WORDS["watch"]) | set(WORDS["alias"].values())
+    for r in rows:
+        vocab.update(t for t in raw_tokens(r.name) if not t[0].isascii())
+    for r in rows:
+        if sfr_only and category_of(r) != "SFR":
+            continue
+        n_req += 1
+        toks = tokens(r.name, vocab)
+        docs[r.project_id] |= toks
+        for t in toks:
+            ex = examples[t]
+            if len(ex) < EXAMPLES and all(e[0] != r.project_id for e in ex):
+                ex.append((r.project_id, (r.name or "").strip(), _excerpt(r.definition or r.detail)))
+    return docs, examples, n_req
+
+
+def watch_terms() -> list[tuple]:
+    """주시 기술 용어 = IT 용어 사전. 업계 핫 용어(IT 뉴스에서 뽑아 DB에 둔 것, 관리 화면에서 '제외' 가능)를 쓰고,
+    아직 하나도 가져오지 않았으면 기본 사전(glossary.BUILTIN)으로 대신한다. 반환: [(용어, [별칭들])]
+    report_words.txt 의 [watch] 는 더 쓰지 않는다 (용어는 사전에서 관리)."""
+    terms = hotterms.active_terms() or [t for t in glossary.load_terms() if t[2] != "업무시스템"]
+    return [(name, aliases) for name, aliases, _cat in terms]
+
+
+def _watch_hits(projects, sfr_only: bool, compiled) -> dict:
+    """용어 → {사업 id: (요구사항 명칭, 용어 둘레 본문)}. 요구사항 명칭·정의·세부내용에서 찾고, 한 사업은 한 번만 센다"""
+    hits = {name: {} for name, _c, _r in compiled}
+    for r in Requirement.objects.filter(project__in=projects).only("project_id", "name", "category", "req_id", "definition", "detail"):
+        if sfr_only and category_of(r) != "SFR":
+            continue
+        text = " ".join(x for x in (r.name, r.definition, r.detail) if x)
+        for name, _c, rx in compiled:
+            m = rx.search(text) if r.project_id not in hits[name] else None
+            if m:
+                around = text[max(m.start() - EXCERPT // 2, 0):m.end() + EXCERPT // 2]
+                hits[name][r.project_id] = ((r.name or "").strip(), _excerpt(around))
+    return hits
+
+
+def _join(rows, n=5):
+    return "·".join(r["k"] for r in rows[:n])
+
+
+def _headline(g, n_cur, n_prev, months) -> list:
+    """키워드 변화를 한눈에 읽도록 풀어 쓴 문장들 (숫자는 사업 수 기준)"""
+    out = []
+    w = [r for r in g.get("watch", []) if r["cur"] > r["prev"]]
+    if w:
+        out.append("주시 단어 중 늘어난 것: " + ", ".join(f"{r['k']}({r['prev']:,}→{r['cur']:,}개 사업)" for r in w[:6]) + ".")
+    if g["new"]:
+        top = g["new"][0]
+        out.append(f"새로 등장한 키워드는 {_join(g['new'])} 등입니다. 그중 가장 많은 것은 '{top['k']}' — 최근 {n_cur:,}개 사업 중 "
+                   f"{top['cur']:,}개({top['share_cur']}%)에 나오고, 이전 {months}개월 {n_prev:,}개 사업에는 없었습니다.")
+    if g["up"]:
+        top = g["up"][0]
+        out.append(f"비중이 늘어난 키워드는 {_join(g['up'])} 등입니다. 가장 크게 오른 것은 '{top['k']}' — {top['share_prev']}%에서 "
+                   f"{top['share_cur']}%로 {top['diff']}%p 올랐습니다.")
+    if g["down"]:
+        top = g["down"][0]
+        out.append(f"비중이 줄어든 키워드는 {_join(g['down'])} 등입니다. 가장 크게 내린 것은 '{top['k']}' — {top['share_prev']}%에서 "
+                   f"{top['share_cur']}%로 {-top['diff']}%p 내려갔습니다.")
+    if g["gone"]:
+        out.append(f"이전에는 {MIN_DOCS}개 이상 사업에 있었지만 최근에는 나오지 않은 키워드는 {_join(g['gone'])} 등입니다.")
+    return out
+
+
+APART = ("유지보수·운영", "인력지원")     # 동향에서 빼는 사업유형: 구축·고도화 RFP 와 요구사항이 달라(점검·장애·투입인력 등) 섞이면 키워드가 흐려짐
+
+
+def _queries(month_d: date, months: int, maint: bool | None = None):
+    """maint=False 이면 유지보수·인력지원 사업 제외 (None=전체)"""
+    cur_b, prev_b = add_months(month_d, -(months - 1)), add_months(month_d, -(2 * months - 1))
+    base = Project.objects.filter(requirements__isnull=False).distinct()
+    if maint is False:
+        base = base.exclude(biz_type__in=APART)
+    return (cur_b, prev_b, base.filter(first_seen__gte=cur_b, first_seen__lt=add_months(month_d, 1)),
+            base.filter(first_seen__gte=prev_b, first_seen__lt=cur_b))
+
+
+def pick_window(month_d: date, maint: bool | None = None) -> int:
+    """구간마다 사업이 충분한 가장 짧은 비교 구간. 어느 것도 충분하지 않으면 가장 긴 것(표본은 작다고 표시)"""
+    for m in WINDOWS:
+        _, _, c, p = _queries(month_d, m, maint)
+        if min(c.count(), p.count()) >= SMALL_SAMPLE:
+            return m
+    return WINDOWS[-1]
+
+
+def keyword_change(month_d: date, sfr_only: bool = False, months: int | None = None, maint: bool | None = None) -> dict:
+    months = months or pick_window(month_d, maint)
+    cur_b, prev_b, cur_q, prev_q = _queries(month_d, months, maint)
+    cur, cur_ex, cur_req = _requirement_docs(cur_q, sfr_only)
+    prev, prev_ex, prev_req = _requirement_docs(prev_q, sfr_only)
+    n_cur, n_prev = len(cur), len(prev)
+    c_cur = Counter(t for s in cur.values() for t in s)
+    c_prev = Counter(t for s in prev.values() for t in s)
+    terms = watch_terms()
+    compiled = glossary.compile_terms([(n, a, "") for n, a in terms])
+    cur_hit, prev_hit = _watch_hits(cur_q, sfr_only, compiled), _watch_hits(prev_q, sfr_only, compiled)
+    hit_pids = {pid for h in (cur_hit, prev_hit) for d in h.values() for pid in d}
+    info = {p.pk: p for p in Project.objects.filter(pk__in=set(cur) | set(prev) | hit_pids).only("name", "org", "biz_type")}
+    names = {pk: p.name for pk, p in info.items()}
+
+    def example(ex_map, t):
+        return [{"pid": pid, "project": names.get(pid, ""), "org": info[pid].org if pid in info else "",
+                 "biz": (info[pid].biz_type if pid in info else ""), "req": req, "text": text}
+                for pid, req, text in ex_map.get(t, [])]
+
+    def row(t):
+        n, p = c_cur.get(t, 0), c_prev.get(t, 0)
+        share_c, share_p = (n / n_cur if n_cur else 0.0), (p / n_prev if n_prev else 0.0)
+        return {"k": t, "cur": n, "prev": p, "share_cur": round(share_c * 100), "share_prev": round(share_p * 100),
+                "diff": round((share_c - share_p) * 100), "examples": example(cur_ex if n else prev_ex, t)}
+
+    # 사전 용어를 이루는 낱말은 아래 변화 목록에 또 나오지 않게 뺀다 (주시 단어 칸에서 따로 보여 줌)
+    watch_set = set().union(*(tokens(a) for _n, al in terms for a in al + [_n])) if terms else set()
+    # 흔한 말 = 등록한 말 + 이전·최근 둘 다 COMMON_SHARE% 이상. 주시 단어는 흔해져도 따로 보여 주므로 제외
+    is_common = lambda r: r["k"] not in watch_set and (
+        r["k"] in WORDS["common"] or (r["share_prev"] >= COMMON_SHARE and r["share_cur"] >= COMMON_SHARE))
+    every = {t: row(t) for t in set(c_cur) | set(c_prev)}
+    common = sorted((r for r in every.values() if is_common(r) and (r["cur"] or r["prev"])), key=lambda r: -r["cur"])
+    rows = [r for r in every.values() if r["k"] not in watch_set and not is_common(r)]
+    cur_rows = [r for r in rows if r["cur"] >= MIN_DOCS]
+    new = sorted((r for r in cur_rows if r["prev"] == 0), key=lambda r: -r["cur"])
+    up = sorted((r for r in cur_rows if r["prev"] and r["diff"] > 0), key=lambda r: -r["diff"])
+    down = sorted((r for r in cur_rows if r["prev"] and r["diff"] < 0), key=lambda r: r["diff"])
+    gone = sorted((r for r in rows if r["cur"] == 0 and r["prev"] >= MIN_DOCS and n_prev), key=lambda r: r["diff"])
+    def watch_row(name):
+        n, p = len(cur_hit[name]), len(prev_hit[name])
+        share_c, share_p = (n / n_cur if n_cur else 0.0), (p / n_prev if n_prev else 0.0)
+        ex = [{"pid": pid, "project": names.get(pid, ""), "org": info[pid].org if pid in info else "",
+               "biz": info[pid].biz_type if pid in info else "", "req": req, "text": text}
+              for pid, (req, text) in list((cur_hit if n else prev_hit)[name].items())[:EXAMPLES]]
+        return {"k": name, "cur": n, "prev": p, "share_cur": round(share_c * 100), "share_prev": round(share_p * 100),
+                "diff": round((share_c - share_p) * 100), "examples": ex}
+    watch = [r for r in (watch_row(n) for n, _a in terms) if r["cur"] or r["prev"]]
+    watch.sort(key=lambda r: (-(r["cur"] - r["prev"]), -r["cur"], r["k"]))
+    steady = common
+    groups = {"watch": watch, "new": new, "up": up, "steady": steady, "down": down, "gone": gone}
+    basis = lambda ids: [{"pid": i, "name": names.get(i, "")} for i in sorted(ids)]
+    return {
+        "summary": _headline(groups, n_cur, n_prev, months),
+        "req_count": cur_req, "prev_req_count": prev_req,
+        "basis": basis(cur), "prev_basis": basis(prev), "sfr_only": sfr_only, "min_docs": MIN_DOCS,
+        "months": months, "window": [month_str(cur_b), month_str(month_d)], "prev_window": [month_str(prev_b), month_str(add_months(cur_b, -1))],
+        "projects": n_cur, "prev_projects": n_prev, "small": min(n_cur, n_prev) < SMALL_SAMPLE, "small_sample": SMALL_SAMPLE,
+        "new": new[:TOP_KEYWORDS], "up": up[:TOP_KEYWORDS], "steady": steady[:TOP_KEYWORDS * 2],
+        "down": down[:TOP_KEYWORDS], "gone": gone[:TOP_KEYWORDS], "watch": watch,
+        "enough": n_cur >= 2 and n_prev >= 1,
+    }
+
+
+FIELD_ORDER = ["ERP", "업무포털", "경영지원", "정보계", "정보시스템 구축·컨설팅", "기타"]
+DRAFT = ("ERP", "업무포털", "경영지원")   # 초안을 쓰는 분야 (classify.rules.DRAFT_FIELDS 와 같음)
+
+
+def field_mix(month_d: date, months: int, maint: bool | None = False) -> list:
+    """분야(주 분야)별 사업 수: 최근 구간 vs 이전 구간. 키워드 비교에 쓴 사업과 같은 사업을 센다."""
+    _, _, cur_q, prev_q = _queries(month_d, months, maint)
+    cur = Counter((f or "기타") for f in cur_q.values_list("field", flat=True))
+    prev = Counter((f or "기타") for f in prev_q.values_list("field", flat=True))
+    total = sum(cur.values()) or 1
+    names = [f for f in FIELD_ORDER if cur[f] or prev[f]] + sorted(f for f in set(cur) | set(prev) if f not in FIELD_ORDER)
+    return [{"field": f, "cur": cur[f], "prev": prev[f], "share": round(cur[f] / total * 100), "diff": cur[f] - prev[f],
+             "draft": f in DRAFT} for f in names]
+
+
+def build(month: str, months: int | None = None) -> dict:
+    """한 달 치 리포트 내용(JSON 으로 저장할 사전)"""
+    d = month_start(month)
+    kw = keyword_change(d, sfr_only=True, months=months, maint=False)   # 기능 요구사항(SFR)만: RFP 에 넣을 기능을 고를 때 보는 목록
+    return {
+        "month": month, "scope": "정보화사업 (요구사항을 읽어 둔 사업, 분야 제한 없음 · 유지보수·인력지원 사업 제외)",
+        "keywords": kw,
+        "keywords_all": keyword_change(d, months=months, maint=False),               # 모든 분류(보안·성능·테스트 포함)
+        "fields": field_mix(d, kw["months"]),                                         # 분야별 사업 수 (키워드 비교와 같은 구간·같은 사업)
+    }
+
+
+def generate(month: str, user=None, auto: bool = False) -> Report:
+    """리포트를 만들어 저장 (같은 달이 이미 있으면 새로 계산해 덮어씀)"""
+    data = build(month)
+    obj, _ = Report.objects.update_or_create(
+        month=month, defaults={"data": data, "generated_by": user, "auto": auto})
+    return obj
+
+
+def previous_month(today: date | None = None) -> str:
+    return month_str(add_months((today or date.today()).replace(day=1), -1))
+
+
+def ensure_monthly(today: date | None = None) -> Report | None:
+    """지난달 리포트가 아직 없으면 만든다 (매일 수집이 끝난 뒤 호출 → 매월 첫 실행에서 한 번만 만들어짐)"""
+    m = previous_month(today)
+    if Report.objects.filter(month=m).exists():
+        return None
+    return generate(m, auto=True)
+
+
+def _pct(cur: int, prev: int):
+    """이전 구간 대비 증감률(%). 이전이 0 이면 None"""
+    return round((cur - prev) / prev * 100, 1) if prev else None
+
+
+DONUT_COLORS = {"ERP": "#2e4a8f", "업무포털": "#1b9ad6", "경영지원": "#5fb3a8", "정보계": "#8a9bc7",
+                "정보시스템 구축·컨설팅": "#c4c9e4", "기타": "#aeb4c0"}
+
+
+def donut_css(fields: list) -> str:
+    """도넛 차트용 conic-gradient 값 (분야 순서대로 현재 구간 사업 수 비율)"""
+    total = sum(f["cur"] for f in fields)
+    if not total:
+        return ""
+    parts, at = [], 0.0
+    for f in fields:
+        if not f["cur"]:
+            continue
+        end = at + f["cur"] / total * 100
+        parts.append(f"{DONUT_COLORS.get(f['field'], '#aeb4c0')} {at:.2f}% {end:.2f}%")
+        at = end
+    return "conic-gradient(" + ", ".join(parts) + ")"
+
+
+def overview(k: dict, fields: list | None = None) -> dict:
+    """한 장 요약용 값. k = build()["keywords"]. 화면은 이 값만 읽는다(계산은 여기서)."""
+    gap = lambda r: r["share_cur"] - r["share_prev"]
+    rising = sorted(k.get("new", []) + k.get("up", []), key=lambda r: (-gap(r), -r["cur"], r["k"]))[:5]
+    falling = sorted(k.get("down", []), key=lambda r: (gap(r), r["k"]))[:5]
+    top = max([max(r["share_prev"], r["share_cur"]) for r in rising + falling] + [1])   # 막대 길이 기준(가장 큰 비중 = 100%)
+    bar = lambda r: {"k": r["k"], "prev": r["prev"], "cur": r["cur"], "share_prev": r["share_prev"], "share_cur": r["share_cur"],
+                     "w_prev": round(r["share_prev"] / top * 100), "w_cur": round(r["share_cur"] / top * 100), "diff": gap(r)}
+    return {
+        "projects": k.get("projects", 0), "projects_pct": _pct(k.get("projects", 0), k.get("prev_projects", 0)),
+        "req_count": k.get("req_count", 0), "req_pct": _pct(k.get("req_count", 0), k.get("prev_req_count", 0)),
+        "months": k.get("months"), "rising": [bar(r) for r in rising], "falling": [bar(r) for r in falling],
+        "watch": [r for r in k.get("watch", []) if r["cur"] or r["prev"]][:7],
+        "new": k.get("new", [])[:8], "gone": k.get("gone", [])[:8],
+        "lines": (k.get("summary") or [])[:2],
+        "fields": [dict(f, color=DONUT_COLORS.get(f["field"], "#aeb4c0")) for f in (fields or [])],
+        "donut": donut_css(fields or []), "fields_total": sum(f["cur"] for f in (fields or [])),
+    }

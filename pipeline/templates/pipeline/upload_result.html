@@ -12,9 +12,9 @@
   <td>{{ r.name }}</td>
   <td>{{ r.status }}{% if r.existing %} → <a href="{% url 'pipeline:project_detail' r.existing.notice.project_id %}">{{ r.existing.notice.project.name }}</a>{% endif %}</td>
   <td>{{ r.kind|default:"" }}</td>
-  <td class="num">{{ r.chars|default_if_none:"" }}</td>
-  <td>{% if r.reqs is None %}{% if r.kind == "제안요청서" %}-{% endif %}{% elif r.reqs == 0 %}<span class="warn">요구사항 표 양식 없음 (원문 검색으로 참고)</span>{% else %}{{ r.reqs }}개{% endif %}</td></tr>
+  <td class="num">{{ r.chars|floatformat:"0g" }}</td>
+  <td>{% if r.reqs is None %}{% if r.kind == "제안요청서" %}-{% endif %}{% elif r.reqs == 0 %}<span class="warn">요구사항 표 양식 없음 (원문 검색으로 참고)</span>{% else %}{{ r.reqs|floatformat:"0g" }}개{% endif %}</td></tr>
 {% endfor %}</table>
-{% if not rfp_names %}<p class="warn">제안요청서로 지정된 파일이 없어 요구사항을 뽑지 않았습니다.</p>{% endif %}
+{% if not rfp_names %}<p class="warn">제안요청서로 지정된 파일이 없어 요구사항을 추출하지 않았습니다.</p>{% endif %}
 <p><a class="btn light" href="{% url 'pipeline:upload' %}">더 올리기</a></p>
 {% endblock %}
