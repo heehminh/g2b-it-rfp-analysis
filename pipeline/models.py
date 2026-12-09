@@ -276,6 +276,14 @@ class DraftMember(models.Model):
         return f"{self.draft} · {self.user} ({self.get_role_display()})"
 
 
+class Assist(models.TextChoices):
+    """세부내용을 어떻게 채웠는지. 매핑(비슷한 요구사항)이 기본, 못 찾으면 AI 보조 — 그 비율을 재기 위해 저장"""
+    SIMILAR = "similar", "비슷한 요구사항에서 가져옴"
+    CONVERTED = "converted", "규칙으로 문장 변환"
+    AI = "ai", "AI 보조"
+    MANUAL = "manual", "직접 작성"
+
+
 class DraftItem(models.Model):
     draft = models.ForeignKey(Draft, verbose_name="초안", on_delete=models.CASCADE, related_name="items")
     category = models.CharField("분류", max_length=3, choices=ReqCategory.choices, default=ReqCategory.SFR)
@@ -292,6 +300,8 @@ class DraftItem(models.Model):
     suggested_detail = models.TextField("자동 변환 세부내용", blank=True)
     detail = models.TextField("세부내용(최종)", blank=True)
     output = models.CharField("산출정보", max_length=300, blank=True)
+    assist = models.CharField("세부내용 출처", max_length=10, choices=Assist.choices, blank=True,
+                              help_text="저장할 때 기록. 'AI 보조'는 초안 화면에 확인 표시가 붙음")
     # 같이 쓰기: 저장할 때마다 1씩 올라가는 번호(먼저 저장한 사람이 있는지 확인용)와 마지막으로 고친 사람
     rev = models.PositiveIntegerField("수정 번호", default=0)
     last_editor = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="마지막 수정자", null=True, blank=True,
@@ -347,7 +357,7 @@ class HotTerm(models.Model):
     updated = models.DateTimeField(auto_now=True)
 
     class Meta:
-        verbose_name = verbose_name_plural = "핫 용어"
+        verbose_name = verbose_name_plural = "업계 동향 용어"
         ordering = ["-articles", "name"]
 
     def __str__(self):

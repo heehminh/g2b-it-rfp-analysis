@@ -53,11 +53,23 @@ STYLE_REF = env("STYLE_REF")
 OLLAMA_URL = env("OLLAMA_URL") or "http://127.0.0.1:11434"  # .env 에 빈 값으로 있어도 기본값
 LLM_MODEL = env("LLM_MODEL") or "qwen2.5:7b"  # qwen3:4b 는 Ollama 0.40 에서 think=False 를 무시하고 영어로 생각만 길게 써서 안 씀
 EMBED_MODEL = env("EMBED_MODEL") or "bge-m3"
+OLLAMA_KEEP_ALIVE = env("OLLAMA_KEEP_ALIVE") or "30m"  # 마지막 호출 뒤 모델을 메모리에 두는 시간 (다시 올리는 데 5~10초)
 REPORT_MODEL = env("REPORT_MODEL") or "qwen2.5:7b"  # 리포트 해설 (느려도 되는 대신 문장이 나은 모델)
 # 테스트 중에는 로컬 AI 를 부르지 않음 (켜져 있어도 느리고 결과가 매번 달라짐)
 LLM_ENABLED = env("LLM_ENABLED", "1") not in ("0", "false", "False") and "test" not in sys.argv[1:2]
 # 요구사항 의미 검색 색인 (SQLite 파일, pipeline/vectors.py). 지워도 embed_requirements 로 다시 만들 수 있음
 VECTOR_DB = BASE_DIR / "vectors.sqlite3"
+
+# 캐시: default 는 메모리(같이 쓰기 접속 표시 등, 서버를 다시 켜면 비워짐).
+# persist 는 파일에 둬서 서버를 다시 켜도 남음 — 계산이 오래 걸리는 화면(업계 동향 용어 × 제안요청서 약 8초)용.
+# 테스트 중에는 파일을 남기지 않도록 메모리
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    "persist": ({"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "persist"}
+                if "test" in sys.argv[1:2] else
+                {"BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+                 "LOCATION": str(BASE_DIR / "05_산출물" / "cache"), "OPTIONS": {"MAX_ENTRIES": 200}}),
+}
 
 # 직접 등록(업로드): 파일 1개 최대 크기, 허용 확장자
 UPLOAD_MAX_MB = 50

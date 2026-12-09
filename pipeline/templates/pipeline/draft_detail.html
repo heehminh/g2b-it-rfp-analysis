@@ -29,6 +29,7 @@
   <tr><th scope="row" class="label">세부 내용</th><td class="pre">{{ it.final }}</td></tr>
   <tr><th scope="row" class="label">산출정보</th><td colspan="2">{{ it.output }}</td></tr>
 </table>
+{% if it.assist == "ai" %}<p class="warn noprint">{{ it.display_id }}: 세부내용에 로컬 AI가 쓴 문장이 들어 있습니다. 공식 제안요청서에 쓰기 전에 사람이 확인하세요.</p>{% endif %}
 {% if can_edit %}<div class="item-actions noprint">
   <a class="btn light small" href="{% url 'pipeline:item_edit' draft.pk it.pk %}" aria-label="{{ it.display_id }} 수정">수정</a>
   <form method="post" action="{% url 'pipeline:item_delete' draft.pk it.pk %}" onsubmit="return confirm('{{ it.display_id }}을(를) 삭제할까요?')">{% csrf_token %}<button class="danger small" type="submit" aria-label="{{ it.display_id }} 삭제">삭제</button></form>

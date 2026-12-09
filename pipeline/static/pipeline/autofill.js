@@ -58,6 +58,12 @@
 
   function $(id) { return document.getElementById(id); }
 
+  // 세부내용 출처 기록 (저장할 때 서버로): AI 문장을 넣었으면 'ai' 가 우선이라 덮어쓰지 않음
+  function markAssist(kind) {
+    var a = $("assist");
+    if (a && a.value !== "ai") a.value = kind;
+  }
+
   function node(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -150,7 +156,7 @@
           markAuto("detail", true); filled = true; detailText = d.detail;
           if (el.detail.value !== d.detail) typer.add(el.detail, d.detail);
           if (s.kind === "similar") {
-            note = ["세부내용은 " + s.req_id + " " + s.name + " (" + s.title + ")에서 가져왔습니다. " +
+            note = ["세부내용은 " + s.req_id + " " + s.name + (s.part ? " 안의 관련 항목" : "") + " (" + s.title + ")에서 가져왔습니다. " +
                     "다른 사업의 문장이니 확인 후 고치세요.", "warn"];
           } else if (s.kind === "converted") {
             note = ["'하고 싶은 것'을 문체 기준 말투로 바꿔 채웠습니다.", ""];
@@ -185,14 +191,16 @@
       }
       var cands = d.candidates || [];
       if (!cands.length) {
-        src.appendChild(node("div", "muted", "비슷한 요구사항 없음 — '하고 싶은 것'을 적으면 세부내용을 만들어 드립니다."));
+        // 매핑(비슷한 요구사항)이 기본, 못 찾으면 AI 보조로 안내 — AI 버튼이 없으면(꺼짐) 규칙 변환만 안내
+        src.appendChild(node("div", "muted", "비슷한 요구사항 없음 — '하고 싶은 것'을 적으면 세부내용을 만들어 드립니다." +
+          ($("ai-polish") ? " 문장이 어색하면 'AI로 다듬기'를 눌러 보세요 (넣은 AI 문장은 초안 화면에 '확인 필요'로 표시됩니다)." : "")));
         return;
       }
       src.appendChild(node("div", "cand-head", "비슷한 요구사항의 세부내용 — 체크하면 세부내용에 넣고, 끄면 뺍니다"));
       cands.forEach(function (c, ci) {
         var box = node("details", "cand");
         if (ci === 0) box.open = true;
-        var sum = node("summary", null, c.req_id + " " + c.name);
+        var sum = node("summary", null, c.req_id + " " + c.name + (c.part ? " 안의 관련 항목" : ""));
         sum.appendChild(node("span", "muted", " · " + c.title + (c.org ? " (" + c.org + ")" : "") +
                                               " · 유사도 " + Math.round(c.score * 100) + "%"));
         box.appendChild(sum);
@@ -200,14 +208,14 @@
         c.items.forEach(function (block) {
           var lab = node("label", "cand-item"), cb = node("input");
           cb.type = "checkbox";
-          cb.addEventListener("change", function () { toggle(block, cb.checked); });
+          cb.addEventListener("change", function () { toggle(block, cb.checked); if (cb.checked) markAssist("similar"); });
           lab.appendChild(cb); lab.appendChild(node("span", "pre", block));
           box.appendChild(lab);
           checks.push({cb: cb, block: block}); mine.push(block);
         });
         var all = node("button", "light small", "이 요구사항 항목 모두 넣기");
         all.type = "button";
-        all.addEventListener("click", function () { mine.forEach(function (b) { toggle(b, true); }); });
+        all.addEventListener("click", function () { mine.forEach(function (b) { toggle(b, true); }); markAssist("similar"); });
         box.appendChild(all);
         src.appendChild(box);
       });

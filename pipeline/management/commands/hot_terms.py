@@ -1,9 +1,9 @@
-"""업계 핫 용어 가져오기 + 제안요청서에서 찾기
+"""업계 동향 용어 가져오기 + 제안요청서에서 찾기
 
     python manage.py hot_terms                # IT 뉴스 RSS에서 용어를 뽑아 DB에 반영
     python manage.py hot_terms --dry-run      # 저장하지 않고 후보만 보기
-    python manage.py hot_terms --report [--csv]   # 핫 용어가 나온 제안요청서·사업 (--csv: 05_산출물/핫용어_제안요청서.csv)
-잡음 용어는 관리자 화면 '핫 용어'에서 상태를 '제외'로 바꿉니다.
+    python manage.py hot_terms --report [--csv]   # 업계 동향 용어가 나온 제안요청서·사업 (--csv: 05_산출물/업계동향용어_제안요청서.csv)
+잡음 용어는 관리자 화면 '업계 동향 용어'에서 상태를 '제외'로 바꿉니다.
 """
 import csv
 
@@ -15,7 +15,7 @@ from ...sources import news
 
 
 class Command(BaseCommand):
-    help = "IT 뉴스에서 핫 기술 용어를 뽑고, 제안요청서에 나오는지 보여 줌"
+    help = "IT 뉴스에서 업계 동향 용어를 뽑고, 제안요청서에 나오는지 보여 줌"
 
     def add_arguments(self, parser):
         parser.add_argument("--min-articles", type=int, default=hotterms.MIN_ARTICLES, help="용어로 올릴 최소 기사 수")
@@ -41,12 +41,12 @@ class Command(BaseCommand):
     def report(self, to_csv):
         res = hotterms.find_in_rfps()
         if not res:
-            self.stdout.write("핫 용어가 없습니다. 먼저 `hot_terms` 로 가져오세요.")
+            self.stdout.write("업계 동향 용어가 없습니다. 먼저 `hot_terms` 로 가져오세요.")
             return
         for r in res:
             self.stdout.write(f"{r['term']:<16}{r['n_projects']:>4}개 사업")
         if to_csv:
-            out = settings.BASE_DIR / "05_산출물" / "핫용어_제안요청서.csv"
+            out = settings.BASE_DIR / "05_산출물" / "업계동향용어_제안요청서.csv"
             out.parent.mkdir(parents=True, exist_ok=True)
             with open(out, "w", encoding="utf-8-sig", newline="") as f:
                 w = csv.writer(f)

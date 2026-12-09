@@ -1,4 +1,5 @@
 """로컬 AI(llm)·의미 검색 색인(vectors) — Ollama 는 부르지 않고 흉내만 냄"""
+import json
 import tempfile
 from datetime import date
 from pathlib import Path
@@ -101,7 +102,7 @@ class ToneTests(TestCase):
         msgs = llm.build_messages("알림", [{"sentence": "내용 문장"}], "하여야 함",
                                   style.Profile(self_term="공사"), [{"sentence": "말투 문장"}])
         self.assertIn("'공사'", msgs[0]["content"])
-        self.assertIn("말투 예시:\n- 말투 문장", msgs[1]["content"])
+        self.assertIn("말투 예시:\n- 말투 문장", msgs[0]["content"])
         self.assertIn("내용 예시:\n- 내용 문장", msgs[1]["content"])
 
 
@@ -161,6 +162,106 @@ class ReportAiTests(TestCase):
         self.assertNotIn("ai", Report.objects.get(month="2026-11").data)
 
 
+class WriteManyTests(TestCase):
+    def setUp(self):
+        p = mock.patch.object(llm, "embed", side_effect=lambda ts: [[0.1] for _ in ts])
+        p.start()
+        self.addCleanup(p.stop)
+        q = mock.patch.object(llm, "examples", return_value=[])
+        q.start()
+        self.addCleanup(q.stop)
+
+    def test_each_line_in_order_with_rule_fallback(self):
+        outs = iter(["결재 알림을 발송해야 합니다.", "", "", "엑셀로 다운로드하여야 함"])  # 빈 답은 한 번 더 씀
+        with mock.patch.object(llm, "chat", side_effect=lambda *a, **k: next(outs)) as chat:
+            rows = list(llm.write_many(["결재 알림", "결재 올리면 폰으로 알림 가게 해줘", "엑셀 다운로드"], style.Profile()))
+        self.assertEqual(chat.call_count, 4)
+        self.assertEqual([r["i"] for r in rows], [1, 2, 3])
+        self.assertEqual(rows[1]["reason"], "content")
+        self.assertEqual(rows[0]["sentence"], "결재 알림을 발송하여야 함")
+        self.assertTrue(rows[1]["fallback"])  # 모델이 빈 답을 주면 규칙 기반 문장
+        self.assertEqual(rows[1]["sentence"], "결재 상신 시 모바일로 알림을 발송하여야 함")
+
+    def test_off_topic_answer_is_replaced(self):
+        # 짧은 입력에 규칙 속 예시를 베낀 답 → 규칙 기반 문장으로
+        with mock.patch.object(llm, "chat", return_value="알림을 발송되어야 함"):
+            row = next(llm.write_many(["로그인할 때 OTP 인증 추가"], style.Profile()))
+        self.assertTrue(row["fallback"] or not row["sentence"])
+        self.assertNotIn("알림", row["sentence"])
+        self.assertTrue(llm.on_topic("로그인 시 OTP 인증을 추가하여야 함", "로그인할 때 OTP 인증 추가"))
+        self.assertFalse(llm.on_topic("알림을 발송되어야 함", "로그인할 때 OTP 인증 추가"))
+
+    def test_subject_with_active_ending_becomes_passive(self):
+        self.assertEqual(llm.fix_voice("결재 상신 시 모바일로 알림이 발송하여야 함"), "결재 상신 시 모바일로 알림이 발송되어야 함")
+        self.assertEqual(llm.fix_voice("사용자가 조회하여야 함"), "사용자가 조회하여야 함")        # 하는 쪽이면 그대로
+        self.assertEqual(llm.fix_voice("시스템 관리자가 승인하여야 함"), "시스템 관리자가 승인하여야 함")
+        self.assertEqual(llm.fix_voice("알림을 발송하여야 함"), "알림을 발송하여야 함")
+
+    def test_retry_once_when_content_is_rejected(self):
+        outs = iter(["회의록이 완성되어야 함", "회의록 완성 시 PDF로 내보내기 기능을 제공하여야 함"])
+        with mock.patch.object(llm, "chat", side_effect=lambda *a, **k: next(outs)) as chat:
+            row = next(llm.write_many(["회의록 완성되면 pdf로 내보내기 기능"], style.Profile()))
+        self.assertEqual(chat.call_count, 2)
+        self.assertFalse(row["fallback"])
+        self.assertEqual(row["sentence"], "회의록 완성 시 PDF로 내보내기 기능을 제공하여야 함")
+
+    def test_noun_style_keeps_ai_passive_sentence(self):
+        # 명사형 기준 문서: 모델이 '~되어야 함'으로 써도 규칙 문장으로 버리지 않고 명사형으로 맞춤
+        p = style.Profile(ending="명사형")
+        with mock.patch.object(llm, "chat", return_value="발주기관이 요구하는 회의록 문서작성 기능이 제공되어야 함"):
+            row = next(llm.write_many(["회의록 문서작성 기능"], p))
+        self.assertFalse(row["fallback"])
+        self.assertEqual(row["sentence"], "회의록 문서작성 기능 제공")
+        self.assertEqual(llm.fit_tone("회의 일시 및 참석자 정보가 자동으로 저장되어야 함", p), "회의 일시 및 참석자 정보 자동으로 저장")
+        self.assertEqual(llm.fit_tone("평가 결과가 저장되어야 함", p), "평가 결과 저장")
+        self.assertEqual(llm.fit_tone("평가 결과 저장되어야 함", p), "평가 결과 저장")  # '평가'의 '가'는 조사가 아님
+
+    def test_fallback_reason_tone(self):
+        p = style.Profile(ending="할 것")
+        with mock.patch.object(llm, "_fallback", return_value="결재 알림을 발송할 것"),                 mock.patch.object(llm, "fit_tone", return_value="결재 알림을 발송하여야 함"),                 mock.patch.object(llm, "chat", return_value="결재 알림을 발송하여야 함"):
+            row = next(llm.write_many(["결재 알림 발송"], p))
+        self.assertTrue(row["fallback"])
+        self.assertEqual(row["reason"], "tone")
+
+    def test_answer_missing_the_main_action_is_replaced(self):
+        t = "회의록 완성되면 pdf로 내보내기 기능"
+        self.assertFalse(llm.on_topic("회의록이 완성되어야 함", t))                      # pdf 내보내기를 빠뜨림
+        self.assertFalse(llm.on_topic("회의록이 완성되면 PDF 파일로 내보내되어야 함", t))  # 문법이 깨짐
+        self.assertFalse(llm.on_topic("메타데이터가 생성되어야 함 및 표준 회의록 양식이 제공되어야 함으로써 초안 작성 가능",
+                                      "메타데이터 만들고 표준 회의록 양식 줘서 초안 작성할 수 있게"))  # 끝맺음이 중간에
+        self.assertTrue(llm.on_topic("회의록이 완성되면 PDF로 내보내기 기능을 제공하여야 함", t))
+        self.assertTrue(llm.on_topic("개인정보를 마스킹하여 표시하여야 함", "개인정보는 마스킹해서 보여줘"))  # 표출↔표시
+        self.assertTrue(llm.on_topic("ERP와 그룹웨어를 연계하여 결재 문서가 자동으로 전송되어야 함",
+                                     "ERP랑 그룹웨어 연동해서 결재 문서 자동으로 넘어가게"))
+        with mock.patch.object(llm, "chat", return_value="회의록이 완성되어야 함"):
+            row = next(llm.write_many([t], style.Profile()))
+        self.assertEqual((row["sentence"], row["fallback"]), ("회의록 완성 시 pdf로 내보내기 기능을 제공하여야 함", True))
+
+    def test_tone_examples_go_to_system_prompt(self):
+        msgs = llm.build_messages("알림", [{"sentence": "내용 문장"}], "하여야 함", style.Profile(),
+                                  [{"sentence": "말투 문장"}])
+        self.assertIn("말투 예시:\n- 말투 문장", msgs[0]["content"])
+        self.assertNotIn("말투 문장", msgs[1]["content"])
+
+
+class FastExampleTests(VectorIndexTests):
+    def test_index_order_without_embedding_sentences(self):
+        self.build()
+        Requirement.objects.update(detail="○ 다른 요구사항 문장이 있음")
+        Requirement.objects.filter(name="전자결재 모바일 알림").update(detail="○ 결재 알림을 발송하여야 함\n○ 알림 이력을 조회하여야 함\n○ 세 번째 문장도 있음")
+        with mock.patch.object(llm, "embed") as emb:
+            got = llm.fast_examples(fake_vec("결재 알림"), k=5)
+            emb.assert_not_called()
+        self.assertEqual([g["sentence"] for g in got][:2], ["결재 알림을 발송하여야 함", "알림 이력을 조회하여야 함"])
+        self.assertEqual(len([g for g in got if g["name"] == "전자결재 모바일 알림"]), llm.FAST_PER_REQ)
+        # 색인이 있으면 세부내용이 없어도 느린 글자 검색으로 가지 않음
+        Requirement.objects.update(detail="")
+        with mock.patch.object(llm, "candidates") as slow:
+            self.assertEqual(llm.examples("결재 알림", style.Profile(), qvec=fake_vec("결재 알림")), [])
+            slow.assert_not_called()
+        self.assertEqual(style.ending_of("로그인 시 OTP 인증을 받아야 함"), "하여야 함")
+
+
 class AiPolishViewTests(StyleDocMixin, TestCase):
     """초안 화면의 'AI로 다듬기' (Ollama 는 흉내)"""
 
@@ -169,6 +270,15 @@ class AiPolishViewTests(StyleDocMixin, TestCase):
         from .models import Draft
         self.draft = Draft.objects.create(title="초안", owner=self.user, style_ref=self.ref)
         self.url = f"/drafts/{self.draft.pk}/ai-polish/"
+
+    @mock.patch.object(llm, "available", return_value=True)
+    def test_levels_follow_input_structure(self, _):
+        with mock.patch.object(llm, "write_many", return_value=iter([])):
+            r = self.client.post(self.url, {"actions": "회의록 작성 기능\n- 메타데이터 만들고\n- pdf로 내보내기",
+                                            "constraints": "- 개인정보 암호화"})
+            meta = json.loads(b"".join(r.streaming_content).decode().splitlines()[0])["meta"]
+        self.assertEqual(meta["levels"], [0, 1, 1, 0])
+        self.assertEqual(meta["sub_bullet"], style.get(self.ref).sub_bullet)
 
     def test_button_only_when_enabled(self):
         page = f"/drafts/{self.draft.pk}/items/new/"
@@ -180,14 +290,21 @@ class AiPolishViewTests(StyleDocMixin, TestCase):
     @mock.patch.object(llm, "examples", return_value=[{"sentence": "결재 알림을 발송하여야 함", "title": "OO 사업",
                                                        "org": "OO공사", "name": "결재", "score": 0.8}])
     def test_each_line_is_written_in_reference_tone(self, *_):
-        with mock.patch.object(llm, "chat", return_value="결재 상신 시 모바일 알림을 발송해야 합니다."):
+        # 줄마다 끝나는 대로 한 줄씩 보냄
+        outs = iter(["결재 상신 시 모바일 알림을 발송해야 합니다.", "인사 발령 내역을 엑셀로 다운로드하여야 함"])
+        with mock.patch.object(llm, "embed", side_effect=lambda ts: [[0.1] for _ in ts]), \
+                mock.patch.object(llm, "chat", side_effect=lambda *a, **k: next(outs)):
             r = self.client.post(self.url, {"actions": "결재 올리면 폰으로 알림\n엑셀로 내려받기", "constraints": ""})
-        d = r.json()
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(len(d["rows"]), 2)
-        self.assertEqual(d["rows"][0]["sentence"], "결재 상신 시 모바일 알림을 발송하여야 함")
-        self.assertEqual(d["rows"][0]["example"]["org"], "OO공사")
-        self.assertEqual(d["bullet"], style.get(self.ref).bullet)
+            msgs = [json.loads(l) for l in b"".join(r.streaming_content).decode().splitlines()]
+        self.assertEqual(r["Content-Type"], "application/x-ndjson; charset=utf-8")
+        self.assertEqual(msgs[0]["meta"]["n"], 2)
+        self.assertEqual(msgs[0]["meta"]["bullet"], style.get(self.ref).bullet)
+        self.assertEqual(msgs[0]["meta"]["levels"], [0, 0])
+        rows = [m["row"] for m in msgs if "row" in m]
+        self.assertEqual([r["sentence"] for r in rows],
+                         ["결재 상신 시 모바일 알림을 발송하여야 함", "인사 발령 내역을 엑셀로 다운로드하여야 함"])
+        self.assertEqual(rows[0]["example"]["org"], "OO공사")
+        self.assertIn("done", msgs[-1])
 
     def test_errors(self):
         self.assertEqual(self.client.post(self.url, {"actions": " "}).status_code, 400)

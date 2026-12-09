@@ -130,7 +130,7 @@ def _requirement_docs(projects, sfr_only: bool):
 
 
 def watch_terms() -> list[tuple]:
-    """주시 기술 용어 = IT 용어 사전. 업계 핫 용어(IT 뉴스에서 뽑아 DB에 둔 것, 관리 화면에서 '제외' 가능)를 쓰고,
+    """주시 기술 용어 = IT 용어 사전. 업계 동향 용어(IT 뉴스에서 뽑아 DB에 둔 것, 관리 화면에서 '제외' 가능)를 쓰고,
     아직 하나도 가져오지 않았으면 기본 사전(glossary.BUILTIN)으로 대신한다. 반환: [(용어, [별칭들])]
     report_words.txt 의 [watch] 는 더 쓰지 않는다 (용어는 사전에서 관리)."""
     terms = hotterms.active_terms() or [t for t in glossary.load_terms() if t[2] != "업무시스템"]

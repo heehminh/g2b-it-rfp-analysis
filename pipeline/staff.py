@@ -189,7 +189,7 @@ TAG_PER_PAGE = 50
 
 @staff_required
 def hot_terms_review(request):
-    """핫 용어 관리: 잡음은 '제외', 별칭은 직접 고침 (제외한 용어는 다시 수집해도 살아나지 않음)"""
+    """업계 동향 용어 관리: 잡음은 '제외', 별칭은 직접 고침 (제외한 용어는 다시 수집해도 살아나지 않음)"""
     if request.method == "POST":
         t = HotTerm.objects.filter(pk=request.POST.get("term")).first()
         status = request.POST.get("status")

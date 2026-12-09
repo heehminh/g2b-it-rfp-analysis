@@ -8,6 +8,7 @@
 """
 import io
 import re
+import time
 from types import SimpleNamespace
 from urllib.parse import quote
 
@@ -57,7 +58,7 @@ def snippet(text: str, terms: list[str], width: int = 90) -> str:
 
 @login_required
 def trends(request):
-    """업계 핫 용어가 나온 제안요청서"""
+    """업계 동향 용어가 나온 제안요청서"""
     from .models import HotTerm
     res = [dict(r, projects=r["projects"][:10]) for r in hotterms.find_in_rfps_cached()]   # 캐시 안의 목록은 건드리지 않음
     n_terms = HotTerm.objects.exclude(status=HotTerm.Status.IGNORED).count()
@@ -520,11 +521,16 @@ def item_edit(request, pk, item_pk=None):
             it.output = drafting.DEFAULT_OUTPUT.get(it.category, "")
         # 화면에서 자동으로 채운 뒤 사람이 고치지 않은 칸은 최종 입력값으로 다시 계산
         auto = {f for f in request.POST.get("auto_fields", "").split(",") if f in ("definition", "output", "detail")}
+        auto_kind = ""
         if auto:
             fill = drafting.autofill(it.category, it.name, it.actions, it.integrations, it.constraints, profile)
             for f in auto:
                 if fill[f]:
                     setattr(it, f, fill[f])
+            if "detail" in auto and fill["detail"]:
+                auto_kind = fill["source"]["kind"]
+        # 세부내용 출처 (매핑·규칙 변환·AI·직접): AI 보조 비율을 재고, AI 문장이 든 항목에 확인 표시를 붙이기 위해
+        it.assist = drafting.detail_source(it.detail, request.POST.get("assist", ""), auto_kind, it.suggested_detail)
         it.last_editor = request.user
         state, cur = _commit_item(draft, it, existing, base_rev)
         if state == "ok":
@@ -564,36 +570,52 @@ def autofill(request, pk):
     return JsonResponse(res)
 
 
-AI_POLISH_MAX = 5  # 한 번에 다듬는 줄 수 (한 줄에 이 PC에서 20~30초)
+AI_POLISH_MAX = 5  # 한 번에 다듬는 줄 수
 
 
 @login_required
 @require_POST
 def ai_polish(request, pk):
-    """'하고 싶은 것'·'제약 조건'의 줄마다 로컬 AI 로 제안요청서 문장을 씀 (저장하지 않음, JSON).
-    말투는 초안의 문체 기준 제안요청서를 따르고, 맞지 않으면 규칙 기반 문장을 돌려줌 (llm.write)"""
+    """'하고 싶은 것'·'제약 조건'의 줄마다 로컬 AI 로 제안요청서 문장을 씀 (저장하지 않음).
+    여러 줄을 AI 한 번 호출로 쓰고(llm.write_many), 한 줄이 끝날 때마다 바로 보냄:
+    응답은 한 줄에 JSON 하나 (application/x-ndjson) — {"meta"} → {"row"}… → {"done"} (도중 실패는 {"error"}).
+    말투는 초안의 문체 기준 제안요청서를 따르고, 맞지 않으면 규칙 기반 문장을 돌려줌"""
+    import json
+
+    from django.http import StreamingHttpResponse
+
     from . import llm
 
     draft = _draft(request, pk, collab.EDITOR)[0]
-    text = (request.POST.get("actions") or "") + "\n" + (request.POST.get("constraints") or "")
-    units = [u for u in drafting.split_units(text) if u.strip()]
+    pairs = [p for f in ("actions", "constraints")  # 따로 나눔: 제약의 '- …' 줄이 기능의 하위 항목이 되지 않게
+             for p in drafting.split_units_with_level(request.POST.get(f) or "") if p[0].strip()]
+    units = [u for u, _ in pairs]
     if not units:
         return JsonResponse({"error": "'하고 싶은 것'이나 '제약 조건'에 문장을 먼저 적어 주세요."}, status=400)
     if not llm.available():
         return JsonResponse({"error": "로컬 AI(Ollama)가 꺼져 있습니다. Ollama 를 켠 뒤 다시 시도하세요."}, status=503)
     profile = style.get(draft.style_ref)
-    rows = []
-    try:
-        for u in units[:AI_POLISH_MAX]:
-            r = llm.write(u[:300], profile, k=4)
-            ex = r["examples"][0] if r["examples"] else None
-            rows.append({"original": u, "sentence": r["sentence"], "ok": r["ending_ok"], "fallback": r["fallback"],
-                         "seconds": round(r["seconds"] + r["search_seconds"], 1),
-                         "example": {"sentence": ex["sentence"], "title": ex["title"], "org": ex["org"]} if ex else None})
-    except llm.OllamaError as e:
-        return JsonResponse({"error": str(e)[:300]}, status=503)
-    return JsonResponse({"rows": rows, "bullet": profile.bullet, "style": profile.title,
-                         "skipped": max(0, len(units) - AI_POLISH_MAX), "model": settings.LLM_MODEL})
+    todo = [u[:300] for u in units[:AI_POLISH_MAX]]
+    levels = [lv for _, lv in pairs[:AI_POLISH_MAX]]
+
+    def lines():
+        t0 = time.time()
+        yield json.dumps({"meta": {"n": len(todo), "originals": todo, "levels": levels, "bullet": profile.bullet,
+                                   "sub_bullet": profile.sub_bullet, "style": profile.title,
+                                   "skipped": max(0, len(units) - AI_POLISH_MAX), "model": settings.LLM_MODEL}},
+                         ensure_ascii=False) + "\n"
+        try:
+            for row in llm.write_many(todo, profile):
+                yield json.dumps({"row": row}, ensure_ascii=False) + "\n"
+        except llm.OllamaError as e:
+            yield json.dumps({"error": str(e)[:300]}, ensure_ascii=False) + "\n"
+            return
+        yield json.dumps({"done": {"seconds": round(time.time() - t0, 1)}}) + "\n"
+
+    resp = StreamingHttpResponse(lines(), content_type="application/x-ndjson; charset=utf-8")
+    resp["Cache-Control"] = "no-store"
+    resp["X-Accel-Buffering"] = "no"
+    return resp
 
 
 @login_required

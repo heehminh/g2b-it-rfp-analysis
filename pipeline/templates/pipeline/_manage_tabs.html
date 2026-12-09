@@ -3,6 +3,6 @@
   <a href="{% url 'pipeline:members' %}"{% if tab == 'list' %} class="current" aria-current="page"{% endif %}>회원 목록</a>
   <a href="{% url 'pipeline:member_approvals' %}"{% if tab == 'approvals' %} class="current" aria-current="page"{% endif %}>가입 승인{% if n %} <span class="badge-new" aria-label="{{ n }}건 대기">{{ n }}</span>{% endif %}</a>
   <a href="{% url 'pipeline:tags_review' %}"{% if tab == 'tags' %} class="current" aria-current="page"{% endif %}>기능 태그 검수</a>
-  <a href="{% url 'pipeline:hot_terms_review' %}"{% if tab == 'hot' %} class="current" aria-current="page"{% endif %}>핫 용어</a>
+  <a href="{% url 'pipeline:hot_terms_review' %}"{% if tab == 'hot' %} class="current" aria-current="page"{% endif %}>업계 동향 용어</a>
   <a href="{% url 'pipeline:runs' %}"{% if tab == 'runs' %} class="current" aria-current="page"{% endif %}>실행 기록</a>
 </nav>

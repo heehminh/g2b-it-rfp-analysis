@@ -8,7 +8,7 @@ from pathlib import Path
 
 from django.test import TestCase
 
-from . import store
+from . import drafting, store
 from .docs import reqparse
 from .models import Document, Notice, Project, Requirement, Source
 
@@ -455,6 +455,50 @@ class SignupTests(TestCase):
         self.assertTrue(self.client.login(username="123456", password="Rfp-test-2026!x"))
 
 
+class MeetingMinutesConvertTests(TestCase):
+    """'하고 싶은 것'에 화살표·오타·문장 중간 구어가 섞인 경우 (실제로 받은 입력)"""
+
+    def test_arrow_typo_and_mid_sentence_verbs(self):
+        text = ("회의록 문서작성 기능\n-> 메타데이터 만들고 표준 회의록 양식 줘서 초안 작성할 수 잇게 \n"
+                "회의 일시나 참석자 정보 자동으로 저장해주고 회의록 완성되면 pdf로 내보내기 기능")
+        rows = drafting.convert(text)
+        self.assertTrue(all(r["ok"] for r in rows))
+        self.assertEqual([r["sentence"] for r in rows], [
+            "회의록 문서작성 기능을 제공하여야 함",
+            "메타데이터를 생성하고 표준 회의록 양식을 제공하여 초안을 작성할 수 있어야 함",
+            "회의 일시 및 참석자 정보를 자동으로 저장하여야 함",
+            "회의록 완성 시 pdf로 내보내기 기능을 제공하여야 함",
+        ])
+
+    def test_structure_kept(self):
+        # 첫 줄 = 항목, '- …' 줄 = 하위 항목 → 세부내용도 '￮ 항목 / - 하위' 구조로
+        from types import SimpleNamespace
+        text = ("회의록 문서작성 기능\n- 메타데이터 만들고 \n- 표준 회의록 양식 줘서 초안 작성할 수 잇게\n"
+                "- 회의 일시나 참석자 정보 자동으로 저장해주고\n- 회의록 완성되면 pdf로 내보내기 기능")
+        self.assertEqual([lv for _, lv in drafting.split_units_with_level(text)], [0, 1, 1, 1, 1])
+        self.assertEqual([lv for _, lv in drafting.split_units_with_level("- 조회\n- 출력")], [0, 0])  # 위 항목이 없으면 모두 항목
+        self.assertEqual([lv for _, lv in drafting.split_units_with_level("결재\n  알림 발송\nㄴ 엑셀 출력\n통계")], [0, 1, 1, 0])
+        detail, _ = drafting.suggest_detail(SimpleNamespace(actions=text, constraints="- 개인정보 암호화", integrations=""))
+        self.assertEqual(detail, "\n".join([
+            "○ 회의록 문서작성 기능을 제공하여야 함",
+            "  - 메타데이터를 생성하여야 함",
+            "  - 표준 회의록 양식을 제공하여 초안을 작성할 수 있어야 함",
+            "  - 회의 일시 및 참석자 정보를 자동으로 저장하여야 함",
+            "  - 회의록 완성 시 pdf로 내보내기 기능을 제공하여야 함",
+            "○ 개인정보를 암호화하여야 함",  # 제약 조건은 따로: 위 기능의 하위 항목이 되지 않음
+        ]))
+
+    def test_noun_style_endings_include_common_verbs(self):
+        from . import style
+        self.assertEqual(style.ending_of("회의 일시 및 참석자 정보를 자동으로 저장"), "명사형")
+        self.assertEqual(style.ending_of("정보가 자동으로 저장되어야 함"), "하여야 함")
+
+    def test_leftover_colloquial_is_not_marked_converted(self):
+        row = drafting.convert("양식 쫙 줘서 알아서 해줘서 좋게")[0]
+        self.assertFalse(row["ok"])
+        self.assertIn("그러나 하나만", drafting.convert("그러나 하나만 선택")[0]["sentence"])  # 명사가 아닌 나는 그대로
+
+
 class NaturalLanguageTests(TestCase):
     """평소 말투 → 제안요청서 문장 (기본 문체)"""
     CASES = [
@@ -599,6 +643,32 @@ class AutofillTests(StyleDocMixin, TestCase):
         self.assertEqual(c["items"][0], "￮ 결재선 지정\n  - 결재선을 지정할 수 있도록 개선하여야 함")
         self.assertEqual(len(c["items"]), 2)
 
+    def test_items_inside_other_requirements(self):
+        from unittest import mock
+
+        # 이름이 달라도 세부내용 안의 같은 기능 항목을 찾음 ('회의록 작성' → 'AI 업무지원' 안의 회의록 묶음)
+        from types import SimpleNamespace
+
+        from . import style
+        detail = ("· [법무 지원 서비스]\n· 법령 변경 알림 기능 제공 - 변경 시 담당자 통보 [회의록 작성 지원 서비스]\n"
+                  "· 회의 음성 수집 및 텍스트 변환 기능 제공 - STT 기반 텍스트 변환\n"
+                  "· 회의록 문서작성 기능 제공 - 표준 회의록 양식 적용 문서생성 - 완성 회의록의 PDF 출력 기능 제공 [IP 신청 지원 서비스]\n"
+                  "· IP 신규 신청 자동화 기능 제공")
+        idx = SimpleNamespace(details=[detail, "· 회의록을 작성하여야 함"],
+                              pool=SimpleNamespace(sentences=[("", "SFR-013", "생성형 AI 공통 업무지원", "AI 허브", "OO공사"),
+                                                              ("", "QUR-002", "회의록 작성", "PMO", "XX공단")]))
+        p = style.get(self.ref)
+        with mock.patch.object(style, "_req_index", return_value=idx):
+            got = drafting.similar_blocks(p, "회의록 작성", "SFR")
+        self.assertEqual(len(got), 1)  # 이름이 같은 QUR-002 는 이름 검색이 찾음
+        self.assertEqual(got[0]["req_id"], "SFR-013")
+        self.assertTrue(got[0]["part"])
+        self.assertEqual(got[0]["items"], [
+            "￮ 회의 음성 수집 및 텍스트 변환 기능 제공\n  - STT 기반 텍스트 변환",
+            "￮ 회의록 문서작성 기능 제공\n  - 표준 회의록 양식 적용 문서생성\n  - 완성 회의록의 PDF 출력 기능 제공",
+        ])  # 묶음 제목 '[IP 신청 지원 서비스]'는 떼고, 다른 묶음(법령·IP)은 넣지 않음
+        self.assertEqual(drafting.similar_blocks(p, "기능 관리"), [])  # 흔한 말만 있으면 찾지 않음
+
     def test_default_style_searches_whole_db(self):
         # 문체 기준이 없는 초안도 DB 전체에서 비슷한 요구사항을 찾음
         from .models import Draft
@@ -638,6 +708,42 @@ class AutofillTests(StyleDocMixin, TestCase):
         it = self.draft.items.get()
         self.assertIn("결재선 지정", it.detail)
         self.assertEqual(it.output, "설계서")
+
+    def test_save_records_detail_source(self):
+        # 매핑(비슷한 요구사항) 우선, 못 찾으면 AI 보조 — 저장할 때 출처를 기록해 비율을 잼
+        self._save(name="전자결재", auto_fields="definition,output,detail")
+        self.assertEqual(self.draft.items.get().assist, "similar")
+        self.draft.items.all().delete()
+        self._save(actions="결재 올리면 폰으로 알림 가게 해줘", auto_fields="detail")
+        self.assertEqual(self.draft.items.get().assist, "converted")
+        self.draft.items.all().delete()
+        self._save(detail="￮ 직접 쓴 문장")
+        self.assertEqual(self.draft.items.get().assist, "manual")
+        self.draft.items.all().delete()
+        # AI 문장을 넣었으면 자동 완성 출처보다 'ai' 가 우선, 초안 화면에 확인 표시 (인쇄·복사에서는 빠짐)
+        self._save(name="전자결재", detail="￮ AI가 쓴 문장", auto_fields="definition,output,detail", assist="ai")
+        it = self.draft.items.get()
+        self.assertEqual(it.assist, "ai")
+        r = self.client.get(f"/drafts/{self.draft.pk}/")
+        self.assertContains(r, 'class="warn noprint">FUN-001: 세부내용에 로컬 AI가 쓴 문장')  # 문체 기준의 고유번호
+        # 화면이 보낸 엉뚱한 값은 무시, 세부내용이 비면 출처 없음
+        self.draft.items.all().delete()
+        self._save(detail="￮ 직접 쓴 문장", assist="bogus")
+        self.assertEqual(self.draft.items.get().assist, "manual")
+        self.assertEqual(drafting.detail_source("  ", "ai"), "")
+
+    def test_assist_stats_command(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+        self._save(name="전자결재", auto_fields="definition,output,detail")
+        self._save(name="회의록 요약", detail="￮ AI 문장", assist="ai")
+        out = StringIO()
+        call_command("assist_stats", stdout=out)
+        text = out.getvalue()
+        self.assertIn("요구사항 2개", text)
+        self.assertIn("AI 보조 비율: 50.0%", text)
+        self.assertIn("회의록 요약", text)
 
     def test_required_marks(self):
         r = self.client.get(f"/drafts/{self.draft.pk}/items/new/")

@@ -1,4 +1,4 @@
-"""뉴스 기사에서 핫 용어 뽑기 + 제안요청서에서 찾기
+"""뉴스 기사에서 업계 동향 용어 뽑기 + 제안요청서에서 찾기
 
 뽑는 후보: ① 영문 약어(RAG, MCP, LLM …)  ② '○○ AI' 꼴(피지컬 AI, 온디바이스 AI …)
 ③ 기술 말꼬리가 붙은 한글 낱말(○○에이전트, ○○플랫폼 …).
@@ -24,7 +24,8 @@ SUFFIX = ("에이전트", "플랫폼", "컴퓨팅", "트윈", "자율주행", "�
 RE_KO = re.compile(r"(?<![가-힣])([가-힣]{0,6}(?:%s))(?![가-힣])" % "|".join(SUFFIX))
 # '○○ AI' 에서 ○○ 가 용어가 아니라 수식어·조사 붙은 말인 경우
 RE_JOSA = re.compile(r"(?:는|은|인|한|의|을|를|에|도|로|과|와|서|이|가)$")
-KO_AI_STOP = {"글로벌", "국내", "한국", "규모", "대규모", "소규모", "전체", "일반", "자체", "모든", "새로운", "다양한", "주요", "기업", "정부"}
+KO_AI_STOP = {"글로벌", "국내", "한국", "규모", "대규모", "소규모", "전체", "일반", "자체", "모든", "새로운", "다양한", "주요", "기업", "정부",
+              "기반", "자사", "차세대", "최신", "지역주도형", "대한민국"}  # 꾸밈말·정책 구호
 KO_STOP = set(SUFFIX) | {"플랫폼", "서비스플랫폼", "신모델", "새모델", "비즈니스모델"}  # 말꼬리만 있는 낱말은 용어가 아님
 
 
@@ -79,14 +80,14 @@ def save(rows) -> tuple[int, int]:
 
 
 def active_terms() -> list[tuple]:
-    """제외하지 않은 핫 용어 → [(용어, [별칭들], 분류)]. 기본 사전에 있는 용어는 그 별칭도 함께 찾음"""
+    """제외하지 않은 업계 동향 용어 → [(용어, [별칭들], 분류)]. 기본 사전에 있는 용어는 그 별칭도 함께 찾음"""
     from .models import HotTerm
     known = {_key(t): (a, c) for t, a, c in glossary.load_terms()}
     terms = []
     for h in HotTerm.objects.exclude(status=HotTerm.Status.IGNORED):
         al = [a.strip() for a in h.aliases.split("|") if a.strip()]
         al += known.get(_key(h.name), ([], ""))[0] + [h.name]
-        terms.append((h.name, list(dict.fromkeys(al)), "핫 용어"))
+        terms.append((h.name, list(dict.fromkeys(al)), "업계 동향 용어"))
     return terms
 
 
@@ -95,8 +96,8 @@ def compiled_active():
 
 
 def find_in_rfps(terms=None, context: int = 40) -> list[dict]:
-    """핫 용어별로 나온 제안요청서·사업. 같은 내용 문서(duplicate_of)는 한 번만.
-    terms: [(용어, [별칭], 분류)] (없으면 제외하지 않은 핫 용어 전체)
+    """업계 동향 용어별로 나온 제안요청서·사업. 같은 내용 문서(duplicate_of)는 한 번만.
+    terms: [(용어, [별칭], 분류)] (없으면 제외하지 않은 업계 동향 용어 전체)
     반환: [{term, projects: [{project, file, document_id, snippet}], n_projects}] 사업 수 많은 순"""
     from .models import Document
     terms = terms if terms is not None else active_terms()
@@ -122,11 +123,13 @@ def find_in_rfps(terms=None, context: int = 40) -> list[dict]:
     return sorted(out, key=lambda r: (-r["n_projects"], r["term"]))
 
 
-def find_in_rfps_cached(timeout: int = 3600) -> list[dict]:
-    """find_in_rfps 결과를 캐시에 보관 (전체 제안요청서를 훑는 데 몇 초 걸림).
+def find_in_rfps_cached(timeout: int = 7 * 24 * 3600) -> list[dict]:
+    """find_in_rfps 결과를 파일 캐시(persist)에 보관 (전체 제안요청서를 훑는 데 약 8초).
+    서버를 다시 켜도 남고, 매일 자동 수집(collect_daily)이 끝날 때 미리 계산해 둔다.
     용어·별칭·상태를 바꾸거나 제안요청서가 늘고 바뀌면 키가 달라져서 자동으로 다시 계산"""
     import hashlib
-    from django.core.cache import cache
+    from django.core.cache import caches
+    cache = caches["persist"]
     from django.db.models import Count, Max, Sum
     from .models import Document
     terms = active_terms()

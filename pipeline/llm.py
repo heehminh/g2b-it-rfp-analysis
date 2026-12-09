@@ -71,7 +71,8 @@ def available(max_age: float = 60) -> bool:
 def embed(texts: list[str]) -> list[list[float]]:
     if not texts:
         return []
-    return _post("/api/embed", {"model": settings.EMBED_MODEL, "input": texts})["embeddings"]
+    return _post("/api/embed", {"model": settings.EMBED_MODEL, "input": texts,
+                                "keep_alive": settings.OLLAMA_KEEP_ALIVE})["embeddings"]
 
 
 def chat(messages: list[dict], model: str | None = None, temperature: float | None = 0.2,
@@ -85,6 +86,7 @@ def chat(messages: list[dict], model: str | None = None, temperature: float | No
         "messages": messages,
         "stream": False,
         "think": False,  # qwen3 생각 과정 끄기 (CPU 에서 몇 배 느려짐). 생각 기능이 없는 모델은 무시함
+        "keep_alive": settings.OLLAMA_KEEP_ALIVE,
         "options": options,
     })
     return r.get("message", {}).get("content", "")
@@ -155,11 +157,39 @@ def rerank(query: str, cands: list[dict], qvec: list[float] | None = None) -> li
     return sorted(cands, key=lambda c: -c["score"])
 
 
+FAST_REQS = 12     # 빠른 길: 의미 검색으로 찾을 요구사항 수 (세부내용이 빈 요구사항이 많아 넉넉히)
+FAST_PER_REQ = 2   # 빠른 길: 요구사항 하나에서 가져올 문장 수
+
+
+def fast_examples(qvec: list[float], k: int = 5, where: dict | None = None) -> list[dict]:
+    """색인 순위를 그대로 씀: 비슷한 요구사항 순서대로 문장을 FAST_PER_REQ 개씩 (문장 임베딩 없음 — 후보 30개를
+    다시 임베딩하던 것이 예시 찾기 시간의 대부분이었음)"""
+    reqs = semantic_requirements(qvec, FAST_REQS, where)
+    out, seen = [], set()
+    for r in reqs:
+        n = 0
+        for s in style.sentences_of(r["detail"]):
+            if s in seen or n >= FAST_PER_REQ:
+                continue
+            seen.add(s)
+            n += 1
+            out.append({"sentence": s, "name": r["name"], "title": r["title"], "org": r["org"],
+                        "req_id": r.get("req_id", ""), "lex": r["score"], "score": r["score"], "via": "의미"})
+    return out[:k]
+
+
 def examples(text: str, profile: style.Profile | None = None, k: int = 5, use_rerank: bool = True,
-             where: dict | None = None) -> list[dict]:
+             where: dict | None = None, fast: bool = True, qvec: list[float] | None = None) -> list[dict]:
+    """fast=True: 색인이 있으면 색인 순위 그대로 (빠름, 못 찾으면 예시 없이).
+    색인이 없을 때만 글자 검색 + 후보 문장 임베딩 (느림: 글자 검색 색인을 처음 만들 때 20초쯤)"""
+    from . import vectors
+
     profile = profile or style.get()
     query = query_of(text)
-    qvec = embed([query])[0] if use_rerank else None
+    if use_rerank and qvec is None:
+        qvec = embed([query])[0]
+    if fast and qvec is not None and vectors.count():
+        return fast_examples(qvec, k, where)
     cands = candidates(query, profile, qvec=qvec, where=where)
     if use_rerank:
         cands = rerank(query, cands, qvec)
@@ -189,12 +219,13 @@ def tone_examples(text: str, profile: style.Profile, k: int = 3) -> list[dict]:
 
 # ---------------------------------------------------------------- 3. 쓰기
 
+# 규칙 속 예시는 '○○' 처럼 내용이 없게: 짧은 입력이면 작은 모델이 예시 문장을 그대로 베끼는 일이 있었음
 ENDING_EXAMPLE = {
-    "하여야 함": "~하여야 함 (예: 알림을 발송하여야 함)",
-    "해야 함": "~해야 함 (예: 알림을 발송해야 함)",
-    "할 것": "~할 것 (예: 알림을 발송할 것)",
-    "하여야 한다": "~하여야 한다 (예: 알림을 발송하여야 한다)",
-    "명사형": "명사로 끝냄 (예: 모바일 알림 발송 기능 제공)",
+    "하여야 함": "~하여야 함 (예: ○○을 조회하여야 함)",
+    "해야 함": "~해야 함 (예: ○○을 조회해야 함)",
+    "할 것": "~할 것 (예: ○○을 조회할 것)",
+    "하여야 한다": "~하여야 한다 (예: ○○을 조회하여야 한다)",
+    "명사형": "명사로 끝냄 (예: ○○ 조회 기능 제공)",
 }
 
 SYSTEM = """너는 공공기관 정보화사업 제안요청서의 '요구사항 세부내용'을 쓰는 담당자다.
@@ -208,7 +239,8 @@ SYSTEM = """너는 공공기관 정보화사업 제안요청서의 '요구사항
 - 도입 목적이나 효과(효율성 향상, 신속한 처리 등)를 덧붙이지 않는다. 시스템이 해야 할 기능만 쓴다.
 - 사용자가 말하지 않은 수치, 기간, 조건을 지어내지 않는다.
 - '폰', '내려받기' 같은 일상어는 '모바일', '다운로드' 같은 제안요청서 용어로 바꾼다. '정리한 구절'이 있으면 그 용어를 쓴다.
-- 주어가 기능이면 '~되어야 함', 시스템이 하는 일이면 '~하여야 함'으로 문법에 맞게 쓴다 (예: 알림이 발송되어야 함, 알림을 발송하여야 함)."""
+- 주어가 기능이면 '~되어야 함', 시스템이 하는 일이면 '~하여야 함'으로 문법에 맞게 쓴다 (예: ○○이 조회되어야 함, ○○을 조회하여야 함).
+- 사용자가 말한 기능의 낱말(대상·동작)을 반드시 살려서 쓴다. 조건('~하면', '~시')만 쓰고 끝내지 말고, 하려는 동작(내보내기·다운로드·조회 등)으로 문장을 맺는다."""
 
 TONE_NOTE = "\n- '말투 예시'는 우리가 기준으로 삼은 제안요청서의 실제 문장이다. 끝맺음, 단어 선택, 문장 길이를 이 예시에 맞춘다."
 EXAMPLES_NOTE = "\n- '내용 예시'는 다른 기관 제안요청서에 실제로 있는 비슷한 기능의 문장이다. 용어 선택을 참고하되 내용을 그대로 베끼지 않는다."
@@ -221,9 +253,8 @@ def build_messages(text: str, exs: list[dict], ending: str, profile: style.Profi
     system = SYSTEM.format(ending=ENDING_EXAMPLE.get(ending, ENDING_EXAMPLE["하여야 함"]),
                            self_term=profile.self_term, prefer=prefer)
     parts = []
-    if tone:
-        system += TONE_NOTE
-        parts.append("말투 예시:\n" + "\n".join(f"- {e['sentence']}" for e in tone))
+    if tone:  # 말투 예시는 system 에: 여러 줄을 차례로 쓸 때 앞부분이 같아 Ollama 가 이어 씀(프롬프트 캐시)
+        system += TONE_NOTE + "\n\n말투 예시:\n" + "\n".join(f"- {e['sentence']}" for e in tone)
     if exs:
         system += EXAMPLES_NOTE
         parts.append("내용 예시:\n" + "\n".join(f"- {e['sentence']}" for e in exs))
@@ -269,6 +300,22 @@ _TO_BASE = [
 ]
 
 
+# 'N이/가 V하여야 함' 에서 N 이 하는 쪽(사람·시스템)이 아니면 받는 쪽이므로 '되어야 함' ('알림이 발송하여야 함' → '알림이 발송되어야 함')
+_AGENTS = {"시스템", "사용자", "관리자", "담당자", "수행사", "제안사", "사업자", "발주기관", "운영자", "결재자", "신청자", "작성자"}
+_SUBJ_ACTIVE = re.compile(r"(?P<n>\S+?)(?:이|가) (?P<v>[가-힣]{2,}?)하여야 함$")
+
+
+def fix_voice(s: str) -> str:
+    m = _SUBJ_ACTIVE.search(s)
+    if m and m.group("n") not in _AGENTS and not m.group("n").endswith(tuple(_AGENTS)):
+        return s[:m.start("v")] + m.group("v") + "되어야 함"
+    return s
+
+
+# 입력에 없던 군더더기 머리말 ('발주기관이 요구하는 회의록 …')
+_FILLER = re.compile(r"^(?:발주기관|사용자|고객|기관)(?:이|가|에서) (?:요구하는|원하는|필요로 하는|요청한)\s+")
+
+
 def fit_tone(sentence: str, profile: style.Profile) -> str:
     """끝맺음·자기 지칭·단어를 문체 기준 제안요청서에 맞춤"""
     s = sentence.strip().rstrip(".")
@@ -276,7 +323,47 @@ def fit_tone(sentence: str, profile: style.Profile) -> str:
         if pat.search(s):
             s = pat.sub(rep, s)
             break
+    s = fix_voice(s)
+    s = _FILLER.sub("", s)
     return drafting.styled(s, profile)  # '발주기관' → 기준 문서의 자기 지칭, 연동 → 연계 등도 여기서
+
+
+_KEY_STOP = {"기능", "시", "등", "및", "경우", "때", "가능", "관련", "통해", "자동", "자동으로"}
+_KEY_JOSA = re.compile(r"(으로|에서|에게|까지|부터|해서|하여|하고|하는|되는|되면|하면|이랑|랑|은|는|이|가|을|를|에|와|과|로|의|도|만)$")
+_SYN = {a: b for x, y in style.SYNONYMS for a, b in ((x, y), (y, x))}
+# 일상어 → 제안요청서 용어 (앞 두 글자 기준): AI 가 바르게 바꿔 쓴 것을 '빠뜨림'으로 보지 않게
+_SYN.update({"내려": "다운", "받기": "다운", "올려": "업로", "올리": "업로", "보여": "표시", "넘어": "전송", "넘겨": "전송"})
+# 문법이 깨진 끝맺음: '내보내되어야 함', '하되어야 함' 처럼 동사 줄기에 '되어야'를 붙인 것
+_BROKEN = re.compile(r"(내|하|되|주|보|가|오|우|르)되어야\s?함$")
+# 끝맺음이 문장 중간에 들어간 것: '메타데이터가 생성되어야 함 및 양식이 제공되어야 함으로써 …'
+_MID_ENDING = re.compile(r"(?:하여야|되어야|해야|돼야)\s?함\S*\s+\S")
+
+
+def key_words(text: str) -> list[str]:
+    """입력의 핵심 낱말 (정리한 구절에서 조사를 떼고 '기능'·'시' 같은 말은 뺌)"""
+    out = []
+    for w in re.findall(r"[A-Za-z0-9]+|[가-힣]{2,}", query_of(text)):
+        if re.match(r"[가-힣]", w) and len(w) > 2:
+            w = _KEY_JOSA.sub("", w)
+        if len(w) >= 2 and w not in _KEY_STOP:
+            out.append(w)
+    return out
+
+
+def on_topic(sentence: str, text: str) -> bool:
+    """AI 문장이 입력 내용을 지켰는지.
+    - 핵심 낱말이 3분의 1 넘게 빠지면 버림 (예: '회의록 완성되면 pdf로 내보내기' → '회의록이 완성되어야 함':
+      조건만 쓰고 정작 하려는 일(pdf 내보내기)을 빠뜨림 / 규칙 속 예시를 베낀 엉뚱한 문장)
+    - 한글 낱말은 앞 두 글자만 같아도 인정 (내보내기 ↔ 내보내), 연동↔연계·표출↔표시는 같은 말로 봄
+    - '내보내되어야 함' 처럼 문법이 깨진 끝맺음도 버림"""
+    if not sentence or _BROKEN.search(sentence) or _MID_ENDING.search(sentence):
+        return False
+    keys, low = key_words(text), sentence.lower()
+
+    def hit(k):
+        return k.lower() in low or (re.match(r"[가-힣]", k) and (k[:2] in low or _SYN.get(k[:2], "\0") in low))
+    miss = [k for k in keys if not hit(k)]
+    return len(miss) <= len(keys) // 3
 
 
 def _fallback(text: str, profile: style.Profile) -> str:
@@ -295,7 +382,7 @@ def write(text: str, profile: style.Profile | None = None, model: str | None = N
     t1 = time.time()
     raw = chat(build_messages(text, exs, profile.ending, profile, tone), model)
     first = clean(raw)
-    sentence = fit_tone(first, profile)
+    sentence = fit_tone(first, profile) if on_topic(first, text) else ""
     fallback = False
     if style.ending_of(sentence) != profile.ending:
         rule = _fallback(text, profile)
@@ -305,6 +392,51 @@ def write(text: str, profile: style.Profile | None = None, model: str | None = N
     return {"sentence": sentence, "raw": raw, "examples": exs, "tone": tone, "ending": got,
             "ending_ok": got == profile.ending, "fixed": sentence != first and not fallback, "fallback": fallback,
             "search_seconds": round(t1 - t0, 1), "seconds": round(time.time() - t1, 1)}
+
+
+def _judge(unit: str, out_text: str, profile: style.Profile) -> tuple[str, str]:
+    """(맞춘 AI 문장, 버린 까닭) — 까닭: '' 통과 / 'content' 내용·문법 / 'tone' 끝맺음"""
+    first = clean(out_text)
+    if not first or not on_topic(first, unit):
+        return "", "content"
+    sentence = fit_tone(first, profile)
+    if style.ending_of(sentence) != profile.ending:
+        return sentence, "tone"
+    return sentence, ""
+
+
+def _row(i: int, unit: str, out_text: str, profile: style.Profile, exs: list[dict]) -> dict:
+    sentence, reason = _judge(unit, out_text, profile)
+    fallback = False
+    if reason:
+        rule = _fallback(unit, profile)
+        if rule and style.ending_of(rule) == profile.ending:
+            sentence, fallback = rule, True
+    ex = exs[0] if exs else None
+    return {"i": i, "original": unit, "sentence": sentence, "ok": style.ending_of(sentence) == profile.ending,
+            "fallback": fallback, "reason": reason if fallback else "",
+            "example": {"sentence": ex["sentence"], "title": ex["title"], "org": ex["org"]} if ex else None}
+
+
+def write_many(units: list[str], profile: style.Profile | None = None, model: str | None = None, k: int = 3):
+    """여러 줄을 차례로 쓰고 한 줄이 끝날 때마다 결과를 돌려줌 (generator, 화면에 바로 표시).
+    - 입력 임베딩은 한 번에, 예시는 색인 순위 그대로 (fast_examples, 줄마다 0.3초)
+    - 말투 예시는 모든 줄에 같은 것을 system 에 둠 → 두 번째 줄부터 Ollama 가 프롬프트 앞부분을 다시 읽지 않음
+    - 한 번 호출로 모든 줄을 쓰게 해 봤으나(번호 붙여 출력) qwen2.5:7b 가 첫 줄만 쓰고 멈추는 일이 잦아 줄마다 호출함"""
+    profile = profile or style.get()
+    units = [u.strip() for u in units if u.strip()]
+    if not units:
+        return
+    vecs = embed([query_of(u) for u in units])
+    tone = tone_examples(" ".join(units), profile)
+    for i, (u, v) in enumerate(zip(units, vecs), 1):
+        exs = examples(u, profile, k=k, qvec=v)
+        msgs = build_messages(u, exs, profile.ending, profile, tone)
+        raw = chat(msgs, model, num_predict=120)
+        if _judge(u, raw, profile)[1] == "content":
+            # 내용을 빠뜨렸거나 문법이 깨진 문장은 한 번 더 써 봄 (조금 다르게 쓰도록 온도를 올림)
+            raw = chat(msgs, model, temperature=0.6, num_predict=120)
+        yield _row(i, u, raw, profile, exs)
 
 
 def write_baseline(text: str, model: str | None = None) -> dict:

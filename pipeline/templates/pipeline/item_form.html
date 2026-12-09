@@ -23,6 +23,7 @@
 {% endif %}
 <form method="post"{% if deleted %} action="{% url 'pipeline:item_new' draft.pk %}"{% endif %} data-autofill-url="{% url 'pipeline:autofill' draft.pk %}">{% csrf_token %}
   <input type="hidden" name="auto_fields" id="auto_fields" value="">
+  <input type="hidden" name="assist" id="assist" value="{{ item.assist|default:'' }}">
   {% if not deleted %}<input type="hidden" name="base_rev" value="{{ base_rev }}">{% endif %}
   <div class="grid2">
     <div>
