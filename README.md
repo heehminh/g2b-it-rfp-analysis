@@ -18,6 +18,7 @@ pipeline/               앱: 모델, 화면, 수집·추출·파싱       ← �
   docx_export.py        초안 → Word(.docx): 제안요청서 전체(표지·목차·장), 요구사항 정의서
   rfpdoc.py             제안요청서 양식: 표준 양식, 쓰던 제안요청서에서 목차(장) 떼기
   rfp_template/standard.json  표준 양식의 공통 장 (공공기관 SW 용역 제안요청서에서 기관·사업 고유 내용을 지움)
+  rfp_template/build/   표준 양식 만들기 (원본 XHTML 내려받기·확인 → 표 모양 글 → 공통 양식)
   style.py              문체 기준 (참고 제안요청서의 말투·고유번호·글머리 학습, 비슷한 문장 찾기)
   templates/, static/   화면 템플릿, CSS (외부 CDN 없음)
   sources/              나라장터 API(g2b), 기관 자체 전자조달(korail), HTTP 공통
@@ -121,6 +122,7 @@ Django 관리자 화면(`/admin/`)은 쓰지 않습니다(주소 자체를 없�
 | `korail_fetch` | 기관 자체 전자조달 용역 입찰공고(`--bid`)·사전공개(`--prespec`) 상세 + 첨부 다운로드 |
 | `extract_text` | HWP/HWPX/PDF 본문 텍스트 추출 (HWP·HWPX 표 셀은 `│`로 구분, PDF는 페이지 단위) |
 | `parse_reqs` | 제안요청서 텍스트에서 요구사항 표를 뽑아 개수 확인·CSV 저장 |
+| `build_standard_template` | 표준 양식(`pipeline/rfp_template/standard.json`) 다시 만들기. 원본(공개 제안요청서를 웹 뷰어가 바꾼 XHTML 77쪽)이 `99_참고자료/표준양식_원본/`에 없으면 내려받고, 쪽마다 SHA-256(`rfp_template/build/source_sha256.json`)으로 같은 원본인지 확인한 뒤 만듦. 원본 기관·담당자 흔적이 남으면 실패. `--check` 는 저장하지 않고 지금 파일과 같은지만 확인. 원본에는 담당자 이름·연락처가 있어 저장소에 넣지 않음 |
 | `korail_rfps` | 기관 자체 전자조달 '사전공개 > 제안요청서' 목록에서 정보화 관련 건을 골라 다운로드 → 텍스트 추출 → DB 등록 (한 건씩 끝내고 다음 건, 이미 받은 건은 건너뜀, 담당자 정보는 저장하지 않음) |
 
 ```powershell
@@ -141,6 +143,10 @@ Django 관리자 화면(`/admin/`)은 쓰지 않습니다(주소 자체를 없�
 # 중점 분야 공고의 제안요청서 받기 (한 번에 20건씩)
 .venv\Scripts\python manage.py g2b_docs --list-only
 .venv\Scripts\python manage.py g2b_docs --limit 20
+
+# 표준 양식 다시 만들기 (원본이 없으면 내려받음) / 지금 파일과 같은지만 확인
+.venv\Scripts\python manage.py build_standard_template
+.venv\Scripts\python manage.py build_standard_template --check
 
 # 테스트
 .venv\Scripts\python manage.py test pipeline

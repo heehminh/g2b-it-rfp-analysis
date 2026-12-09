@@ -12,6 +12,7 @@
 !.gitignore
 !README.md
 !SECURITY.md
+!WORK_ORDER.md
 !requirements.txt
 !*.py
 !.env.example
@@ -20,6 +21,7 @@
 !pipeline/static/**
 !pipeline/rules/*.yaml
 !pipeline/rfp_template/*.json
+!pipeline/rfp_template/build/*.json
 
 # ------------------------------------------------------------
 # 항상 제외 (위 허용 목록보다 우선)

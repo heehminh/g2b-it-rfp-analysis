@@ -423,6 +423,27 @@ class StandardTemplateTests(SimpleTestCase):
         got = rfpdoc.fill("{발주기관} {사업명} {담당자} {연락처}", d)
         self.assertEqual(got, "우리공사 새 사업 홍길동 [작성 필요: 연락처]")
 
+    def test_build_reproduces_standard_json(self):
+        """원본(로컬 99_참고자료/표준양식_원본)이 있으면 만들기 스크립트 결과가 저장소의 standard.json 과 같아야 함"""
+        from django.conf import settings
+        from pipeline.management.commands.build_standard_template import DEFAULT_SRC
+        from pipeline.rfp_template.build import source, template, xhtml_layout
+        src = settings.BASE_DIR / DEFAULT_SRC
+        if source.check(src):
+            self.skipTest(f"원본 없음: {src} (manage.py build_standard_template 로 내려받음)")
+        data, left = template.build(xhtml_layout.convert(source.read_pages(src)))
+        self.assertEqual({w: n for w, n in left.items() if n}, {})
+        self.assertEqual(template.dumps(data), rfpdoc.TEMPLATE_PATH.read_text(encoding="utf-8"))
+
+    def test_cell_style_from_viewer_td(self):
+        from pipeline.rfp_template.build.xhtml_layout import cell_style
+        got = cell_style("background-color:#000080; border-left:#999999 1.00pt dotted; border-top:1.00pt solid;"
+                         " border-right:none; border-bottom:#000000 2.00pt double")
+        self.assertEqual(got, {"bg": "000080", "bd": [["dotted", 0.5, "999999"], ["single", 0.5, "000000"],
+                                                       None, ["double", 2.0, "000000"]]})
+        self.assertEqual(cell_style("background-color:#ffffff; border-left:1pt solid; border-top:1pt solid;"
+                                    " border-right:1pt solid; border-bottom:1pt solid"), {})
+
 
 HWPX_SECTION = """<?xml version="1.0" encoding="UTF-8"?>
 <hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
