@@ -38,6 +38,8 @@ class Project(models.Model):
     org_type = models.CharField("기관유형", max_length=50, blank=True)
     rule_version = models.CharField("분류 규칙 버전", max_length=20, blank=True)
     note = models.TextField("메모", blank=True)
+    manual_fields = models.JSONField("직접 고친 칸", default=list, blank=True,
+                                     help_text="관리 화면에서 고친 칸(사업명·금액 등). 공고를 다시 받아도 이 칸은 덮어쓰지 않음")
     created = models.DateTimeField(auto_now_add=True)
     updated = models.DateTimeField(auto_now=True)
 
@@ -136,6 +138,8 @@ class Requirement(models.Model):
     detail = models.TextField("세부내용", blank=True)
     detail_count = models.PositiveIntegerField("세부항목 수", default=0)
     output = models.TextField("산출정보", blank=True)
+    edited = models.BooleanField("직접 고침", default=False,
+                                 help_text="관리 화면에서 고친 요구사항. 이 문서는 다시 파싱해도 지우지 않음")
 
     class Meta:
         verbose_name = verbose_name_plural = "요구사항"
@@ -272,6 +276,14 @@ class DraftMember(models.Model):
         return f"{self.draft} · {self.user} ({self.get_role_display()})"
 
 
+class Assist(models.TextChoices):
+    """세부내용을 어떻게 채웠는지. 매핑(비슷한 요구사항)이 기본, 못 찾으면 AI 보조 — 그 비율을 재기 위해 저장"""
+    SIMILAR = "similar", "비슷한 요구사항에서 가져옴"
+    CONVERTED = "converted", "규칙으로 문장 변환"
+    AI = "ai", "AI 보조"
+    MANUAL = "manual", "직접 작성"
+
+
 class DraftItem(models.Model):
     draft = models.ForeignKey(Draft, verbose_name="초안", on_delete=models.CASCADE, related_name="items")
     category = models.CharField("분류", max_length=3, choices=ReqCategory.choices, default=ReqCategory.SFR)
@@ -288,6 +300,8 @@ class DraftItem(models.Model):
     suggested_detail = models.TextField("자동 변환 세부내용", blank=True)
     detail = models.TextField("세부내용(최종)", blank=True)
     output = models.CharField("산출정보", max_length=300, blank=True)
+    assist = models.CharField("세부내용 출처", max_length=10, choices=Assist.choices, blank=True,
+                              help_text="저장할 때 기록. 'AI 보조'는 초안 화면에 확인 표시가 붙음")
     # 같이 쓰기: 저장할 때마다 1씩 올라가는 번호(먼저 저장한 사람이 있는지 확인용)와 마지막으로 고친 사람
     rev = models.PositiveIntegerField("수정 번호", default=0)
     last_editor = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="마지막 수정자", null=True, blank=True,
@@ -316,6 +330,9 @@ class Profile(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, verbose_name="사용자", on_delete=models.CASCADE,
                                 related_name="profile")
     department = models.CharField("부서", max_length=100, blank=True)
+    approved_at = models.DateTimeField("가입 승인 시각", null=True, blank=True,
+                                       help_text="비어 있고 비활성이며 로그인한 적 없으면 승인 대기. "
+                                                 "승인 후 로그인 전에 정지해도 승인 대기로 돌아가지 않게 따로 기록")
 
     class Meta:
         verbose_name = verbose_name_plural = "회원 추가 정보"
@@ -340,7 +357,7 @@ class HotTerm(models.Model):
     updated = models.DateTimeField(auto_now=True)
 
     class Meta:
-        verbose_name = verbose_name_plural = "핫 용어"
+        verbose_name = verbose_name_plural = "업계 동향 용어"
         ordering = ["-articles", "name"]
 
     def __str__(self):

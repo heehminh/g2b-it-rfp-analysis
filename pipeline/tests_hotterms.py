@@ -19,6 +19,23 @@ class ExtractTests(TestCase):
         self.assertEqual(it["desc"], "MCP & LLM")
         self.assertEqual(it["day"], date(2026, 12, 7))
 
+    def test_same_article_in_several_feeds_counts_once(self):
+        """전자신문 SW·AI·보안 피드처럼 같은 기사가 여러 피드에 실려도 기사 1건으로 센다"""
+        from unittest import mock
+
+        def feed(*items):
+            body = "".join(f"<item><title><![CDATA[{t}]]></title><link>{l}</link><description>d</description></item>"
+                           for t, l in items)
+            return (f'<?xml version="1.0"?><rss><channel>{body}</channel></rss>'.encode(), {})
+        same = ("피지컬 AI 투자 확대", "https://x.kr/news/1")
+        feeds = {"A": feed(same, ("피지컬 AI 로봇", "https://x.kr/news/2")),
+                 "B": feed(same),                                                     # 같은 링크
+                 "C": feed(("피지컬  AI 투자 확대 ", "https://x.kr/section/ai/1"))}     # 다른 링크, 같은 제목(공백만 다름)
+        with mock.patch.object(news, "fetch", side_effect=lambda url, **kw: feeds[url]):
+            items = news.fetch_all({"A": "A", "B": "B", "C": "C"})
+        self.assertEqual(sorted(i["title"] for i in items), ["피지컬 AI 로봇", "피지컬 AI 투자 확대"])
+        self.assertEqual(hotterms.rank(items, 2), [("피지컬 AI", 2, None)])   # 4번이 아니라 2번
+
     def test_extract(self):
         got = hotterms.extract("피지컬AI와 RAG, 있는 AI, CEO 발언, 오픈 AI, MOU 체결, AI 에이전트 플랫폼")
         self.assertIn("RAG", got)
@@ -39,6 +56,34 @@ class ExtractTests(TestCase):
         self.assertEqual(hotterms.save([("rag", 9, date(2026, 12, 2))]), (0, 1))
         t = HotTerm.objects.get()
         self.assertEqual((t.articles, t.status, t.aliases), (9, "ignored", "검색증강생성"))
+
+
+class FinderTests(TestCase):
+    """빠른 찾기(Finder)가 원래 정규식(compile_terms, re.I)과 같은 자리를 찾는지"""
+    def test_same_as_regex(self):
+        from . import glossary
+        cases = [
+            (["SDV"], "xSDV 와 sdv2 와 Sdv 차량"),             # 앞뒤가 영문자면 아님, 대소문자 무시
+            (["피지컬 AI", "Physical AI"], "피지컬AI, physical   ai, 피지컬 AIs"),
+            (["AX", "AI 전환"], "tax max AI  전환 AX"),       # 낱말 안의 ax 는 건너뜀
+            (["ERP", "전사적 자원 관리"], "전사적자원관리(ERP)"),  # 같은 자리면 긴 별칭 우선
+            (["RAG"], "없음"),
+        ]
+        for aliases, text in cases:
+            rx = glossary.compile_terms([("t", aliases, "")])[0][2]
+            m = rx.search(text)
+            self.assertEqual(glossary.Finder(aliases).search(text.lower()), m and m.span(), (aliases, text))
+
+    def test_cached_page_follows_status_change(self):
+        from django.core.cache import cache
+        cache.clear()
+        HotTerm.objects.create(name="RAG", articles=5)
+        p = Project.objects.create(key="k", name="지식검색 구축", org="OO공사")
+        n = Notice.objects.create(source=Source.MANUAL, notice_no="1", title=p.name, project=p)
+        Document.objects.create(notice=n, file_name="r.hwp", kind=Document.Kind.RFP, text="RAG 기반")
+        self.assertEqual(hotterms.find_in_rfps_cached()[0]["n_projects"], 1)
+        HotTerm.objects.update(status=HotTerm.Status.IGNORED)
+        self.assertEqual(hotterms.find_in_rfps_cached(), [])  # 제외하면 캐시가 아니라 새로 계산
 
 
 class RfpMatchTests(StaffMixin, TestCase):

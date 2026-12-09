@@ -27,6 +27,8 @@ class GapTests(StaffMixin, TestCase):
         return p
 
     def setUp(self):
+        from django.core.cache import cache
+        cache.clear()   # 테스트마다 DB를 되돌려 같은 번호가 다시 쓰이므로 묶음 캐시도 비움
         super().setUp()
         self.mk("A그룹포털", ["업무포털"], ["통합검색", "SSO 연계", "모바일 접근", "게시판"])
         self.mk("B업무포털", ["업무포털"], ["통합 검색", "SSO연계", "게시판"])
@@ -80,3 +82,94 @@ class GapTests(StaffMixin, TestCase):
         other = get_user_model().objects.create_user("x", password="p")
         d = Draft.objects.create(title="남의 초안", owner=other)
         self.assertEqual(self.client.get(f"/drafts/{d.pk}/gaps/").status_code, 404)
+
+
+def _reference_clusters(rows):
+    """속도 개선 전 묶기 방식 그대로 (비교 기준). 요구사항마다 앞에서부터 모든 묶음과 비교해 처음 맞는 묶음에 넣음"""
+    clusters = []
+    for r in rows:
+        norm = gaps.normalize(r["name"])
+        if len(norm) < 2:
+            continue
+        for c in clusters:
+            if gaps.similarity(norm, c["rep"]) >= gaps.SAME:
+                break
+        else:
+            c = {"rep": norm, "names": {}, "projects": set(), "cats": {}, "ex": {}}
+            clusters.append(c)
+        c["names"][r["name"].strip()] = c["names"].get(r["name"].strip(), 0) + 1
+        c["projects"].add(r["project_id"])
+        cat = gaps.category_of(Requirement(category=r["category"], req_id=r["req_id"]))
+        c["cats"][cat] = c["cats"].get(cat, 0) + 1
+        if r["detail"] and r["project_id"] not in c["ex"]:
+            c["ex"][r["project_id"]] = r["detail"].strip()[:300]
+    return clusters
+
+
+class FastClusterTests(SimpleTestCase):
+    """빠른 묶기(색인 사용)가 예전 방식과 똑같은 묶음을 만드는지"""
+
+    def rows(self, n=3000, seed=7):
+        import random
+        rnd = random.Random(seed)
+        words = ["통합", "검색", "전자", "결재", "모바일", "접근", "게시판", "일정", "관리", "예산", "편성", "SSO", "연계",
+                 "인사", "급여", "회계", "자산", "보안", "로그", "권한", "사용자", "알림", "통계", "보고서", "ERP", "API", "기능",
+                 "시스템", "데이터", "이관", "백업", "조회", "등록", "승인", "반려", "문서", "첨부", "메일", "포털", "대시보드"]
+        out = []
+        for i in range(n):
+            k = rnd.randint(1, 4)
+            name = rnd.choice(["", " ", "  "]).join(rnd.choice(words) for _ in range(k))
+            if rnd.random() < 0.1:
+                name = f"{rnd.randint(1, 9)}. {name}"
+            if rnd.random() < 0.1:
+                name += " (모바일)"
+            if rnd.random() < 0.03:
+                name = rnd.choice(["가", "A", "", "  "])   # 너무 짧아 빠지는 명칭
+            out.append({"project_id": rnd.randint(1, 60), "name": name, "category": rnd.choice(["기능 요구사항", "보안 요구사항", ""]),
+                        "req_id": rnd.choice(["SFR-001", "SER-002", "XXX-1"]), "detail": rnd.choice(["", f"세부 {i}"])})
+        return out
+
+    def test_same_clusters_as_reference(self):
+        for seed in (1, 7, 42):
+            rows = self.rows(seed=seed)
+            want, got = _reference_clusters(rows), gaps.cluster_rows(rows)
+            self.assertEqual(len(got), len(want), seed)
+            for a, b in zip(want, got):
+                self.assertEqual((a["rep"], a["names"], a["projects"], a["cats"], a["ex"]),
+                                 (b["rep"], b["names"], set(b["projects"]), b["cats"], b["ex"]), seed)
+
+
+class GapCacheTests(GapTests):
+    """묶기 결과는 비교 대상 사업이 같으면 캐시에서 다시 씀. '해당 없음'·초안 항목 거르기는 매번 새로"""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        super().setUp()
+
+    def test_second_call_does_not_recluster(self):
+        from unittest import mock
+        first = gaps.find_gaps(self.draft)
+        with mock.patch.object(gaps, "cluster_rows", side_effect=AssertionError("다시 묶으면 안 됨")):
+            again = gaps.find_gaps(self.draft)
+            self.draft.dismissed_gaps = [next(i["key"] for i in first["items"] if i["name"] == "통합검색")]
+            self.draft.save()
+            dismissed = gaps.find_gaps(self.draft)
+        self.assertEqual(first, again)
+        self.assertNotIn("통합검색", self.names(dismissed))
+        self.assertIn("SSO연계", self.names(dismissed))
+
+    def test_new_requirement_invalidates_cache(self):
+        gaps.find_gaps(self.draft)
+        self.mk("E통합포털", ["업무포털"], ["일정 관리"])        # 일정관리가 2개 사업이 됨
+        self.assertEqual(self.names(gaps.find_gaps(self.draft)).get("일정관리"), 2)
+
+    def test_requirement_edit_invalidates_cache(self):
+        from .forms import RequirementEditForm
+        gaps.find_gaps(self.draft)
+        r = Requirement.objects.filter(name="통합 검색").first()
+        form = RequirementEditForm({"req_id": r.req_id, "category": r.category, "name": "전자 결재", "definition": "",
+                                    "detail": "", "output": ""}, instance=r)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        self.assertNotEqual(self.names(gaps.find_gaps(self.draft)).get("통합검색"), 3)

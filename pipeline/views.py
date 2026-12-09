@@ -8,6 +8,7 @@
 """
 import io
 import re
+import time
 from types import SimpleNamespace
 from urllib.parse import quote
 
@@ -19,11 +20,12 @@ from functools import wraps
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import PasswordChangeView
 from django.db import IntegrityError, transaction
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db.models import Count, F, Max, Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
+from django.utils import timezone
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
@@ -56,11 +58,9 @@ def snippet(text: str, terms: list[str], width: int = 90) -> str:
 
 @login_required
 def trends(request):
-    """업계 핫 용어가 나온 제안요청서"""
+    """업계 동향 용어가 나온 제안요청서"""
     from .models import HotTerm
-    res = hotterms.find_in_rfps()
-    for r in res:
-        r["projects"] = r["projects"][:10]
+    res = [dict(r, projects=r["projects"][:10]) for r in hotterms.find_in_rfps_cached()]   # 캐시 안의 목록은 건드리지 않음
     n_terms = HotTerm.objects.exclude(status=HotTerm.Status.IGNORED).count()
     return render(request, "pipeline/trends.html", {"results": res, "n_terms": n_terms,
                   "updated": HotTerm.objects.aggregate(m=Max("updated"))["m"]})
@@ -275,14 +275,34 @@ def staff_required(view):
     return wrapper
 
 
-PENDING = Q(is_active=False, last_login__isnull=True)      # 가입 신청 후 아직 승인 전 (한 번도 로그인한 적 없음)
-SUSPENDED = Q(is_active=False, last_login__isnull=False)   # 로그인한 적 있는데 지금은 막힌 계정
+# 가입 신청 후 아직 승인 전: 비활성 + 로그인한 적 없음 + 승인 기록 없음 (부서 정보 행이 없어도 승인 전으로 봄)
+PENDING = Q(is_active=False, last_login__isnull=True, profile__approved_at__isnull=True)
+# 승인된 뒤 막힌 계정: 로그인한 적 있거나 승인 기록이 있음 (승인만 받고 로그인 전에 정지한 경우 포함)
+SUSPENDED = Q(is_active=False) & (Q(last_login__isnull=False) | Q(profile__approved_at__isnull=False))
 MEMBER_STATUS = {"active": ("사용 중", Q(is_active=True)), "pending": ("승인 대기", PENDING),
                  "suspended": ("정지", SUSPENDED)}
 
 
+def _approved_at(u):
+    try:
+        return u.profile.approved_at
+    except ObjectDoesNotExist:   # 부서 정보 행이 없는 계정
+        return None
+
+
 def _status_of(u) -> str:
-    return "active" if u.is_active else ("pending" if u.last_login is None else "suspended")
+    if u.is_active:
+        return "active"
+    return "pending" if u.last_login is None and _approved_at(u) is None else "suspended"
+
+
+def mark_approved(user) -> None:
+    """승인된 계정으로 기록 (가입 승인, 정지할 때). 이미 기록돼 있으면 그대로"""
+    from .models import Profile
+    p, _ = Profile.objects.get_or_create(user=user)
+    if p.approved_at is None:
+        p.approved_at = timezone.now()
+        p.save(update_fields=["approved_at"])
 
 
 @staff_required
@@ -295,8 +315,10 @@ def member_approvals(request):
         if user is None:  # 이미 처리됐거나 승인 대기가 아닌 계정
             messages.error(request, "승인 대기 중인 신청을 찾지 못했습니다. 이미 처리되었을 수 있습니다.")
         elif action == "approve":
-            user.is_active = True
-            user.save(update_fields=["is_active"])
+            with transaction.atomic():
+                user.is_active = True
+                user.save(update_fields=["is_active"])
+                mark_approved(user)
             messages.info(request, f"{user.get_username()}님의 가입을 승인했습니다. 이제 로그인할 수 있습니다.")
         elif action == "reject":
             name = user.get_username()
@@ -499,11 +521,16 @@ def item_edit(request, pk, item_pk=None):
             it.output = drafting.DEFAULT_OUTPUT.get(it.category, "")
         # 화면에서 자동으로 채운 뒤 사람이 고치지 않은 칸은 최종 입력값으로 다시 계산
         auto = {f for f in request.POST.get("auto_fields", "").split(",") if f in ("definition", "output", "detail")}
+        auto_kind = ""
         if auto:
             fill = drafting.autofill(it.category, it.name, it.actions, it.integrations, it.constraints, profile)
             for f in auto:
                 if fill[f]:
                     setattr(it, f, fill[f])
+            if "detail" in auto and fill["detail"]:
+                auto_kind = fill["source"]["kind"]
+        # 세부내용 출처 (매핑·규칙 변환·AI·직접): AI 보조 비율을 재고, AI 문장이 든 항목에 확인 표시를 붙이기 위해
+        it.assist = drafting.detail_source(it.detail, request.POST.get("assist", ""), auto_kind, it.suggested_detail)
         it.last_editor = request.user
         state, cur = _commit_item(draft, it, existing, base_rev)
         if state == "ok":
@@ -523,6 +550,7 @@ def item_edit(request, pk, item_pk=None):
     if item and request.method == "GET":
         rows = drafting.convert((item.actions or "") + "\n" + (item.constraints or ""), profile, with_similar=True)
     ctx = {"form": form, "draft": draft, "item": item, "profile": profile, "rows": rows,
+           "ai_on": settings.LLM_ENABLED,  # 켜져 있는지는 누를 때 확인 (화면을 열 때마다 Ollama 를 부르지 않음)
            "display_id": profile.req_id(item.category, item.seq) if item else "",
            "conflict": conflict, "deleted": deleted, "base_rev": base_rev,
            "item_pk": item.pk if item and not deleted else None}
@@ -540,6 +568,54 @@ def autofill(request, pk):
     res = drafting.autofill(category, (g("name") or "").strip()[:200], g("actions") or "",
                             g("integrations") or "", g("constraints") or "", style.get(draft.style_ref))
     return JsonResponse(res)
+
+
+AI_POLISH_MAX = 5  # 한 번에 다듬는 줄 수
+
+
+@login_required
+@require_POST
+def ai_polish(request, pk):
+    """'하고 싶은 것'·'제약 조건'의 줄마다 로컬 AI 로 제안요청서 문장을 씀 (저장하지 않음).
+    여러 줄을 AI 한 번 호출로 쓰고(llm.write_many), 한 줄이 끝날 때마다 바로 보냄:
+    응답은 한 줄에 JSON 하나 (application/x-ndjson) — {"meta"} → {"row"}… → {"done"} (도중 실패는 {"error"}).
+    말투는 초안의 문체 기준 제안요청서를 따르고, 맞지 않으면 규칙 기반 문장을 돌려줌"""
+    import json
+
+    from django.http import StreamingHttpResponse
+
+    from . import llm
+
+    draft = _draft(request, pk, collab.EDITOR)[0]
+    pairs = [p for f in ("actions", "constraints")  # 따로 나눔: 제약의 '- …' 줄이 기능의 하위 항목이 되지 않게
+             for p in drafting.split_units_with_level(request.POST.get(f) or "") if p[0].strip()]
+    units = [u for u, _ in pairs]
+    if not units:
+        return JsonResponse({"error": "'하고 싶은 것'이나 '제약 조건'에 문장을 먼저 적어 주세요."}, status=400)
+    if not llm.available():
+        return JsonResponse({"error": "로컬 AI(Ollama)가 꺼져 있습니다. Ollama 를 켠 뒤 다시 시도하세요."}, status=503)
+    profile = style.get(draft.style_ref)
+    todo = [u[:300] for u in units[:AI_POLISH_MAX]]
+    levels = [lv for _, lv in pairs[:AI_POLISH_MAX]]
+
+    def lines():
+        t0 = time.time()
+        yield json.dumps({"meta": {"n": len(todo), "originals": todo, "levels": levels, "bullet": profile.bullet,
+                                   "sub_bullet": profile.sub_bullet, "style": profile.title,
+                                   "skipped": max(0, len(units) - AI_POLISH_MAX), "model": settings.LLM_MODEL}},
+                         ensure_ascii=False) + "\n"
+        try:
+            for row in llm.write_many(todo, profile):
+                yield json.dumps({"row": row}, ensure_ascii=False) + "\n"
+        except llm.OllamaError as e:
+            yield json.dumps({"error": str(e)[:300]}, ensure_ascii=False) + "\n"
+            return
+        yield json.dumps({"done": {"seconds": round(time.time() - t0, 1)}}) + "\n"
+
+    resp = StreamingHttpResponse(lines(), content_type="application/x-ndjson; charset=utf-8")
+    resp["Cache-Control"] = "no-store"
+    resp["X-Accel-Buffering"] = "no"
+    return resp
 
 
 @login_required
@@ -636,6 +712,10 @@ def draft_export(request, pk):
     for row in ws.iter_rows(min_row=2):
         for c in row:
             c.alignment = Alignment(wrap_text=True, vertical="top")
+            # openpyxl은 '='로 시작하는 글자를 수식으로 저장함. 공유받은 편집자가 넣은 =HYPERLINK(...) 등이
+            # 내려받은 사람의 엑셀에서 실행되지 않도록 글자 칸으로 고정 (보이는 값은 그대로)
+            if isinstance(c.value, str) and c.data_type == "f":
+                c.data_type = "s"
     buf = io.BytesIO()
     wb.save(buf)
     name = quote(f"요구사항정의서_{draft.title}.xlsx")

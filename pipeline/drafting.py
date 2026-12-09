@@ -81,6 +81,8 @@ PHRASES = [
     (r"알림(?:이)?\s?(?:갔|왔)", "알림 발송했"),
     (r"알림(?:이)?\s?(?:가야|와야)", "알림 발송해야"),
     (r"에게\s?알림$", "에게 알림 발송"),
+    (r"([할될볼쓸])\s?수\s?(?:있|잇)", r"\1 수 있"),   # 오타·붙여 쓰기: '작성할 수 잇게', '볼수있게'
+    (r"(?<=수 )잇", "있"),
 ]
 PHRASES = [(re.compile(a), b) for a, b in PHRASES]
 
@@ -97,6 +99,11 @@ VERB_MAP = {
     "받": "수신", "받아": "수신", "누르": "선택", "눌러": "선택", "확인하": "확인",
 }
 AUX = re.compile(r"(?:주세요|줘요|줘|주고|줬으면|주었으면|주면|주기)$")  # 보내줘 → 보내
+# 문장 중간의 구어 동사: '메타데이터 만들고' → '메타데이터를 생성하고', '양식 줘서' → '양식을 제공하여'
+MID_VERB = re.compile(r"(.+?)(고|어서|아서|서)")
+MID_GIVE = {"줘서": "제공하여", "주어서": "제공하여", "주고": "제공하고", "줘": "제공하여"}
+# 정리한 뒤에도 남은 구어 (이게 있으면 '규칙으로 바꾸지 못함'으로 표시)
+LEFT_COLLOQUIAL = re.compile(r"(?:^|\s)\S*(?:줘서|해줘|줘|주고|해서|잇게|잇고|있게)(?=\s|$)")
 ENDINGS = [  # 마지막 낱말의 어미 → 어간
     ("했으면", "하"), ("하였으면", "하"), ("됐으면", "되"), ("되었으면", "되"), ("있었으면", "있"), ("있으면", "있"),
     ("해야함", "하"), ("해야", "하"), ("하여야", "하"), ("돼야", "되"), ("되어야", "되"),
@@ -114,10 +121,29 @@ VAGUE_COLLOQUIAL = ("빨리", "빠르게", "쉽게", "편하게", "편리하게"
 def split_units(text: str) -> list[str]:
     units = []
     for u in UNIT_SPLIT.split(text or ""):
-        u = re.sub(r"\s+", " ", u or "").strip().lstrip("-·•○◦❍■￮ ").rstrip(".!?, ")
+        u = re.sub(r"\s+", " ", u or "").strip().lstrip("-·•○◦❍■￮ >→=*※").rstrip(".!?, ")  # '->', '=>', '→' 등도 뗌
         if u:
             units.append(u)
     return units
+
+
+# 하위 항목 표시: 줄 앞 '-', '->', 'ㄴ', '└', 두 칸 이상 들여쓰기
+SUB_MARK = re.compile(r"^(?:\s{2,}|\t|->|=>|[-–—ㄴ└→])")
+
+
+def split_units_with_level(text: str) -> list[tuple[str, int]]:
+    """[(말 한 단위, 단계)] — 단계 0 = 항목, 1 = 바로 위 항목의 하위 항목.
+    '회의록 문서작성 기능 / - 메타데이터 만들고 / - 양식 줘서 …' → 첫 줄 0, 나머지 1.
+    위에 항목 줄이 없으면('- a / - b' 만 있음) 모두 0"""
+    out, has_top = [], False
+    for line in (text or "").splitlines():
+        if not line.strip():
+            continue
+        sub = bool(SUB_MARK.match(line)) and has_top
+        if not SUB_MARK.match(line):
+            has_top = True
+        out += [(u, 1 if sub else 0) for u in split_units(line)]
+    return out
 
 
 def _noun_verb(stem: str) -> str | None:
@@ -153,6 +179,18 @@ def normalize(unit: str) -> tuple[str, str, bool]:
             nv = m.group(1) if m.group(2) in ("하면", "되면") else _noun_verb(m.group(1))
             if nv:
                 words[i] = f"{nv} 시"
+    # 문장 중간의 구어 동사: '만들고' → '생성하고', '줘서' → '제공하여' (앞 낱말에 조사가 없으면 '을/를')
+    for i, w in enumerate(words[:-1]):
+        new = MID_GIVE.get(w)
+        if not new:
+            m = MID_VERB.fullmatch(w)
+            if m and m.group(1) in VERB_MAP:
+                new = VERB_MAP[m.group(1)] + ("하고" if m.group(2) == "고" else "하여")
+        if new:
+            words[i] = new
+            if i and re.fullmatch(r"[가-힣A-Za-z0-9]+", words[i - 1]) and not PARTICLE_END.search(words[i - 1]) \
+                    and not words[i - 1].endswith(("하고", "하여", "시")):
+                words[i - 1] = josa(words[i - 1], "을", "를")
     # 꾸밈말: '보여주는 화면' → '표출하는 화면'
     for i, w in enumerate(words[:-1]):
         m = re.fullmatch(r"(.+?)(는|ㄴ)", w)
@@ -161,6 +199,12 @@ def normalize(unit: str) -> tuple[str, str, bool]:
             if i and not re.search(r"(을|를|이|가|은|는|의|에|로|와|과)$", words[i - 1]):
                 words[i - 1] = josa(words[i - 1], "을", "를")
 
+    # 끝 낱말이 구어 동사+'고'('메타데이터 만들고' 처럼 줄을 나눠 쓴 경우) → '생성하고'
+    m = MID_VERB.fullmatch(words[-1])
+    if m and m.group(1) in VERB_MAP and m.group(2) == "고" and len(words) >= 2:
+        words[-1] = VERB_MAP[m.group(1)] + "하고"
+        if re.fullmatch(r"[가-힣A-Za-z0-9]+", words[-2]) and not PARTICLE_END.search(words[-2]):
+            words[-2] = josa(words[-2], "을", "를")
     last = AUX.sub("", words[-1]) or words[-1]
     if last != words[-1] and last.endswith(("해", "돼")):  # 해줘 → 하, 연동돼줘 → 연동되
         last = last[:-1] + ("하" if last.endswith("해") else "되")
@@ -208,7 +252,10 @@ def normalize(unit: str) -> tuple[str, str, bool]:
 
 
 def _clean_core(core: str) -> str:
-    """'랑/이랑' → '와/과', 보조사 '도' 떼기"""
+    """'랑/이랑' → '와/과', 보조사 '도' 떼기, 명사 뒤 '나/이나' → '및' ('일시나 참석자' → '일시 및 참석자')"""
+    core = re.sub(r"(?<!\S)([가-힣]{2,}?)(이나|나)(?= \S)",
+                  lambda m: m.group(0) if m.group(0) in NA_KEEP or m.group(1).endswith(("거", "하", "되"))
+                  else m.group(1) + " 및", core)
     core = re.sub(r"(\S+?)(?:이랑|랑)(?=\s)", lambda m: josa(m.group(1), "과", "와"), core)
     core = re.sub(r"(\S{2,}?)도(?=\s)", lambda m: m.group(1) if m.group(0) not in KEEP_DO else m.group(0), core)
     return re.sub(r"\s+", " ", core).strip()
@@ -250,8 +297,18 @@ def _has_particle(obj: str) -> bool:
     return bool(PARTICLE_END.search(last)) and len(last) >= 2
 
 
+ADVERBS = ("자동으로", "일괄", "즉시", "실시간으로", "자동", "주기적으로", "일괄로", "정기적으로")
+NA_KEEP = {"하나", "그러나", "누구나", "언제나", "어디나", "무엇이나", "얼마나", "혹은"}
+
+
 def _with(obj: str, verb: str) -> str:
-    """대상 + 동사에 맞는 조사"""
+    """대상 + 동사에 맞는 조사. '정보 자동으로 저장' 처럼 꾸밈말이 끝에 있으면 그 앞 낱말에 붙임"""
+    words = obj.split(" ")
+    if len(words) >= 2 and words[-1] in ADVERBS and verb not in ("연계", "연동", "통합"):
+        head = " ".join(words[:-1])
+        if not _has_particle(head):
+            return f"{josa(head, '을', '를')} {words[-1]}"
+        return obj
     if verb in ("연계", "연동", "통합"):
         if _has_particle(obj) and not re.search(r"(와|과)$", obj):
             return obj  # 'ERP에서 연계' 처럼 다른 조사가 있으면 그대로
@@ -296,6 +353,18 @@ def to_sentence(phrase: str, mode: str = "phrase") -> tuple[str, bool]:
 
 # ---------------------------------------------------------------- 3. 문체 기준 적용
 
+_PASSIVE = re.compile(r"^(?P<head>.*\S)(?P<j>이|가) (?P<rest>.*?)(?P<v>[가-힣]+?)되어야 함$")
+
+
+def _passive_noun(s: str) -> str:
+    """'N이/가 … V되어야 함' → 'N … V' ('기능이 제공되어야 함' → '기능 제공').
+    조사가 앞 글자 받침과 맞을 때만 (평가 결과 저장되어야 함 의 '가'는 조사가 아님)"""
+    m = _PASSIVE.match(s)
+    if not m or has_batchim(m["head"]) != (m["j"] == "이"):
+        return re.sub(r"되어야 함$", "", s).strip()
+    return f"{m['head']} {m['rest']}{m['v']}".strip()
+
+
 def styled(sentence: str, profile: "style.Profile") -> str:
     """기준형('~하여야 함') 문장 → 참고 문서의 끝맺음·단어·자기 지칭"""
     s = sentence
@@ -314,6 +383,7 @@ def styled(sentence: str, profile: "style.Profile") -> str:
         s = re.sub(r"하여야 함$", "하여야 한다", s)
         s = re.sub(r"있어야 함$", "있어야 한다", s)
     elif e == "명사형":
+        s = _passive_noun(s)
         s = re.sub(r"^(.*?)\s?(을|를|이|가|와|과) (\S+?)하여야 함$", r"\1 \3", s)
         s = re.sub(r"^(.*?)(을|를) (\S+?)할 수 있어야 함$", r"\1 \3 가능", s)
         s = re.sub(r"^(.*?)(\S+?)할 수 있어야 함$", r"\1\2 가능", s)
@@ -328,29 +398,39 @@ def convert(text: str, profile: "style.Profile | None" = None, with_similar: boo
     """여러 줄의 말·구절 → [{원문, 문장, 정리됨, 규칙적용, 비슷한 문장}]"""
     profile = profile or style.DEFAULT
     out = []
-    for unit in split_units(text):
+    for unit, level in split_units_with_level(text):
         phrase, mode, normalized = normalize(unit)
         sentence, ok = to_sentence(phrase, mode)
+        if ok and LEFT_COLLOQUIAL.search(sentence):
+            ok = False  # 구어가 남은 채로 '변환됨'이라 하지 않음 (예: '양식 줘서 … 잇 기능 제공')
         if ok:
             sentence = styled(sentence, profile)
         else:
             sentence = unit  # 바꾸지 못한 말은 원래 쓴 그대로
-        row = {"original": unit, "phrase": phrase, "sentence": sentence, "ok": ok, "normalized": normalized}
+        row = {"original": unit, "phrase": phrase, "sentence": sentence, "ok": ok, "normalized": normalized,
+               "level": level}
         if with_similar:
             row["similar"] = style.similar(profile, phrase if ok else unit)
         out.append(row)
     return out
 
 
-def bulletize(sentences: list[str], profile: "style.Profile") -> str:
-    return "\n".join(f"{profile.bullet} {s}" for s in sentences if s)
+def bullet_line(sentence: str, profile: "style.Profile", level: int = 0) -> str:
+    return f"  {profile.sub_bullet} {sentence}" if level else f"{profile.bullet} {sentence}"
+
+
+def bulletize(sentences: list, profile: "style.Profile") -> str:
+    """문장 목록 → 글머리 붙인 세부내용. 항목은 문장 또는 (문장, 단계)"""
+    rows = [s if isinstance(s, tuple) else (s, 0) for s in sentences]
+    return "\n".join(bullet_line(s, profile, lv) for s, lv in rows if s)
 
 
 def suggest_detail(item, profile: "style.Profile | None" = None) -> tuple[str, list[str]]:
     """입력 양식 → 세부내용 제안 문장 (참고 문서 글머리). (본문, 그대로 둔 구절 목록)"""
     profile = profile or style.DEFAULT
-    rows = convert((item.actions or "") + "\n" + (item.constraints or ""), profile)
-    out = [r["sentence"] for r in rows if r["sentence"]]
+    # '하고 싶은 것'과 '제약 조건'은 따로 나눔 (제약의 '- …' 줄이 마지막 기능의 하위 항목이 되지 않게)
+    rows = convert(item.actions or "", profile) + convert(item.constraints or "", profile)
+    out = [(r["sentence"], r["level"]) for r in rows if r["sentence"]]
     untouched = [r["original"] for r in rows if not r["ok"]]
     targets = [t.strip() for t in re.split(r"[,，、/]", item.integrations or "") if t.strip()]
     if targets:
@@ -449,6 +529,74 @@ def restyle_detail(detail: str, profile: "style.Profile", max_items: int = 10) -
     return "\n".join(detail_blocks(detail, profile, max_items))
 
 
+# 이름에서 뺄 흔한 말 (이것만 맞는 항목은 찾지 않음)
+_GENERIC = {"기능", "관리", "작성", "조회", "등록", "제공", "지원", "시스템", "서비스", "화면", "처리", "구축", "개선", "운영", "구현"}
+_SECTION = re.compile(r"\s*\[([^\]]{2,40})\]\s*$")  # 항목 끝에 붙은 다음 묶음 제목 '[회의록 작성 지원 서비스]'
+
+
+def _name_words(name: str) -> list[str]:
+    return [w for w in dict.fromkeys(re.findall(r"[A-Za-z0-9]{2,}|[가-힣]{2,}", name or ""))]
+
+
+MIN_BLOCK_SCORE = 0.45
+
+
+def section_or_near(hits: list, h: tuple) -> bool:
+    """점수 없는 항목은 점수 있는 항목과 3칸 안에 있을 때만 (같은 묶음의 앞뒤 항목)"""
+    return any(abs(h[0] - o[0]) <= 3 for o in hits if o[1] > 0)
+
+
+def similar_blocks(profile: "style.Profile", name: str, category: str = "", k: int = 4, per_req: int = 6) -> list[dict]:
+    """이름이 달라도 세부내용 안에 같은 기능 항목이 있는 요구사항 → 그 항목들만.
+    예: '회의록 작성' → 한국철도공사 SFR-013 '생성형 AI 공통 업무지원' 안의 '[회의록 작성 지원 서비스]' 묶음.
+    점수: 항목 첫 줄에 이름의 낱말이 든 비율 (묶음 제목에만 있으면 절반), 같은 분류·같은 기관이면 조금 더"""
+    words = _name_words(name)
+    core = [w for w in words if w not in _GENERIC]
+    if not core:
+        return []
+    idx = style._req_index(style._version())
+    found = []
+    for i, detail in enumerate(idx.details):
+        if not detail or core[0] not in detail:
+            continue
+        _, rid, rname, title, org = idx.pool.sentences[i]
+        if all(w in rname for w in core):
+            continue  # 이름이 같은 요구사항은 이름 검색(similar_requirements)이 찾음
+        section, hits = "", []
+        for n, block in enumerate(detail_blocks(detail, profile, max_items=60)):
+            lines = block.split("\n")
+            m = _SECTION.search(lines[-1])
+            if m:
+                lines[-1] = lines[-1][:m.start()]
+            head = re.sub(r"^\S+\s", "", lines[0])
+            if re.fullmatch(r"\[[^\]]+\]", head.strip()):
+                section = head.strip()[1:-1]
+            else:
+                body = " ".join(lines)
+                if all(w in head for w in core):
+                    # 첫 줄이 짧고 이름 낱말로 시작할수록 이 기능 자체를 말하는 항목 ('회의록 문서작성 기능 제공')
+                    cover = sum(w in head for w in words) / len(words)
+                    brevity = 1 if len(head) <= 30 else max(0.4, 30 / len(head))
+                    lead = 1 if head.find(core[0]) <= 3 else 0.85
+                    hits.append((n, round(0.9 * cover * brevity * lead, 2), "\n".join(lines).rstrip()))
+                elif section and all(w in section for w in core):
+                    hits.append((n, 0, "\n".join(lines).rstrip()))  # 같은 묶음('[회의록 작성 지원 서비스]')의 다른 항목
+                elif all(w in body for w in core) and len(lines) > 1:
+                    hits.append((n, 0, "\n".join(lines).rstrip()))  # 하위 줄에 나옴 (점수에는 넣지 않음)
+            if m:
+                section = m.group(1)
+        best = max((h[1] for h in hits), default=0)
+        if best >= MIN_BLOCK_SCORE:
+            hits = [h for h in hits if h[1] > 0 or section_or_near(hits, h)]
+            bonus = (0.1 if category and rid.upper().startswith(category) else 0) + \
+                    (style.ORG_BONUS if profile.org and org == profile.org else 0)
+            found.append({"req_id": rid, "name": rname, "title": title, "org": org, "score": best,
+                          "rank": best + bonus, "part": True,
+                          "items": [b for _, _, b in sorted(hits)[:per_req]]})
+    found.sort(key=lambda c: -c["rank"])
+    return found[:k]
+
+
 AUTO_ITEMS = 10  # 이름만 넣었을 때 첫 후보에서 미리 넣는 항목 수
 
 
@@ -468,11 +616,22 @@ def autofill(category: str, name: str, actions: str = "", integrations: str = ""
         "detail": "", "converted": "", "untouched": [], "source": {"kind": "none"}, "candidates": [],
     }
     if name:
+        cands = []
         for c in style.similar_requirements(profile, name, k=5):
             items = detail_blocks(c["detail"], profile)
             if items:
-                res["candidates"].append({"req_id": c["req_id"], "name": c["name"], "title": c["title"],
-                                          "org": c["org"], "score": c["score"], "items": items})
+                same = bool(category and c["req_id"].upper().startswith(category))
+                cands.append({"req_id": c["req_id"], "name": c["name"], "title": c["title"], "org": c["org"],
+                              "score": c["score"], "rank": c["score"] + (0.1 if same else 0), "items": items})
+        cands += similar_blocks(profile, name, category)
+        # 같은 분류(SFR 등)를 앞에: 이름이 같아도 '회의록 작성'(품질 요구사항)보다 기능 요구사항 속 회의록 기능이 먼저
+        cands.sort(key=lambda c: -c.pop("rank"))
+        seen = set()  # 같은 요구사항이 여러 공고(재공고 등)에 실린 것은 하나만
+        for c in cands:
+            key = (c["name"], c["items"][0][:80])
+            if key not in seen and len(res["candidates"]) < 6:
+                seen.add(key)
+                res["candidates"].append(c)
     if (item.actions + item.constraints + item.integrations).strip():
         res["converted"], res["untouched"] = suggest_detail(item, profile)
         res["detail"] = res["converted"]
@@ -480,5 +639,26 @@ def autofill(category: str, name: str, actions: str = "", integrations: str = ""
     elif res["candidates"]:
         first = res["candidates"][0]
         res["detail"] = "\n".join(first["items"][:AUTO_ITEMS])
-        res["source"] = {"kind": "similar", "req_id": first["req_id"], "name": first["name"], "title": first["title"]}
+        res["source"] = {"kind": "similar", "req_id": first["req_id"], "name": first["name"], "title": first["title"],
+                         "part": bool(first.get("part"))}
     return res
+
+
+# ---------------------------------------------------------------- 세부내용 출처 (매핑 우선, 못 찾으면 AI)
+
+def detail_source(detail: str, client: str = "", auto_kind: str = "", suggested: str = "") -> str:
+    """저장할 세부내용이 어디서 왔는지 → models.Assist 값.
+    client: 화면이 보낸 값 (AI 문장을 넣었으면 'ai', 비슷한 요구사항 항목을 체크했으면 'similar', 아니면 기존 값)
+    auto_kind: 서버가 자동 완성으로 세부내용을 채웠을 때 그 출처 ('similar'·'converted')
+    AI 문장이 하나라도 들어갔으면 'ai' 가 가장 먼저 (사람이 확인해야 하므로)"""
+    if not (detail or "").strip():
+        return ""
+    if client == "ai":
+        return "ai"
+    if auto_kind in ("similar", "converted"):
+        return auto_kind
+    if client in ("similar", "converted", "manual"):
+        return client
+    if suggested and detail.strip() == suggested.strip():
+        return "converted"
+    return "manual"

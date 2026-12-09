@@ -5,7 +5,12 @@
 3. 요구사항 명칭을 정규화하고 글자 두 개씩(bigram) 겹침으로 같은 것끼리 묶음
 4. 묶음마다 '몇 개 사업에 있는지'(사업 수, 같은 사업 안 중복은 한 번)를 세고, 초안 항목과 비슷하면 뺌
 """
+import hashlib
 import re
+
+from django.core.cache import cache
+from django.db.models import Count, Max, Sum
+from django.db.models.functions import Length
 
 from .classify import classify_fields
 from .classify.rules import DRAFT_FIELDS, OTHER
@@ -74,32 +79,81 @@ def _pool(fields: list[str]):
     return projects, "all"
 
 
+def cluster_rows(rows) -> list[dict]:
+    """요구사항 행들을 명칭 유사도로 묶음. 각 행은 앞에서 만든 묶음 중 대표와 SAME 이상 비슷한 첫 묶음에 들어가고,
+    없으면 새 묶음의 대표가 됨. bigram → 묶음 색인으로 겹치는 글자가 있는 묶음만 비교함 (결과는 전부 비교할 때와 같음)"""
+    clusters, sizes, index = [], [], {}   # sizes[k] = (대표 bigram 수, 대표 글자 수), index[bigram] = [묶음 번호...]
+    for r in rows:
+        norm = normalize(r["name"])
+        if len(norm) < 2:
+            continue
+        grams = _bigrams(norm)
+        la, n = len(grams), len(norm)
+        inter = {}
+        for g in grams:
+            for k in index.get(g, ()):
+                inter[k] = inter.get(k, 0) + 1
+        hit = None
+        for k in sorted(inter):
+            if clusters[k]["rep"] == norm:
+                hit = k
+                break
+            i = inter[k]
+            lb, m = sizes[k]
+            sim = max(i / (la + lb - i), i / min(la, lb) * 0.9 if min(n, m) >= 4 else 0.0)
+            if sim >= SAME:
+                hit = k
+                break
+        if hit is None:
+            hit = len(clusters)
+            clusters.append({"rep": norm, "names": {}, "projects": set(), "cats": {}, "ex": {}})
+            sizes.append((la, n))
+            for g in grams:
+                index.setdefault(g, []).append(hit)
+        c = clusters[hit]
+        name = r["name"].strip()
+        c["names"][name] = c["names"].get(name, 0) + 1
+        c["projects"].add(r["project_id"])
+        cat = category_of(Requirement(category=r["category"], req_id=r["req_id"]))
+        c["cats"][cat] = c["cats"].get(cat, 0) + 1
+        if r["detail"] and r["project_id"] not in c["ex"]:
+            c["ex"][r["project_id"]] = r["detail"].strip()[:300]
+    return clusters
+
+
+CACHE_SECONDS = 6 * 3600
+_VERSION_KEY = "gaps:req-version"
+
+
+def bump_version():
+    """요구사항을 직접 고쳤을 때 묶음 캐시를 버리게 함 (개수·최대 번호로는 모르는 변경)"""
+    try:
+        cache.incr(_VERSION_KEY)
+    except ValueError:
+        cache.set(_VERSION_KEY, 1, None)
+
+
+def _clusters(pks) -> list[dict]:
+    """비교 대상 사업들의 요구사항 묶음. 대상 사업·요구사항 개수·최대 번호·명칭 길이 합·고침 버전이 같으면 캐시에서 씀"""
+    qs = Requirement.objects.filter(project_id__in=pks).exclude(name="")
+    # 다른 프로세스(import_rfps 등)에서 다시 파싱하면 이 서버의 버전 번호는 안 바뀌므로 명칭 길이 합도 같이 봄
+    agg = qs.aggregate(n=Count("id"), top=Max("id"), chars=Sum(Length("name")))
+    sig = f"{sorted(pks)}|{agg['n']}|{agg['top']}|{agg['chars']}|{cache.get(_VERSION_KEY, 0)}"
+    key = "gaps:clusters:" + hashlib.sha1(sig.encode()).hexdigest()
+    got = cache.get(key)
+    if got is None:
+        got = cluster_rows(qs.values("project_id", "name", "category", "req_id", "detail").iterator(chunk_size=5000))
+        cache.set(key, got, CACHE_SECONDS)
+    return got
+
+
 def find_gaps(draft) -> dict:
     fields = draft_fields(draft)
     projects, scope = _pool(fields)
     pmap = {p.pk: p for p in projects}
     have = [normalize(i.name) for i in draft.items.all()]
     dismissed = set(draft.dismissed_gaps or [])
-
-    clusters = []  # {"rep": 정규화 대표, "names": Counter-like dict, "projects": {pk}, "cat": {}, "ex": [...]}
-    rows = Requirement.objects.filter(project_id__in=pmap).exclude(name="").values(
-        "project_id", "name", "category", "req_id", "detail")
-    for r in rows:
-        norm = normalize(r["name"])
-        if len(norm) < 2:
-            continue
-        for c in clusters:
-            if similarity(norm, c["rep"]) >= SAME:
-                break
-        else:
-            c = {"rep": norm, "names": {}, "projects": set(), "cats": {}, "ex": {}}
-            clusters.append(c)
-        c["names"][r["name"].strip()] = c["names"].get(r["name"].strip(), 0) + 1
-        c["projects"].add(r["project_id"])
-        cat = category_of(Requirement(category=r["category"], req_id=r["req_id"]))
-        c["cats"][cat] = c["cats"].get(cat, 0) + 1
-        if r["detail"] and r["project_id"] not in c["ex"]:
-            c["ex"][r["project_id"]] = r["detail"].strip()[:300]
+    clusters = _clusters(list(pmap))
 
     items = []
     for c in clusters:
@@ -112,7 +166,7 @@ def find_gaps(draft) -> dict:
         items.append({
             "key": c["rep"], "name": shown, "n_projects": n,
             "category": max(c["cats"].items(), key=lambda kv: kv[1])[0],
-            "projects": [pmap[pk] for pk in list(c["projects"])[:3]],
+            "projects": [pmap[pk] for pk in sorted(c["projects"])[:3]],   # 집합 순서는 캐시를 거치면 바뀔 수 있어 정렬
             "examples": [(pmap[pk].name, d) for pk, d in list(c["ex"].items())[:2]],
         })
     items.sort(key=lambda i: (-i["n_projects"], i["name"]))

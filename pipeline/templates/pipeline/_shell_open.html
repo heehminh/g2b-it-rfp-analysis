@@ -18,7 +18,7 @@
     <nav aria-label="주 메뉴">
       <a href="{% url 'pipeline:search' %}"{% if sec == '검색' %} class="active" aria-current="page"{% endif %}>검색</a>
       <a href="{% url 'pipeline:project_list' %}"{% if sec == '사업 목록' %} class="active" aria-current="page"{% endif %}>사업 목록</a>
-      <a href="{% url 'pipeline:trends' %}"{% if sec == '핫 용어' %} class="active" aria-current="page"{% endif %}>핫 용어</a>
+      <a href="{% url 'pipeline:trends' %}"{% if sec == '업계 동향 용어' %} class="active" aria-current="page"{% endif %}>업계 동향 용어</a>
       <a href="{% url 'pipeline:report' %}"{% if sec == '동향 리포트' %} class="active" aria-current="page"{% endif %}>동향 리포트</a>
       <a href="{% url 'pipeline:upload' %}"{% if sec == '제안요청서 등록' %} class="active" aria-current="page"{% endif %}>제안요청서 등록</a>
       <a href="{% url 'pipeline:draft_list' %}"{% if sec == '초안 작성' %} class="active" aria-current="page"{% endif %}>초안 작성</a>

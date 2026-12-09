@@ -232,8 +232,12 @@ class ProjectEditForm(forms.ModelForm):
         return data
 
     def save(self, commit=True):
+        from .store import REFRESHED_FIELDS
         obj = super().save(commit=False)
         obj.fields = self.cleaned_data["fields_list"]
+        # 공고를 다시 받을 때 갱신하는 칸 중 여기서 바꾼 칸은 앞으로 덮어쓰지 않게 기록
+        edited = set(self.changed_data) & set(REFRESHED_FIELDS)
+        obj.manual_fields = sorted(set(obj.manual_fields or []) | edited)
         if commit:
             obj.save()
         return obj
@@ -252,6 +256,9 @@ class RequirementEditForm(forms.ModelForm):
         lines = [l for l in (obj.detail or "").splitlines() if l.strip()]
         bullets = [l for l in lines if l.lstrip().startswith("·")]
         obj.detail_count = len(bullets) or len(lines)
+        obj.edited = True   # 다시 파싱해도 이 문서의 요구사항을 지우지 않게
         if commit:
             obj.save()
+        from . import gaps
+        gaps.bump_version()   # 명칭·분류가 바뀌면 누락 점검 묶음을 다시 만들게
         return obj

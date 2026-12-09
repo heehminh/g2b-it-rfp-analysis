@@ -159,6 +159,10 @@ th.sortable.active { background:var(--accent-soft); }
 .rfp-table th.label::before { display:none; }
 .rfp-block { margin-bottom:var(--s4); }
 .req-list { table-layout:fixed; } .req-list td { overflow-wrap:anywhere; }
+/* 업계 동향 용어: 용어마다 따로 있는 표의 열 너비를 똑같이 (내용 길이에 따라 들쭉날쭉하지 않게) */
+.trend-table { table-layout:fixed; min-width:720px; }
+.trend-table td { overflow-wrap:anywhere; vertical-align:top; }
+.trend-table .c-proj { width:30%; } .trend-table .c-org { width:14%; } .trend-table .c-file { width:21%; } .trend-table .c-snip { width:35%; }
 .req-form > td { background:var(--surface-2); padding:var(--s3) 12px 12px; }
 .req-form .rfp-table { margin:0 0 6px; background:var(--surface); }
 .req-form .rfp-table td.label { width:130px; }
@@ -201,6 +205,17 @@ tr.just-saved > td, tr.just-saved:hover > td { background:var(--hl); }
 tr.just-saved > td:first-child { box-shadow:inset 3px 0 0 var(--warn-line); }
 .autofill-bar { margin:var(--s2) 0; padding:7px 12px; background:var(--warn-soft); border:1px solid var(--warn-line); border-radius:var(--r); font-size:var(--fs-sm); display:flex; gap:var(--s2); align-items:center; flex-wrap:wrap; }
 .autofill-bar[hidden] { display:none; }
+.ai-polish { margin:var(--s3) 0; }
+.ai-polish-head { display:flex; gap:var(--s2); align-items:baseline; flex-wrap:wrap; margin:0; }
+.ai-polish-head .muted { font-size:var(--fs-sm); flex:1 1 20em; }
+.convert td.ai-sub { padding-left:var(--s4); color:var(--muted, inherit); }
+.ai-polish table { width:100%; }
+.ai-polish td { font-size:var(--fs-sm); vertical-align:top; }
+.ai-polish .ai-src { display:block; margin-top:2px; }
+/* '넣기' 칸: 긴 문장에 밀려 버튼 글자가 한 자씩 줄바꿈되지 않게 */
+.ai-polish td:last-child { width:1%; white-space:nowrap; }
+.ai-polish button { white-space:nowrap; word-break:keep-all; }
+.ai-polish td:not(:last-child) { word-break:keep-all; overflow-wrap:anywhere; }
 #autofill-source { margin-top:-4px; font-size:var(--fs-sm); }
 #autofill-source .cand-head { font-weight:bold; margin:10px 0 4px; }
 #autofill-source details.cand { border:1px solid var(--line); border-radius:var(--r); padding:4px 10px; margin:4px 0; background:var(--surface); }

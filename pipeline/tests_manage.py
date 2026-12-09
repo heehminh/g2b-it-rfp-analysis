@@ -1,4 +1,5 @@
 """직접 만든 관리 화면: 회원 상세(정지·관리자 지정·비밀번호·사번 수정), 태그 검수, 실행 기록, 사업·요구사항 수정"""
+import io
 import re
 from datetime import date
 
@@ -375,3 +376,136 @@ class SuspendTransferTests(ManageBase):
         self.act(self.sc, self.worker, "suspend", transfer_to=self.mate.get_username())
         self.act(self.sc, self.worker, "activate")
         self.assertTrue(self.active(self.worker))
+
+
+class ManualEditProtectionTests(ManageBase):
+    """관리자가 화면에서 고친 내용은 자동 수집·다시 파싱이 덮어쓰거나 지우지 않는다"""
+
+    def setUp(self):
+        super().setUp()
+        from .tests import LAYOUT_A
+        self.layout = LAYOUT_A
+        self.p = Project.objects.create(key="k1", name="원래 사업명", org="OO공사", amount=100)
+        self.n = Notice.objects.create(source=Source.MANUAL, notice_no="N1", title="원래 사업명", org="OO공사",
+                                       posted=date(2026, 1, 10), amount=100, project=self.p)
+
+    def edit_project(self, **changes):
+        data = {"name": self.p.name, "org": self.p.org, "demand_org": self.p.demand_org, "amount": self.p.amount or "",
+                "first_seen": self.p.first_seen.isoformat() if self.p.first_seen else "", "field": self.p.field,
+                "fields_text": "", "biz_type": self.p.biz_type, "org_type": self.p.org_type, "note": self.p.note}
+        data.update(changes)
+        self.sc.post(f"/projects/{self.p.pk}/edit/", data)
+        self.p.refresh_from_db()
+
+    def test_edited_project_fields_survive_recollection(self):
+        from . import store
+        self.edit_project(name="고친 사업명", amount=5000)
+        self.assertEqual(sorted(self.p.manual_fields), ["amount", "name"])
+        later = Notice.objects.create(source=Source.MANUAL, notice_no="N2", title="재공고 사업명", org="△△공사",
+                                      posted=date(2026, 2, 1), amount=999, project=self.p)
+        store.assign_project(later)            # 매일 수집이 같은 사업에 새 공고(재공고)를 묶음
+        store.assign_project(self.n)           # 이미 받은 공고를 다시 받음
+        self.p.refresh_from_db()
+        self.assertEqual((self.p.name, self.p.amount), ("고친 사업명", 5000))   # 고친 칸은 그대로
+        self.assertEqual(self.p.org, "△△공사")                              # 고치지 않은 칸은 최근 공고로 갱신
+        self.assertEqual(self.p.first_seen, date(2026, 1, 10))
+
+    def test_unedited_project_still_refreshes(self):
+        from . import store
+        later = Notice.objects.create(source=Source.MANUAL, notice_no="N2", title="변경된 사업명",
+                                      posted=date(2026, 2, 1), amount=999, project=self.p)
+        store.assign_project(later)
+        self.p.refresh_from_db()
+        self.assertEqual((self.p.name, self.p.amount, self.p.manual_fields), ("변경된 사업명", 999, []))
+
+    def rfp(self, **kw):
+        from . import store
+        d = Document.objects.create(notice=self.n, file_name="rfp.hwp", kind=Document.Kind.RFP, text=self.layout, **kw)
+        store.parse_document(d)
+        return d
+
+    def test_reparse_keeps_edited_requirement(self):
+        from . import store
+        d = self.rfp()
+        req = d.requirements.get(req_id="SFR-001")
+        self.sc.post(f"/requirements/{req.pk}/edit/", {"req_id": "SFR-001", "category": "기능 요구사항",
+                                                        "name": "고친 명칭", "definition": "", "detail": "· 가", "output": ""})
+        req.refresh_from_db()
+        self.assertTrue(req.edited)
+        self.assertIsNone(store.parse_document(d, force=True))            # 고친 것이 있으면 건너뜀
+        self.assertEqual(Requirement.objects.get(pk=req.pk).name, "고친 명칭")
+        self.assertEqual(d.requirements.count(), 2)
+        self.assertEqual(store.parse_document(d, force=True, discard_edits=True), 2)   # 명시하면 새로 파싱
+        self.assertEqual(d.requirements.get(req_id="SFR-001").name, "예산 편성")
+
+    def test_reparse_keeps_reviewed_or_manual_tags(self):
+        from . import store
+        for kw in ({"reviewed": True}, {"method": Tag.Method.MANUAL}):
+            Document.objects.all().delete()
+            d = self.rfp()
+            Tag.objects.create(requirement=d.requirements.first(), name="결재", **kw)
+            self.assertIsNone(store.parse_document(d, force=True), kw)
+            self.assertEqual(Tag.objects.count(), 1, kw)
+
+    def test_reparse_without_edits_still_replaces(self):
+        from . import store
+        d = self.rfp()
+        before = set(d.requirements.values_list("pk", flat=True))
+        Tag.objects.create(requirement=d.requirements.first(), name="자동 태그")   # 검수 안 한 규칙 태그는 보호하지 않음
+        self.assertEqual(store.parse_document(d, force=True), 2)
+        self.assertFalse(before & set(d.requirements.values_list("pk", flat=True)))
+
+    def test_original_reappearing_keeps_edited_text_only_document(self):
+        """텍스트만으로 등록한 문서의 요구사항을 고친 뒤 원본이 다시 생겨도 지우지 않는다"""
+        import tempfile
+        from pathlib import Path
+        from . import store
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "원본").mkdir()
+            (folder / "텍스트").mkdir()
+            (folder / "텍스트" / "01_제안요청서.txt").write_text(self.layout, encoding="utf-8")
+            for d in store.register_documents(self.n, folder):
+                d.kind = Document.Kind.RFP
+                d.save()
+                store.parse_document(d)
+            Requirement.objects.filter(req_id="SFR-001").update(name="고친 명칭", edited=True)
+            (folder / "원본" / "01_제안요청서.hwp").write_bytes(b"dummy")
+            docs = store.register_documents(self.n, folder)
+            for d in docs:
+                store.parse_document(d)
+        self.assertEqual(Document.objects.count(), 1)
+        self.assertEqual(len(docs), 1)
+        self.assertEqual(Requirement.objects.count(), 2)
+        self.assertTrue(Requirement.objects.filter(name="고친 명칭").exists())
+
+
+class SearchExportPrivacyTests(TestCase):
+    """g2b_search 결과 파일(JSON·CSV)에 담당자 개인정보를 남기지 않는다"""
+
+    def test_search_files_drop_personal_fields(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from django.core.management import call_command
+        from django.test import override_settings
+        from .sources import g2b
+        bid = {"bidNtceNo": "R26BK00000001", "bidNtceOrd": "000", "bidNtceNm": "ERP 구축", "bidNtceDt": "2026-11-01",
+               "ntceInsttOfclNm": "홍길동", "ntceInsttOfclTelNo": "02-000-0000", "ntceInsttOfclEmailAdrs": "a@b.kr",
+               "exctvNm": "김집행"}
+        pre = {"bfSpecRgstNo": "R26BD00000001", "prdctClsfcNoNm": "ERP 구축", "rcptDt": "2026-11-01",
+               "ofclNm": "홍길동", "ofclTelNo": "02-000-0000"}
+        personal = ("홍길동", "02-000-0000", "a@b.kr", "김집행")
+        with tempfile.TemporaryDirectory() as tmp, override_settings(RAW_DIR=Path(tmp)), \
+                mock.patch.object(g2b, "search_bids", return_value=[bid]), \
+                mock.patch.object(g2b, "search_prespecs", return_value=[pre]):
+            call_command("g2b_search", "--name", "ERP", "--tag", "t", stdout=io.StringIO())
+            files = sorted((Path(tmp) / "search").iterdir())
+            self.assertEqual(len(files), 4)
+            for f in files:
+                text = f.read_text(encoding="utf-8-sig")
+                for v in personal:
+                    self.assertNotIn(v, text, f.name)
+            saved = json.loads(next(Path(tmp, "search").glob("*_bid.json")).read_text(encoding="utf-8"))
+            self.assertEqual(saved[0]["bidNtceNm"], "ERP 구축")   # 업무 정보는 그대로

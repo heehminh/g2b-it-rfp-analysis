@@ -130,7 +130,7 @@ def _requirement_docs(projects, sfr_only: bool):
 
 
 def watch_terms() -> list[tuple]:
-    """주시 기술 용어 = IT 용어 사전. 업계 핫 용어(IT 뉴스에서 뽑아 DB에 둔 것, 관리 화면에서 '제외' 가능)를 쓰고,
+    """주시 기술 용어 = IT 용어 사전. 업계 동향 용어(IT 뉴스에서 뽑아 DB에 둔 것, 관리 화면에서 '제외' 가능)를 쓰고,
     아직 하나도 가져오지 않았으면 기본 사전(glossary.BUILTIN)으로 대신한다. 반환: [(용어, [별칭들])]
     report_words.txt 의 [watch] 는 더 쓰지 않는다 (용어는 사전에서 관리)."""
     terms = hotterms.active_terms() or [t for t in glossary.load_terms() if t[2] != "업무시스템"]
@@ -300,6 +300,20 @@ def generate(month: str, user=None, auto: bool = False) -> Report:
     return obj
 
 
+def add_ai(obj: Report, model: str | None = None) -> bool:
+    """로컬 AI 해설을 리포트에 붙여 저장 (data["ai"]). Ollama 가 꺼져 있거나 쓸 내용이 없으면 False.
+    계산은 위에서 끝났고 AI 는 저장된 숫자를 문장으로 풀어 쓰기만 함 (llm.report_ai)"""
+    from . import llm
+    if not llm.available():
+        return False
+    ai = llm.report_ai(obj.data, model)
+    if not ai or not ai.get("summary"):
+        return False
+    obj.data = {**obj.data, "ai": ai}
+    obj.save(update_fields=["data"])
+    return True
+
+
 def previous_month(today: date | None = None) -> str:
     return month_str(add_months((today or date.today()).replace(day=1), -1))
 
@@ -309,7 +323,12 @@ def ensure_monthly(today: date | None = None) -> Report | None:
     m = previous_month(today)
     if Report.objects.filter(month=m).exists():
         return None
-    return generate(m, auto=True)
+    obj = generate(m, auto=True)
+    try:  # AI 해설은 덤: 실패해도 리포트는 그대로 둠
+        add_ai(obj)
+    except Exception:
+        pass
+    return obj
 
 
 def _pct(cur: int, prev: int):

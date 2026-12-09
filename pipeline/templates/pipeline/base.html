@@ -12,7 +12,7 @@
 {% with cur=request.resolver_match.url_name %}
 {% if cur == 'search' or cur == 'search_suggest' %}{% with sec='검색' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
 {% elif cur == 'project_list' or cur == 'project_detail' or cur == 'document_text' or cur == 'project_edit' or cur == 'requirement_edit' %}{% with sec='사업 목록' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
-{% elif cur == 'trends' %}{% with sec='핫 용어' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
+{% elif cur == 'trends' %}{% with sec='업계 동향 용어' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
 {% elif cur == 'report' %}{% with sec='동향 리포트' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
 {% elif cur == 'upload' %}{% with sec='제안요청서 등록' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
 {% elif cur == 'members' or cur == 'member_approvals' or cur == 'member_detail' or cur == 'tags_review' or cur == 'runs' or cur == 'hot_terms_review' %}{% with sec='관리' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}

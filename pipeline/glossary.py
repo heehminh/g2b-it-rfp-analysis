@@ -60,6 +60,32 @@ def _alias_regex(alias: str) -> str:
            (r"(?![A-Za-z])" if alias[-1].isascii() and alias[-1].isalpha() else "")
 
 
+class Finder:
+    """한 용어(별칭 여러 개)를 큰 글에서 빨리 찾기. 결과는 compile_terms 의 정규식 .search 와 같음.
+
+    '(?<![A-Za-z])SDV' 처럼 앞을 보는 조건으로 시작하거나 re.I 가 붙은 정규식은 파이썬이 빠른 문자열 찾기를
+    못 쓰고 글자마다 맞춰 봐서, 제안요청서 전체(8천만 자)를 용어 하나에 1~4초씩 걸려 훑는다.
+    그래서 소문자로 바꾼 글에서 별칭의 첫 조각을 str.find 로 찾고(C 속도), 그 자리에서만 정규식을 맞춰 본다."""
+
+    def __init__(self, aliases):
+        order = sorted((a for a in aliases if a.strip()), key=len, reverse=True)   # compile_terms 와 같은 순서
+        self.parts = [(a.split()[0].lower(), re.compile(_alias_regex(a.lower()))) for a in order]
+
+    def search(self, low: str):
+        """low: 소문자로 바꾼 글. 가장 앞에서 맞는 (시작, 끝). 같은 자리면 긴 별칭 우선. 없으면 None"""
+        best = None
+        for k, (head, rx) in enumerate(self.parts):
+            i = low.find(head)
+            while i != -1 and (best is None or i <= best[0]):
+                m = rx.match(low, i)
+                if m:
+                    if best is None or (i, k) < (best[0], best[2]):
+                        best = (i, m.end(), k)
+                    break
+                i = low.find(head, i + 1)
+        return best[:2] if best else None
+
+
 def compile_terms(terms):
     return [(t, c, re.compile("|".join(_alias_regex(a) for a in sorted(al, key=len, reverse=True)), re.I))
             for t, al, c in terms]

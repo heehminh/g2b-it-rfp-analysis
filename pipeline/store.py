@@ -14,6 +14,7 @@ from pathlib import Path
 from django.conf import settings
 from django.db import transaction
 
+from . import gaps
 from .docs import reqparse
 from .models import Document, Notice, Project, Requirement, Source
 
@@ -132,19 +133,30 @@ def assign_project(n: Notice) -> Project:
     return project
 
 
+# 공고를 받을 때마다 묶인 공고로 다시 계산하는 사업 칸. 관리 화면에서 고친 칸(Project.manual_fields)은 건너뜀
+REFRESHED_FIELDS = ("first_seen", "name", "org", "demand_org", "amount")
+
+
 def refresh_project(p: Project) -> None:
-    """묶인 공고로 사업 정보 갱신: 최초 확인일 = 가장 이른 게시일, 이름·금액 = 가장 최근 공고"""
+    """묶인 공고로 사업 정보 갱신: 최초 확인일 = 가장 이른 게시일, 이름·금액 = 가장 최근 공고.
+    관리자가 직접 고친 칸은 그대로 둔다"""
     notices = list(p.notices.order_by("posted", "pk"))
     if not notices:
         return
     dated = [x.posted for x in notices if x.posted]
-    p.first_seen = min(dated) if dated else None
     latest = notices[-1]
-    p.name = TITLE_NOISE.sub("", latest.title).strip() or latest.title
-    p.org = latest.org or p.org
-    p.demand_org = latest.demand_org or p.demand_org
     amounts = [x.amount for x in notices if x.amount]
-    p.amount = amounts[-1] if amounts else None
+    new = {
+        "first_seen": min(dated) if dated else None,
+        "name": TITLE_NOISE.sub("", latest.title).strip() or latest.title,
+        "org": latest.org or p.org,
+        "demand_org": latest.demand_org or p.demand_org,
+        "amount": amounts[-1] if amounts else None,
+    }
+    keep = set(p.manual_fields or [])
+    for field, value in new.items():
+        if field not in keep:
+            setattr(p, field, value)
     p.save()
 
 
@@ -167,16 +179,40 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def mark_duplicate(d: Document) -> None:
-    """같은 사업 안에서 내용이 같은(SHA-256) 더 이른 문서가 있으면 그 문서의 사본으로 표시"""
+def mark_duplicate(d: Document) -> list[Document]:
+    """같은 사업 안에서 내용이 같은(SHA-256) 문서끼리 원본을 하나로 정함. 들어온 순서와 상관없이
+    공고일 → 번호가 가장 이른 문서가 원본, 나머지는 그 사본. 단 사람이 요구사항을 고친 문서가 있으면 그것이 원본.
+    원본이었다가 사본이 된 문서는 요구사항을 지움 (같은 요구사항이 두 번 세지지 않게).
+    새로 원본이 된 문서는 호출한 쪽이 파싱함. 사본이 된 예전 원본 목록을 돌려줌"""
     n = d.notice
-    if not n.project_id or d.duplicate_of_id is not None:
-        return
-    same = (Document.objects.filter(sha256=d.sha256, notice__project_id=n.project_id, duplicate_of__isnull=True)
-            .exclude(pk=d.pk).order_by("notice__posted", "pk").first())
-    if same and (same.notice.posted or date.max) <= (n.posted or date.max):
-        d.duplicate_of = same
-        d.save(update_fields=["duplicate_of"])
+    if not n.project_id or not d.sha256:
+        return []
+    demoted = settle_duplicates(n.project_id, d.sha256)
+    d.refresh_from_db(fields=["duplicate_of", "parsed"])   # 호출한 쪽이 바로 parse_document(d) 하므로 최신 상태로
+    return demoted
+
+
+def settle_duplicates(project_id, sha) -> list[Document]:
+    group = list(Document.objects.filter(sha256=sha, notice__project_id=project_id).select_related("notice"))
+    if len(group) < 2:
+        return []
+    original = min(group, key=lambda x: (not (x.parsed and has_manual_work(x)), x.notice.posted or date.max, x.pk))
+    demoted = []
+    for x in group:
+        want = None if x.pk == original.pk else original.pk
+        if x.duplicate_of_id == want:
+            continue
+        if x.duplicate_of_id is None:   # 원본이었다가 사본이 됨
+            demoted.append(x)
+        x.duplicate_of_id = want
+        x.save(update_fields=["duplicate_of"])
+    for x in demoted:
+        if x.requirements.exists():
+            x.requirements.all().delete()
+            gaps.bump_version()
+        x.parsed = False   # 나중에 다시 원본이 되면 파싱되도록
+        x.save(update_fields=["parsed"])
+    return demoted
 
 
 def register_documents(n: Notice, folder: Path, rfp_name: str = "") -> list[Document]:
@@ -184,8 +220,18 @@ def register_documents(n: Notice, folder: Path, rfp_name: str = "") -> list[Docu
     원본이 없고 텍스트만 남은 문서도 텍스트 기준으로 등록한다 (path 비움)"""
     originals = sorted(f for f in (folder / "원본").glob("*") if f.is_file())
     stems = {f.stem for f in originals}
-    # 원본이 다시 생기면 텍스트만으로 등록했던 문서는 지움 (요구사항 중복 방지)
-    Document.objects.filter(notice=n, path="", file_name__in=stems).delete()
+    # 원본이 다시 생기면 텍스트만으로 등록했던 문서는 지움 (요구사항 중복 방지).
+    # 단, 사람이 요구사항을 고쳤거나 태그를 검수한 문서는 지우지 않고 그 문서를 계속 쓴다 (원본은 등록하지 않음)
+    kept = []
+    for old in Document.objects.filter(notice=n, path="", file_name__in=stems):
+        if has_manual_work(old):
+            kept.append(old)
+        else:
+            old.delete()
+            gaps.bump_version()
+    if kept:
+        keep_stems = {d.file_name for d in kept}
+        originals = [f for f in originals if f.stem not in keep_stems]
     # 이미 원본으로 등록된 문서는 원본이 나중에 지워져도(보안 프로그램 등) 그 행을 그대로 쓴다
     registered = {Path(d.file_name).stem: d for d in Document.objects.filter(notice=n).exclude(path="")}
     text_only = sorted(t for t in (folder / "텍스트").glob("*.txt")
@@ -208,6 +254,7 @@ def register_documents(n: Notice, folder: Path, rfp_name: str = "") -> list[Docu
                           sha256=sha256(f), size=f.stat().st_size))
         mark_duplicate(d)
         docs.append(d)
+    docs += kept
     if docs and n.status == Notice.Status.COLLECTED:
         n.status = Notice.Status.DOCS
         n.save(update_fields=["status"])
@@ -222,15 +269,27 @@ def doc_text(d: Document) -> str:
     return path.read_text(encoding="utf-8") if path and path.exists() else ""
 
 
-def parse_document(d: Document, force: bool = False) -> int | None:
-    """제안요청서 요구사항 저장. 건너뛰면 None, 아니면 저장한 행 수"""
+def has_manual_work(d: Document) -> bool:
+    """사람이 손댄 요구사항이 있는 문서인가: 화면에서 고친 요구사항, 검수했거나 직접 붙인 기능 태그"""
+    from django.db.models import Q
+    from .models import Tag
+    return d.requirements.filter(
+        Q(edited=True) | Q(tags__reviewed=True) | Q(tags__method=Tag.Method.MANUAL)).exists()
+
+
+def parse_document(d: Document, force: bool = False, discard_edits: bool = False) -> int | None:
+    """제안요청서 요구사항 저장. 건너뛰면 None, 아니면 저장한 행 수.
+    다시 파싱(force)은 기존 행을 지우고 새로 넣으므로, 사람이 손댄 문서(has_manual_work)는
+    discard_edits=True 일 때만 다시 파싱한다"""
     if d.kind != Document.Kind.RFP or d.duplicate_of_id or not (d.text or d.text_path):
         return None
     if d.parsed and not force:
         return None
+    if d.parsed and not discard_edits and has_manual_work(d):
+        return None
     rows = reqparse.parse(doc_text(d))
     with transaction.atomic():
-        # 다시 파싱하면 기존 행을 지우고 새로 넣음 (기능 태그 검수가 시작되면 보존 방식으로 바꿀 것)
+        # 다시 파싱하면 기존 행을 지우고 새로 넣음 (사람이 손댄 문서는 위에서 걸러짐)
         d.requirements.all().delete()
         Requirement.objects.bulk_create([
             Requirement(document=d, project_id=d.notice.project_id, seq=i, req_id=r["요구사항ID"],
@@ -243,6 +302,7 @@ def parse_document(d: Document, force: bool = False) -> int | None:
         if n.status in (Notice.Status.COLLECTED, Notice.Status.DOCS):
             n.status = Notice.Status.PARSED
             n.save(update_fields=["status"])
+    gaps.bump_version()   # SQLite는 지운 번호를 다시 쓸 수 있어 개수·최대 번호만으로는 바뀐 걸 모를 수 있음
     return len(rows)
 
 

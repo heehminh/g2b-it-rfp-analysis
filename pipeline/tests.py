@@ -8,7 +8,7 @@ from pathlib import Path
 
 from django.test import TestCase
 
-from . import store
+from . import drafting, store
 from .docs import reqparse
 from .models import Document, Notice, Project, Requirement, Source
 
@@ -55,6 +55,71 @@ class ReqParseTests(TestCase):
         self.assertEqual(rows[0]["요구사항ID"], "SFR-010")
         self.assertEqual(rows[0]["명칭"], "통합검색")
         self.assertEqual(rows[0]["세부항목수"], 2)
+
+
+APPENDIX = (
+    "│ Ⅲ. 정보보안 준수\n1. 공통사항\n가. 사업 수행 과정에서 취득한 자료는 외부에 유출해서는 안 됨\n"
+    "│ 4 │ │ 제안서 작성요령\n가. 제안서의 효력\n○ 제안서 내용은 계약서와 같은 효력이 있음\n"
+    "[별지 1] 보안서약서\n○ 본인은 보안 사항을 준수할 것을 서약함\n" * 20
+)
+
+
+class ReqParseLastRowTests(TestCase):
+    """마지막 요구사항 행이 문서 끝(제안서 작성요령·별지 등)까지 빨아들이지 않는지"""
+
+    ROWS = (
+        "│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ SFR-001 │ 요구사항 명칭 │ 예산 편성 │ "
+        "정의 │ 예산 편성 기능 │ 세부 내용 │ ○ 예산 요구 등록\n○ 예산 조정 │ 산출정보 │ 설계서\n"
+        "나. 품질 요구사항\n"
+    )
+
+    def test_last_row_with_output_cell_stops_at_its_line(self):
+        last = ("│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ SFR-002 │ 요구사항 명칭 │ 전자결재 │ "
+                "정의 │ 결재 기능 │ 세부 내용 │ ○ 결재선 지정\n○ 대결·전결 │ 산출정보 │ 화면설계서\n")
+        rows = reqparse.parse(self.ROWS + last + APPENDIX)
+        self.assertEqual([r["요구사항ID"] for r in rows], ["SFR-001", "SFR-002"])
+        self.assertEqual(rows[1]["세부항목수"], 2)          # 줄을 넘어간 세부내용은 그대로
+        self.assertEqual(rows[1]["산출정보"], "화면설계서")
+        self.assertNotIn("서약", rows[1]["세부내용"] + rows[1]["산출정보"])
+
+    def test_last_row_without_output_cell_keeps_as_many_lines_as_other_rows(self):
+        last = ("│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ SFR-002 │ 요구사항 명칭 │ 전자결재 │ "
+                "정의 │ 결재 기능 │ 세부 내용 │ ○ 결재선 지정\n○ 대결·전결\n")
+        rows = reqparse.parse(self.ROWS + last + APPENDIX)
+        self.assertEqual(rows[1]["세부항목수"], 2)
+        self.assertNotIn("정보보안", rows[1]["세부내용"])
+        self.assertNotIn("서약", rows[1]["세부내용"])
+
+    def test_heading_box_after_last_row_is_cut(self):
+        last = ("│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ SFR-002 │ 요구사항 명칭 │ 전자결재 │ "
+                "정의 │ 결재 기능 │ 세부 내용 │ ○ 결재선 지정 ○ 대결·전결\n")
+        rows = reqparse.parse(self.ROWS + "가\n나\n다\n" + last + APPENDIX)   # 다른 행이 여러 줄이어도 대제목에서 끊김
+        self.assertEqual(rows[-1]["세부항목수"], 2)
+        self.assertNotIn("제안서", rows[-1]["세부내용"])
+
+    def test_middle_rows_unchanged(self):
+        last = ("│ 요구사항 분류 │ 기능 요구사항 │ 요구사항 고유번호 │ SFR-002 │ 요구사항 명칭 │ 전자결재 │ "
+                "정의 │ 결재 기능 │ 세부 내용 │ ○ 결재선 지정\n")
+        with_tail, without = reqparse.parse(self.ROWS + last + APPENDIX), reqparse.parse(self.ROWS + last)
+        self.assertEqual(with_tail[0], without[0])
+        self.assertEqual(with_tail, without)
+
+    def test_layout_c_last_body_stops_at_appendix(self):
+        one = ("요구사항 분류 기능 요구사항\n요구사항 고유번호 SFR-0{n}\n요구사항 명 기능{n}\n정의 기능{n} 정의\n"
+               "세부\n내용 ❍ 첫째 항목 ❍ 둘째 항목\n산출정보 설계서\n")
+        text = "".join(one.format(n=n) for n in range(10, 13)) + "[붙임 1] 보안서약서\n❍ 서약함\n" * 50
+        rows = reqparse.parse(text)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[-1]["세부항목수"], 2)
+        self.assertEqual(rows[-1]["산출정보"], "설계서")
+
+    def test_layout_c_last_body_limited_by_other_bodies(self):
+        one = ("요구사항 분류 기능 요구사항\n요구사항 고유번호 SFR-0{n}\n요구사항 명 기능{n}\n정의 기능{n} 정의\n"
+               "세부\n내용 ❍ 첫째 항목 ❍ 둘째 항목\n")
+        text = "".join(one.format(n=n) for n in range(10, 13)) + "제안서 작성 안내 ❍ 아무 내용\n" * 200
+        rows = reqparse.parse(text)
+        self.assertLess(len(rows[-1]["세부내용"]), 300)
+        self.assertGreaterEqual(rows[-1]["세부항목수"], 2)
 
 
 class ReqParseLayoutDTests(TestCase):
@@ -390,6 +455,50 @@ class SignupTests(TestCase):
         self.assertTrue(self.client.login(username="123456", password="Rfp-test-2026!x"))
 
 
+class MeetingMinutesConvertTests(TestCase):
+    """'하고 싶은 것'에 화살표·오타·문장 중간 구어가 섞인 경우 (실제로 받은 입력)"""
+
+    def test_arrow_typo_and_mid_sentence_verbs(self):
+        text = ("회의록 문서작성 기능\n-> 메타데이터 만들고 표준 회의록 양식 줘서 초안 작성할 수 잇게 \n"
+                "회의 일시나 참석자 정보 자동으로 저장해주고 회의록 완성되면 pdf로 내보내기 기능")
+        rows = drafting.convert(text)
+        self.assertTrue(all(r["ok"] for r in rows))
+        self.assertEqual([r["sentence"] for r in rows], [
+            "회의록 문서작성 기능을 제공하여야 함",
+            "메타데이터를 생성하고 표준 회의록 양식을 제공하여 초안을 작성할 수 있어야 함",
+            "회의 일시 및 참석자 정보를 자동으로 저장하여야 함",
+            "회의록 완성 시 pdf로 내보내기 기능을 제공하여야 함",
+        ])
+
+    def test_structure_kept(self):
+        # 첫 줄 = 항목, '- …' 줄 = 하위 항목 → 세부내용도 '￮ 항목 / - 하위' 구조로
+        from types import SimpleNamespace
+        text = ("회의록 문서작성 기능\n- 메타데이터 만들고 \n- 표준 회의록 양식 줘서 초안 작성할 수 잇게\n"
+                "- 회의 일시나 참석자 정보 자동으로 저장해주고\n- 회의록 완성되면 pdf로 내보내기 기능")
+        self.assertEqual([lv for _, lv in drafting.split_units_with_level(text)], [0, 1, 1, 1, 1])
+        self.assertEqual([lv for _, lv in drafting.split_units_with_level("- 조회\n- 출력")], [0, 0])  # 위 항목이 없으면 모두 항목
+        self.assertEqual([lv for _, lv in drafting.split_units_with_level("결재\n  알림 발송\nㄴ 엑셀 출력\n통계")], [0, 1, 1, 0])
+        detail, _ = drafting.suggest_detail(SimpleNamespace(actions=text, constraints="- 개인정보 암호화", integrations=""))
+        self.assertEqual(detail, "\n".join([
+            "○ 회의록 문서작성 기능을 제공하여야 함",
+            "  - 메타데이터를 생성하여야 함",
+            "  - 표준 회의록 양식을 제공하여 초안을 작성할 수 있어야 함",
+            "  - 회의 일시 및 참석자 정보를 자동으로 저장하여야 함",
+            "  - 회의록 완성 시 pdf로 내보내기 기능을 제공하여야 함",
+            "○ 개인정보를 암호화하여야 함",  # 제약 조건은 따로: 위 기능의 하위 항목이 되지 않음
+        ]))
+
+    def test_noun_style_endings_include_common_verbs(self):
+        from . import style
+        self.assertEqual(style.ending_of("회의 일시 및 참석자 정보를 자동으로 저장"), "명사형")
+        self.assertEqual(style.ending_of("정보가 자동으로 저장되어야 함"), "하여야 함")
+
+    def test_leftover_colloquial_is_not_marked_converted(self):
+        row = drafting.convert("양식 쫙 줘서 알아서 해줘서 좋게")[0]
+        self.assertFalse(row["ok"])
+        self.assertIn("그러나 하나만", drafting.convert("그러나 하나만 선택")[0]["sentence"])  # 명사가 아닌 나는 그대로
+
+
 class NaturalLanguageTests(TestCase):
     """평소 말투 → 제안요청서 문장 (기본 문체)"""
     CASES = [
@@ -534,6 +643,32 @@ class AutofillTests(StyleDocMixin, TestCase):
         self.assertEqual(c["items"][0], "￮ 결재선 지정\n  - 결재선을 지정할 수 있도록 개선하여야 함")
         self.assertEqual(len(c["items"]), 2)
 
+    def test_items_inside_other_requirements(self):
+        from unittest import mock
+
+        # 이름이 달라도 세부내용 안의 같은 기능 항목을 찾음 ('회의록 작성' → 'AI 업무지원' 안의 회의록 묶음)
+        from types import SimpleNamespace
+
+        from . import style
+        detail = ("· [법무 지원 서비스]\n· 법령 변경 알림 기능 제공 - 변경 시 담당자 통보 [회의록 작성 지원 서비스]\n"
+                  "· 회의 음성 수집 및 텍스트 변환 기능 제공 - STT 기반 텍스트 변환\n"
+                  "· 회의록 문서작성 기능 제공 - 표준 회의록 양식 적용 문서생성 - 완성 회의록의 PDF 출력 기능 제공 [IP 신청 지원 서비스]\n"
+                  "· IP 신규 신청 자동화 기능 제공")
+        idx = SimpleNamespace(details=[detail, "· 회의록을 작성하여야 함"],
+                              pool=SimpleNamespace(sentences=[("", "SFR-013", "생성형 AI 공통 업무지원", "AI 허브", "OO공사"),
+                                                              ("", "QUR-002", "회의록 작성", "PMO", "XX공단")]))
+        p = style.get(self.ref)
+        with mock.patch.object(style, "_req_index", return_value=idx):
+            got = drafting.similar_blocks(p, "회의록 작성", "SFR")
+        self.assertEqual(len(got), 1)  # 이름이 같은 QUR-002 는 이름 검색이 찾음
+        self.assertEqual(got[0]["req_id"], "SFR-013")
+        self.assertTrue(got[0]["part"])
+        self.assertEqual(got[0]["items"], [
+            "￮ 회의 음성 수집 및 텍스트 변환 기능 제공\n  - STT 기반 텍스트 변환",
+            "￮ 회의록 문서작성 기능 제공\n  - 표준 회의록 양식 적용 문서생성\n  - 완성 회의록의 PDF 출력 기능 제공",
+        ])  # 묶음 제목 '[IP 신청 지원 서비스]'는 떼고, 다른 묶음(법령·IP)은 넣지 않음
+        self.assertEqual(drafting.similar_blocks(p, "기능 관리"), [])  # 흔한 말만 있으면 찾지 않음
+
     def test_default_style_searches_whole_db(self):
         # 문체 기준이 없는 초안도 DB 전체에서 비슷한 요구사항을 찾음
         from .models import Draft
@@ -573,6 +708,42 @@ class AutofillTests(StyleDocMixin, TestCase):
         it = self.draft.items.get()
         self.assertIn("결재선 지정", it.detail)
         self.assertEqual(it.output, "설계서")
+
+    def test_save_records_detail_source(self):
+        # 매핑(비슷한 요구사항) 우선, 못 찾으면 AI 보조 — 저장할 때 출처를 기록해 비율을 잼
+        self._save(name="전자결재", auto_fields="definition,output,detail")
+        self.assertEqual(self.draft.items.get().assist, "similar")
+        self.draft.items.all().delete()
+        self._save(actions="결재 올리면 폰으로 알림 가게 해줘", auto_fields="detail")
+        self.assertEqual(self.draft.items.get().assist, "converted")
+        self.draft.items.all().delete()
+        self._save(detail="￮ 직접 쓴 문장")
+        self.assertEqual(self.draft.items.get().assist, "manual")
+        self.draft.items.all().delete()
+        # AI 문장을 넣었으면 자동 완성 출처보다 'ai' 가 우선, 초안 화면에 확인 표시 (인쇄·복사에서는 빠짐)
+        self._save(name="전자결재", detail="￮ AI가 쓴 문장", auto_fields="definition,output,detail", assist="ai")
+        it = self.draft.items.get()
+        self.assertEqual(it.assist, "ai")
+        r = self.client.get(f"/drafts/{self.draft.pk}/")
+        self.assertContains(r, 'class="warn noprint">FUN-001: 세부내용에 로컬 AI가 쓴 문장')  # 문체 기준의 고유번호
+        # 화면이 보낸 엉뚱한 값은 무시, 세부내용이 비면 출처 없음
+        self.draft.items.all().delete()
+        self._save(detail="￮ 직접 쓴 문장", assist="bogus")
+        self.assertEqual(self.draft.items.get().assist, "manual")
+        self.assertEqual(drafting.detail_source("  ", "ai"), "")
+
+    def test_assist_stats_command(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+        self._save(name="전자결재", auto_fields="definition,output,detail")
+        self._save(name="회의록 요약", detail="￮ AI 문장", assist="ai")
+        out = StringIO()
+        call_command("assist_stats", stdout=out)
+        text = out.getvalue()
+        self.assertIn("요구사항 2개", text)
+        self.assertIn("AI 보조 비율: 50.0%", text)
+        self.assertIn("회의록 요약", text)
 
     def test_required_marks(self):
         r = self.client.get(f"/drafts/{self.draft.pk}/items/new/")

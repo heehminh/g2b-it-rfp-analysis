@@ -33,7 +33,10 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--index", default=str(settings.RFP_DIR / "RFP_수집목록.csv"))
-        parser.add_argument("--reparse", action="store_true", help="요구사항을 다시 파싱")
+        parser.add_argument("--reparse", action="store_true",
+                            help="요구사항을 다시 파싱 (관리 화면에서 고쳤거나 태그를 검수한 문서는 건너뜀)")
+        parser.add_argument("--discard-edits", action="store_true",
+                            help="--reparse 때 고친 요구사항·검수한 태그가 있는 문서도 지우고 다시 파싱")
 
     def handle(self, *args, **o):
         index = Path(o["index"])
@@ -42,10 +45,10 @@ class Command(BaseCommand):
         rows = list(csv.DictReader(open(index, encoding="utf-8-sig")))
         rows.sort(key=lambda r: str(store.to_date(r["일자"]) or ""))  # 이른 공고부터 → 원공고가 기준 문서
         run = Run.objects.create(kind="import", source="rfp_folders")
-        counts = {"공고": 0, "신규 공고": 0, "첨부": 0, "같은 내용 문서": 0, "요구사항": 0}
+        counts = {"공고": 0, "신규 공고": 0, "첨부": 0, "같은 내용 문서": 0, "요구사항": 0, "고친 내용 보존": 0}
         try:
             for r in rows:
-                self._one(r, o["reparse"], counts)
+                self._one(r, o["reparse"], counts, o["discard_edits"])
         except Exception as e:
             run.status, run.message, run.finished, run.counts = Run.Status.FAIL, str(e), timezone.now(), counts
             run.save()
@@ -57,7 +60,7 @@ class Command(BaseCommand):
             + f" | DB 전체: 사업 {Project.objects.count()}, 공고 {Notice.objects.count()}, "
               f"첨부 {Document.objects.count()}, 요구사항 {Requirement.objects.count()}"))
 
-    def _one(self, r, reparse, counts):
+    def _one(self, r, reparse, counts, discard_edits=False):
         source = SOURCE_BY_LABEL.get(r["출처"])
         if not source:
             raise CommandError(f"알 수 없는 출처: {r['출처']}")
@@ -88,7 +91,11 @@ class Command(BaseCommand):
             if d.duplicate_of_id:
                 counts["같은 내용 문서"] += 1
                 continue
-            n = store.parse_document(d, force=reparse)
+            if reparse and not discard_edits and d.parsed and store.has_manual_work(d):
+                counts["고친 내용 보존"] += 1
+                parsed.append(f"{d.file_name} 건너뜀(고친 요구사항·검수한 태그 있음, --discard-edits 로 덮어씀)")
+                continue
+            n = store.parse_document(d, force=reparse, discard_edits=discard_edits)
             if n is not None:
                 counts["요구사항"] += n
                 parsed.append(f"{d.file_name} {n}개")
