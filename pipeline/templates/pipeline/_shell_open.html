@@ -22,7 +22,7 @@
       <a href="{% url 'pipeline:report' %}"{% if sec == '동향 리포트' %} class="active" aria-current="page"{% endif %}>동향 리포트</a>
       <a href="{% url 'pipeline:upload' %}"{% if sec == '제안요청서 등록' %} class="active" aria-current="page"{% endif %}>제안요청서 등록</a>
       <a href="{% url 'pipeline:draft_list' %}"{% if sec == '초안 작성' %} class="active" aria-current="page"{% endif %}>초안 작성</a>
-      {% if user.is_staff %}{% pending_signups as n_pending %}<a href="{% url 'pipeline:members' %}"{% if sec == '관리' %} class="active" aria-current="page"{% endif %}>관리{% if n_pending %}<span class="badge-new" aria-label="승인 대기 {{ n_pending }}건">{{ n_pending }}</span>{% endif %}</a>{% endif %}
+      {% if user.is_staff %}{% pending_signups as n_pending %}<a href="{% url 'pipeline:members' %}"{% if sec == 'ADMIN' %} class="active" aria-current="page"{% endif %}>ADMIN{% if n_pending %}<span class="badge-new" aria-label="승인 대기 {{ n_pending }}건">{{ n_pending }}</span>{% endif %}</a>{% endif %}
     </nav>
     {% endif %}
   </div></div>
