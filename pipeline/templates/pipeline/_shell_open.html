@@ -1,6 +1,6 @@
 {% load ui %}{# 위 띠 + 메뉴 띠·제목 영역 + 위치 표시. base.html 이 sec(현재 메뉴 이름)을 넘겨 줌 #}
 <div class="topbar"><div class="wrap">
-  <a class="brand" href="{% url 'pipeline:home' %}"><img src="{% asset 'pipeline/korail-logo.jpg' %}" alt="KORAIL 한국철도공사" width="114" height="28"></a>
+  <a class="brand" href="{% url 'pipeline:home' %}"><img src="{% asset 'pipeline/korail-logo.png' %}" alt="KORAIL 한국철도공사" width="130" height="28"></a>
   <a href="{% url 'pipeline:home' %}"{% if sec == '홈' %} class="on" aria-current="page"{% endif %}>홈</a>
   {% if not user.is_authenticated %}<a href="{% url 'pipeline:tour' %}"{% if sec == '둘러보기' %} class="on" aria-current="page"{% endif %}>둘러보기</a>{% endif %}
   {% if user.is_authenticated %}
