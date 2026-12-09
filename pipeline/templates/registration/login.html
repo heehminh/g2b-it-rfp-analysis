@@ -11,7 +11,6 @@
   <button type="submit">로그인</button>
 </form>
 <a class="btn light" href="{% url 'pipeline:tour' %}">로그인 없이 둘러보기</a>
-<p class="auth-tour"><a href="{% url 'signup' %}">계정이 없으신가요?</a></p>
-<img class="auth-ci" src="{% asset 'pipeline/korail-ci.jpg' %}" alt="한국철도공사" width="74" height="18">
+<p class="auth-tour muted">계정이 없으신가요? <a href="{% url 'signup' %}">가입 신청</a></p>
 </div>
 {% endblock %}
