@@ -10,7 +10,8 @@
   {% for f in res.fields %}<span class="tag">{{ f }}</span> {% endfor %}
   <span class="muted">(대상 시스템 '{{ draft.system|default:"-" }}'과 사업명으로 판정)</span></p>
 <p>비교 대상:
-  {% if res.scope == "field" %}같은 분야 사업 <b>{{ res.pool_n|floatformat:"0g" }}개</b>
+  {% if res.scope == "field_biz" %}같은 분야·같은 사업유형({{ res.biz_type }}) 사업 <b>{{ res.pool_n|floatformat:"0g" }}개</b>
+  {% elif res.scope == "field" %}같은 분야 사업 <b>{{ res.pool_n|floatformat:"0g" }}개</b>{% if res.biz_type %} <span class="muted">(사업유형 '{{ res.biz_type }}'까지 같은 사업은 {{ res.min_pool }}개 미만이라 분야만 맞춤)</span>{% endif %}
   {% else %}<b>요구사항이 저장된 전체 사업 {{ res.pool_n|floatformat:"0g" }}개</b>
     <span class="warn">— 같은 분야 사업이 {{ res.min_pool|floatformat:"0g" }}개 미만이라 범위를 넓혔습니다. 분야가 다른 사업의 요구사항도 포함되어 있습니다.</span>{% endif %}</p>
 {% if res.pool_n < res.min_pool %}<ul class="messages"><li>비교할 사업이 {{ res.pool_n|floatformat:"0g" }}개뿐이라 결과가 거의 없습니다. 제안요청서를 더 모으면 (<code>g2b_docs</code> 또는 '제안요청서 등록') 정확해집니다.</li></ul>{% endif %}

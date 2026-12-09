@@ -1,7 +1,8 @@
 """누락 요구사항 점검: 초안에는 없는데 비슷한 다른 사업에는 많이 있는 요구사항 찾기.
 
 1. 초안의 분야 = classify_fields(대상 시스템 + 사업명)
-2. 비교 대상 = 요구사항이 저장된 사업 중 분야가 겹치는 사업 (적으면 요구사항 있는 전체 사업으로 넓힘)
+2. 비교 대상 = 요구사항이 저장된 사업 중 분야가 겹치고 사업유형(신규 구축 등)이 같은 사업
+   (적으면 분야만 같은 사업 → 요구사항 있는 전체 사업 순으로 넓힘)
 3. 요구사항 명칭을 정규화하고 글자 두 개씩(bigram) 겹침으로 같은 것끼리 묶음
 4. 묶음마다 '몇 개 사업에 있는지'(사업 수, 같은 사업 안 중복은 한 번)를 세고, 초안 항목과 비슷하면 뺌
 """
@@ -70,10 +71,15 @@ def draft_fields(draft) -> list[str]:
     return classify_fields(f"{draft.system} {draft.title}")
 
 
-def _pool(fields: list[str]):
+def pool(fields: list[str], biz_type: str = "", min_biz: int = MIN_POOL):
+    """비교 대상 사업과 범위: 'field_biz'(분야+사업유형, min_biz 이상) → 'field'(분야만) → 'all'(전체) 중 첫 범위"""
     projects = list(Project.objects.filter(requirements__isnull=False).distinct())
     wanted = set(fields) - {OTHER}
     same = [p for p in projects if wanted & set(p.fields or [])] if wanted else []
+    if biz_type and biz_type != OTHER:
+        both = [p for p in same if p.biz_type == biz_type]
+        if len(both) >= max(min_biz, MIN_POOL):
+            return both, "field_biz"
     if len(same) >= MIN_POOL:
         return same, "field"
     return projects, "all"
@@ -106,7 +112,7 @@ def cluster_rows(rows) -> list[dict]:
                 break
         if hit is None:
             hit = len(clusters)
-            clusters.append({"rep": norm, "names": {}, "projects": set(), "cats": {}, "ex": {}})
+            clusters.append({"rep": norm, "names": {}, "projects": set(), "cats": {}, "ex": {}, "rids": {}})
             sizes.append((la, n))
             for g in grams:
                 index.setdefault(g, []).append(hit)
@@ -118,6 +124,8 @@ def cluster_rows(rows) -> list[dict]:
         c["cats"][cat] = c["cats"].get(cat, 0) + 1
         if r["detail"] and r["project_id"] not in c["ex"]:
             c["ex"][r["project_id"]] = r["detail"].strip()[:300]
+        if r["detail"] and "id" in r:   # 이름별로 세부내용이 있는 요구사항 하나 (마법사가 세부내용을 가져올 때 씀)
+            c["rids"].setdefault(name, r["id"])
     return clusters
 
 
@@ -139,24 +147,22 @@ def _clusters(pks) -> list[dict]:
     # 다른 프로세스(import_rfps 등)에서 다시 파싱하면 이 서버의 버전 번호는 안 바뀌므로 명칭 길이 합도 같이 봄
     agg = qs.aggregate(n=Count("id"), top=Max("id"), chars=Sum(Length("name")))
     sig = f"{sorted(pks)}|{agg['n']}|{agg['top']}|{agg['chars']}|{cache.get(_VERSION_KEY, 0)}"
-    key = "gaps:clusters:" + hashlib.sha1(sig.encode()).hexdigest()
+    key = "gaps:clusters:v2:" + hashlib.sha1(sig.encode()).hexdigest()
     got = cache.get(key)
     if got is None:
-        got = cluster_rows(qs.values("project_id", "name", "category", "req_id", "detail").iterator(chunk_size=5000))
+        got = cluster_rows(qs.values("id", "project_id", "name", "category", "req_id", "detail").iterator(chunk_size=5000))
         cache.set(key, got, CACHE_SECONDS)
     return got
 
 
-def find_gaps(draft) -> dict:
-    fields = draft_fields(draft)
-    projects, scope = _pool(fields)
+def common(fields: list[str], biz_type: str = "", have=(), dismissed=(), min_biz: int = MIN_POOL) -> dict:
+    """비교 대상 사업들에 MIN_SUPPORT 곳 이상 나오는 요구사항 묶음 (have 와 비슷한 것·dismissed 는 뺌). 많은 순"""
+    projects, scope = pool(fields, biz_type, min_biz)
     pmap = {p.pk: p for p in projects}
-    have = [normalize(i.name) for i in draft.items.all()]
-    dismissed = set(draft.dismissed_gaps or [])
-    clusters = _clusters(list(pmap))
-
+    have = [normalize(h) for h in have]
+    dismissed = set(dismissed)
     items = []
-    for c in clusters:
+    for c in _clusters(list(pmap)):
         n = len(c["projects"])
         if n < MIN_SUPPORT or c["rep"] in dismissed:
             continue
@@ -168,6 +174,14 @@ def find_gaps(draft) -> dict:
             "category": max(c["cats"].items(), key=lambda kv: kv[1])[0],
             "projects": [pmap[pk] for pk in sorted(c["projects"])[:3]],   # 집합 순서는 캐시를 거치면 바뀔 수 있어 정렬
             "examples": [(pmap[pk].name, d) for pk, d in list(c["ex"].items())[:2]],
+            # 세부내용을 가져올 요구사항: 화면에 보이는 이름과 같은 것, 없으면 아무거나
+            "rid": c["rids"].get(shown) or next(iter(c["rids"].values()), None),
         })
     items.sort(key=lambda i: (-i["n_projects"], i["name"]))
-    return {"fields": fields, "scope": scope, "pool_n": len(projects), "min_pool": MIN_POOL, "items": items, "total": len(items)}
+    return {"fields": fields, "biz_type": biz_type, "scope": scope, "pool_n": len(projects),
+            "min_pool": max(min_biz, MIN_POOL),
+            "items": items, "total": len(items)}
+
+
+def find_gaps(draft) -> dict:
+    return common(draft_fields(draft), draft.biz_type, [i.name for i in draft.items.all()], draft.dismissed_gaps or [])

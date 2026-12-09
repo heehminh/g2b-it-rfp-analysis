@@ -433,3 +433,18 @@ td a { text-decoration:none; } td a:hover { text-decoration:underline; }
   .rp-donut { width:104px; height:104px; } .rp-donut::before { inset:20px; } .rp-donut b { font-size:1.2rem; }
   .rp-fcard { padding:3px 6px; }
 }
+
+/* 초안 만들기 마법사 */
+.wiz-steps { list-style:none; display:flex; flex-wrap:wrap; gap:var(--s2); padding:0; margin:var(--s3) 0 var(--s4); }
+.wiz-steps li { display:flex; align-items:center; gap:8px; padding:8px 14px; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--surface); color:var(--muted); font-size:var(--fs-sm); }
+.wiz-steps li span { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; background:var(--surface-2); border:1px solid var(--line-strong); font-weight:bold; }
+.wiz-steps li.now { border-color:var(--accent); color:var(--fg); font-weight:bold; background:var(--accent-soft); }
+.wiz-steps li.now span { background:var(--accent); border-color:var(--accent); color:var(--white); }
+.wiz-steps li.done span { background:var(--surface); border-color:var(--accent); color:var(--accent); }
+.wiz fieldset { border:1px solid var(--line); border-radius:var(--r-lg); padding:var(--s3) var(--s4); margin:0 0 var(--s4); }
+.wiz legend { font-weight:bold; padding:0 6px; }
+.wiz-opt { display:inline-flex; align-items:center; gap:6px; margin:4px 18px 4px 0; cursor:pointer; }
+.wiz-crit .wiz-opt { display:flex; margin:6px 0; }
+.wiz table th, .wiz table td { padding:8px 10px; vertical-align:top; }
+.wiz table td:first-child { width:32px; text-align:center; }
+.wiz details .doc { margin-top:6px; }

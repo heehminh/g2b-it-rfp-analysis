@@ -30,9 +30,10 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
-from . import collab, drafting, gaps, hotterms, listing, store, style
+from . import collab, drafting, gaps, hotterms, listing, store, style, wizard
 from .classify.rules import OTHER as OTHER_FIELD
-from .forms import DraftForm, DraftItemForm, ProfileForm, SearchForm, SignupForm, UploadForm
+from .forms import (META_FIELDS, DraftForm, DraftItemForm, ProfileForm, SearchForm, SignupForm, UploadForm,
+                    WizardCriteriaForm, WizardInfoForm, WizardTypeForm)
 from .models import (Document, Draft, DraftItem, DraftMember, DraftRole, Notice, Project, ReqCategory,
                      Requirement, Run)
 
@@ -417,11 +418,77 @@ def draft_edit(request, pk=None):
     return render(request, "pipeline/draft_form.html", {"form": form, "draft": draft})
 
 
+def _pool_matrix() -> list[tuple[str, list[int]]]:
+    """마법사 1단계 표: 분야 × 사업유형별로 요구사항이 저장된 사업 수 (비교 대상이 얼마나 되는지)"""
+    from .classify.rules import DRAFT_FIELDS
+    counts = {}
+    for fields, biz in Project.objects.filter(requirements__isnull=False).distinct().values_list("fields", "biz_type"):
+        for f in fields or []:
+            counts[(f, biz)] = counts.get((f, biz), 0) + 1
+    return [(f, [counts.get((f, b), 0) for b in wizard.BIZ_TYPES]) for f in DRAFT_FIELDS]
+
+
+@login_required
+def draft_wizard(request):
+    """초안 만들기 마법사. 단계마다 POST 로 앞 단계 값을 숨은 칸으로 들고 다니고, 마지막 '초안 만들기'에서만 DB에 저장
+    (중간에 그만두어도 빈 초안이 남지 않음). go: 가려는 단계 1·2·3 또는 create"""
+    post = request.POST if request.method == "POST" else {}
+    seen = {k for k in ("1", "2", "3") if post.get(f"seen{k}")}
+    f1 = WizardTypeForm(post if "1" in seen else None)
+    f2 = WizardInfoForm(post if "2" in seen else None)
+    biz = post.get("biz_type", "")
+    f3 = WizardCriteriaForm(post if "3" in seen else None, initial={"cats": wizard.DEFAULT_CATS.get(biz, [])})
+    go = post.get("go", "1")
+    target = 4 if go == "create" else (int(go) if go in ("1", "2", "3") else 1)
+    step = target
+    for k, f in ((1, f1), (2, f2), (3, f3)):
+        if k < target and (str(k) not in seen or not f.is_valid()):
+            step = k   # 앞 단계가 비었거나 틀렸으면 그 단계로
+            break
+    ctx = {"f1": f1, "f2": f2, "f3": f3, "seen": seen, "criteria": wizard.CRITERIA, "biz_types": wizard.BIZ_TYPES,
+           "min_biz": wizard.MIN_BIZ_POOL, "wiz_labels": [(1, "사업유형"), (2, "기본정보"), (3, "기준설정"), (4, "미리보기·내려받기")],
+           "carry_sig": post.get("sig", ""), "carry_picks": post.getlist("pick") if post else []}
+    if step == 1:
+        ctx["matrix"] = _pool_matrix()
+    if step >= 3:
+        system, biz = f1.cleaned_data["system"], f1.cleaned_data["biz_type"]
+        f3.is_valid()
+        cats = f3.cleaned_data.get("cats", []) if f3.is_bound else wizard.DEFAULT_CATS.get(biz, [])
+        keywords = wizard.keywords_of(f3.cleaned_data.get("keywords", "") if f3.is_bound else "")
+        sig = wizard.signature(system, biz, sorted(cats), keywords)
+        res = wizard.candidates(system, biz, cats, keywords)
+        picks = set(post.getlist("pick")) if post.get("sig") == sig else None   # 기준이 바뀌면 처음 체크 상태로
+        for _, _, rows in res["groups"]:
+            for r in rows:
+                r["on"] = r["key"] in picks if picks is not None else r["checked"]
+        chosen = [r for _, _, rows in res["groups"] for r in rows if r["on"]]
+        if step == 4:
+            if picks is None:
+                step = 3
+                messages.info(request, "기준이 바뀌어 요구사항 목록을 다시 만들었습니다. 확인한 뒤 '초안 만들기'를 눌러 주세요.")
+            elif not chosen and not res["missing"]:
+                step = 3
+                messages.error(request, "넣을 요구사항을 하나 이상 골라 주세요.")
+            else:
+                d2 = f2.cleaned_data
+                draft = wizard.create_draft(request.user, {
+                    "title": d2["title"], "system": system, "biz_type": biz, "style_ref": d2["style_ref"] or "",
+                    "meta": {k: d2[k] for k in META_FIELDS if d2.get(k)},
+                    "memo": f"초안 만들기 마법사로 만듦: {res['pool_n']}개 비슷한 사업에 많이 나오는 요구사항에서 골랐습니다.",
+                }, chosen, res["missing"])
+                messages.info(request, f"요구사항 {draft.items.count()}개로 초안을 만들었습니다. 내용을 확인하고 고쳐 주세요.")
+                return redirect("pipeline:draft_detail", pk=draft.pk)
+        ctx.update(res=res, sig=sig, n_chosen=len(chosen), cats=cats, keywords=keywords,
+                   biz_type=biz, system=system)
+    ctx["step"] = step
+    return render(request, "pipeline/draft_wizard.html", ctx)
+
+
 @login_required
 def draft_detail(request, pk):
     draft, role = _draft(request, pk)
     profile = style.get(draft.style_ref)
-    items = list(draft.items.all())
+    items = draft.ordered_items()
     orgs = drafting._org_names()
     for it in items:
         it.final = it.detail or it.suggested_detail
@@ -704,7 +771,7 @@ def draft_export(request, pk):
     ws.append(head)
     for c in ws[1]:
         c.font = Font(bold=True)
-    for it in draft.items.all():
+    for it in draft.ordered_items():
         ws.append([it.get_category_display(), profile.req_id(it.category, it.seq), it.name, it.definition,
                    it.detail or it.suggested_detail, it.output])
     for col, w in zip("ABCDEF", (18, 10, 24, 30, 70, 30)):
@@ -721,6 +788,17 @@ def draft_export(request, pk):
     name = quote(f"요구사항정의서_{draft.title}.xlsx")
     resp = HttpResponse(buf.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     resp["Content-Disposition"] = f"attachment; filename*=UTF-8''{name}"
+    return resp
+
+
+@login_required
+def draft_export_docx(request, pk):
+    from . import docx_export
+
+    draft = _draft(request, pk)[0]
+    data = docx_export.requirements_docx(draft, draft.ordered_items(), style.get(draft.style_ref))
+    resp = HttpResponse(data, content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    resp["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(f'요구사항정의서_{draft.title}.docx')}"
     return resp
 
 

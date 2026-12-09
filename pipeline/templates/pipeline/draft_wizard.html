@@ -1,0 +1,90 @@
+{% extends "pipeline/base.html" %}
+{% load ui %}
+{% block title %}초안 만들기 마법사{% endblock %}
+{% block content %}
+<h1>초안 만들기 마법사</h1>
+<ol class="wiz-steps" aria-label="진행 단계">
+  {% for n, label in wiz_labels %}<li class="{% if n == step %}now{% elif n < step %}done{% endif %}"{% if n == step %} aria-current="step"{% endif %}><span>{{ n }}</span>{{ label }}</li>{% endfor %}
+</ol>
+
+<form method="post" class="page wiz" data-wizard>{% csrf_token %}
+{# 지금 보이지 않는 단계의 값은 숨은 칸으로 들고 다님 #}
+{% if step != 1 and "1" in seen %}{% for f in f1 %}{{ f.as_hidden }}{% endfor %}<input type="hidden" name="seen1" value="1">{% endif %}
+{% if step != 2 and "2" in seen %}{% for f in f2 %}{{ f.as_hidden }}{% endfor %}<input type="hidden" name="seen2" value="1">{% endif %}
+{% if step != 3 and "3" in seen %}{% for f in f3 %}{{ f.as_hidden }}{% endfor %}<input type="hidden" name="seen3" value="1">
+  <input type="hidden" name="sig" value="{{ carry_sig }}">{% for k in carry_picks %}<input type="hidden" name="pick" value="{{ k }}">{% endfor %}{% endif %}
+
+{% if step == 1 %}
+  <input type="hidden" name="seen1" value="1">
+  <h2>1. 사업유형 선택</h2>
+  <p class="muted">대상 시스템과 사업유형을 고르면, 같은 분야·같은 유형의 실제 제안요청서에 많이 나오는 요구사항으로 초안을 만듭니다.</p>
+  <fieldset class="wiz-choice"><legend>대상 시스템 <span class="req" aria-hidden="true">*</span></legend>
+    {% for r in f1.system %}<label class="wiz-opt">{{ r.tag }} {{ r.choice_label }}</label>{% endfor %}
+    {% if f1.system.errors %}<div>{{ f1.system.errors }}</div>{% endif %}
+  </fieldset>
+  <fieldset class="wiz-choice"><legend>사업유형 <span class="req" aria-hidden="true">*</span></legend>
+    {% for r in f1.biz_type %}<label class="wiz-opt">{{ r.tag }} {{ r.choice_label }}</label>{% endfor %}
+    {% if f1.biz_type.errors %}<div>{{ f1.biz_type.errors }}</div>{% endif %}
+  </fieldset>
+  <details><summary class="muted">비교할 수 있는 사업 수 (요구사항이 저장된 사업)</summary>
+    <table><tr><th>대상 시스템</th>{% for b in biz_types %}<th>{{ b }}</th>{% endfor %}</tr>
+    {% for f, ns in matrix %}<tr><td>{{ f }}</td>{% for n in ns %}<td class="num">{{ n|floatformat:"0g" }}</td>{% endfor %}</tr>{% endfor %}</table>
+    <p class="muted">같은 분야·같은 유형의 사업이 {{ min_biz }}개 미만이면 같은 분야 전체 사업과 비교합니다.</p>
+  </details>
+  <div class="page-actions"><button type="submit" name="go" value="2">다음</button></div>
+
+{% elif step == 2 %}
+  <input type="hidden" name="seen2" value="1">
+  <h2>2. 기본정보 입력</h2>
+  <p class="muted">사업명만 필수입니다. 나머지는 제안요청서 표지·개요에 들어갈 값으로, 나중에 '초안 정보 수정'에서 채우거나 고칠 수 있습니다.</p>
+  {% for f in f2 %}{% include "pipeline/_field.html" with f=f %}{% endfor %}
+  <div class="page-actions"><button type="submit" name="go" value="3">다음</button>
+    <button type="submit" name="go" value="1" class="light" formnovalidate>이전</button></div>
+
+{% else %}
+  <input type="hidden" name="seen3" value="1"><input type="hidden" name="sig" value="{{ sig }}">
+  <h2>3. 기준설정 · 요구사항 고르기</h2>
+  <p class="muted">{{ system }} · {{ biz_type }} · <b>{{ f2.cleaned_data.title }}</b></p>
+  <fieldset class="wiz-crit"><legend>넣을 요구사항 분류 <span class="muted">(기능 요구사항은 항상 넣습니다)</span></legend>
+    {% for c, name, desc in criteria %}<label class="wiz-opt"><input type="checkbox" name="cats" value="{{ c }}"{% if c in cats %} checked{% endif %}> <b>{{ name }}</b> <span class="muted">{{ desc }}</span></label>{% endfor %}
+  </fieldset>
+  {% include "pipeline/_field.html" with f=f3.keywords %}
+  <p><button type="submit" name="go" value="3" class="light">기준대로 목록 다시 만들기</button>
+    <span class="muted">기준을 바꾸면 체크가 처음 상태로 돌아갑니다.</span></p>
+
+  <p>비교 대상:
+    {% if res.scope == "field_biz" %}{{ system }} · {{ biz_type }} 사업 <b>{{ res.pool_n|floatformat:"0g" }}개</b>
+    {% elif res.scope == "field" %}{{ system }} 사업 <b>{{ res.pool_n|floatformat:"0g" }}개</b> <span class="warn">— '{{ biz_type }}' 사업이 {{ res.min_pool }}개 미만이라 사업유형을 가리지 않았습니다.</span>
+    {% else %}<b>요구사항이 저장된 전체 사업 {{ res.pool_n|floatformat:"0g" }}개</b> <span class="warn">— {{ system }} 사업이 적어 다른 분야도 포함했습니다.</span>{% endif %}
+    · {{ res.floor|floatformat:"0g" }}개 이상 사업에 나오는 요구사항만 보여 줍니다.</p>
+  {% if res.missing %}<p>목록에 없는 '꼭 넣을 기능'은 새 기능 요구사항으로 만듭니다: {% for k in res.missing %}<span class="tag">{{ k }}</span> {% endfor %}</p>{% endif %}
+
+  {% for c, label, rows in res.groups %}
+  <fieldset class="wiz-group"><legend>{{ label }} ({{ c }}) <span class="muted">{{ rows|length }}개 후보</span></legend>
+    {% if rows %}
+    <table>
+      <tr><th scope="col" class="sr-only">넣기</th><th>요구사항</th><th>나오는 사업</th></tr>
+      {% for r in rows %}<tr>
+        <td><input type="checkbox" name="pick" value="{{ r.key }}" id="pick-{{ c }}-{{ forloop.counter }}"{% if r.on %} checked{% endif %}></td>
+        <td><label for="pick-{{ c }}-{{ forloop.counter }}"><b>{{ r.name }}</b></label>{% for k in r.matched %} <span class="tag">{{ k }}</span>{% endfor %}
+          {% for pname, d in r.examples|slice:":1" %}<details><summary class="muted">{{ pname|truncatechars:40 }} 의 세부내용</summary><div class="doc">{{ d }}</div></details>{% endfor %}</td>
+        <td class="num" style="white-space:nowrap">{{ r.n_projects|floatformat:"0g" }} / {{ res.pool_n|floatformat:"0g" }} <span class="muted">({% widthratio r.n_projects res.pool_n 100 %}%)</span></td>
+      </tr>{% endfor %}
+    </table>
+    {% else %}<p class="muted">비교 사업에 자주 나오는 {{ label }}이(가) 없습니다.</p>{% endif %}
+  </fieldset>
+  {% endfor %}
+
+  <p class="muted">세부내용은 그 요구사항이 실린 실제 제안요청서에서 가져와 문체 기준에 맞춥니다. 다른 기관 이름이 남아 있으면 초안 화면에서 경고가 뜹니다.</p>
+  <div class="page-actions"><button type="submit" name="go" value="create">초안 만들기 (<span data-count>{{ n_chosen }}</span>개{% if res.missing %} + 새 {{ res.missing|length }}개{% endif %})</button>
+    <button type="submit" name="go" value="2" class="light" formnovalidate>이전</button></div>
+{% endif %}
+</form>
+<script>
+(function () {
+  var form = document.querySelector('[data-wizard]'), out = form && form.querySelector('[data-count]');
+  if (!out) return;
+  form.addEventListener('change', function () { out.textContent = form.querySelectorAll('input[name=pick]:checked').length; });
+})();
+</script>
+{% endblock %}

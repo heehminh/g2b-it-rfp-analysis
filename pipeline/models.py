@@ -237,6 +237,10 @@ class ReqCategory(models.TextChoices):
 class Draft(models.Model):
     title = models.CharField("사업명", max_length=300)
     system = models.CharField("대상 시스템", max_length=100, blank=True, help_text="예: ERP, 그룹웨어, 업무포털")
+    biz_type = models.CharField("사업유형", max_length=50, blank=True,
+                                help_text="신규 구축·고도화 등. 비슷한 사업을 고르는 기준 (초안 만들기 마법사에서 정함)")
+    meta = models.JSONField("기본정보", default=dict, blank=True,
+                            help_text="발주기관·사업기간·사업예산·담당자 등 표지에 들어갈 값")
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="작성자", on_delete=models.CASCADE,
                               related_name="drafts")
     memo = models.TextField("메모", blank=True)
@@ -252,6 +256,11 @@ class Draft(models.Model):
 
     def __str__(self):
         return self.title
+
+    def ordered_items(self) -> list:
+        """요구사항을 제안요청서 표준 분류 순서(ECR·SFR·PER…, ReqCategory 순)로. DB 정렬은 분류 글자 순이라 따로 정렬"""
+        order = {c: i for i, c in enumerate(ReqCategory.values)}
+        return sorted(self.items.all(), key=lambda it: (order.get(it.category, 99), it.seq))
 
 
 class DraftRole(models.TextChoices):

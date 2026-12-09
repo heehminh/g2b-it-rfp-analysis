@@ -29,6 +29,7 @@ urlpatterns = [
     path("me/password/", views.MyPasswordChangeView.as_view(), name="mypage_password"),
     path("drafts/", views.draft_list, name="draft_list"),
     path("drafts/new/", views.draft_edit, name="draft_new"),
+    path("drafts/wizard/", views.draft_wizard, name="draft_wizard"),
     path("drafts/<int:pk>/", views.draft_detail, name="draft_detail"),
     path("drafts/<int:pk>/gaps/", views.draft_gaps, name="draft_gaps"),
     path("drafts/<int:pk>/edit/", views.draft_edit, name="draft_edit"),
@@ -38,6 +39,7 @@ urlpatterns = [
     path("drafts/<int:pk>/items/<int:item_pk>/", views.item_edit, name="item_edit"),
     path("drafts/<int:pk>/items/<int:item_pk>/delete/", views.item_delete, name="item_delete"),
     path("drafts/<int:pk>/export.xlsx", views.draft_export, name="draft_export"),
+    path("drafts/<int:pk>/export.docx", views.draft_export_docx, name="draft_export_docx"),
     path("drafts/<int:pk>/live/", views.draft_live, name="draft_live"),
     path("drafts/<int:pk>/share/", views.draft_share, name="draft_share"),
 ]

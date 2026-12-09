@@ -96,11 +96,24 @@ class DraftForm(forms.ModelForm):
 
     class Meta:
         model = Draft
-        fields = ["title", "system", "style_ref", "memo"]
+        fields = ["title", "system", "biz_type", "style_ref", "memo"]
         widgets = {"memo": forms.Textarea(attrs={"rows": 3})}
 
     def __init__(self, *args, **kwargs):
+        import copy
         super().__init__(*args, **kwargs)
+        # 표지에 들어갈 기본정보 (Draft.meta): 마법사 2단계와 같은 칸
+        meta = self.instance.meta or {}
+        for name in META_FIELDS:
+            self.fields[name] = copy.deepcopy(WizardInfoForm.base_fields[name])
+            self.initial.setdefault(name, meta.get(name, ""))
+        biz = ["", *[c for c, _ in WizardTypeForm.base_fields["biz_type"].choices]]
+        cur_biz = self.instance.biz_type
+        if cur_biz and cur_biz not in biz:
+            biz.append(cur_biz)
+        self.fields["biz_type"] = forms.ChoiceField(label="사업유형", required=False,
+                                                    choices=[(b, b or "선택 안 함") for b in biz],
+                                                    help_text="빠진 요구사항 점검에서 같은 유형 사업과 비교합니다")
         if not self.instance.pk:
             self.initial.setdefault("style_ref", settings.STYLE_REF)
         # 대상 시스템은 ERP·업무포털·경영지원 중에서 고른다 (예전에 다른 값으로 만든 초안은 그 값도 남겨 둠)
@@ -110,6 +123,64 @@ class DraftForm(forms.ModelForm):
             choices.append((cur, f"{cur} (예전 값)"))
         self.fields["system"] = forms.ChoiceField(label="대상 시스템", choices=[("", "선택")] + choices,
                                                   help_text="초안은 ERP, 업무포털, 경영지원만 작성합니다")
+        order = ["title", "system", "biz_type", *META_FIELDS, "style_ref", "memo"]
+        self.order_fields(order)
+
+    def save(self, commit=True):
+        d = super().save(commit=False)
+        meta = dict(d.meta or {})
+        for name in META_FIELDS:
+            v = (self.cleaned_data.get(name) or "").strip()
+            if v:
+                meta[name] = v
+            else:
+                meta.pop(name, None)
+        d.meta = meta
+        if commit:
+            d.save()
+        return d
+
+
+# ---------------------------------------------------------------- 초안 만들기 마법사 (단계마다 폼 하나)
+
+META_FIELDS = ["org", "period", "budget", "manager_dept", "manager_name", "manager_contact"]  # Draft.meta 에 저장
+
+
+class WizardTypeForm(forms.Form):
+    system = forms.ChoiceField(label="대상 시스템", choices=[(f, f) for f in DRAFT_FIELDS], widget=forms.RadioSelect)
+    biz_type = forms.ChoiceField(label="사업유형", widget=forms.RadioSelect,
+                                 choices=[(b, b) for b in ("신규 구축", "고도화", "유지보수·운영", "ISP·컨설팅")])
+
+
+class WizardInfoForm(forms.Form):
+    title = forms.CharField(label="사업명", max_length=300)
+    org = forms.CharField(label="발주기관", max_length=100, required=False)
+    period = forms.CharField(label="사업기간", max_length=100, required=False,
+                             widget=forms.TextInput(attrs={"placeholder": "계약일로부터 8개월"}))
+    budget = forms.CharField(label="사업예산", max_length=100, required=False,
+                             widget=forms.TextInput(attrs={"placeholder": "금 일십억원정(₩1,000,000,000, 부가세 포함)"}))
+    manager_dept = forms.CharField(label="담당 부서", max_length=100, required=False)
+    manager_name = forms.CharField(label="담당자", max_length=50, required=False)
+    manager_contact = forms.CharField(label="연락처", max_length=100, required=False)
+    style_ref = StyleChoiceField(help_text="이 제안요청서의 말투·고유번호·글머리를 따라 씁니다")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.initial.setdefault("style_ref", settings.STYLE_REF)
+        if settings.OUR_ORG:
+            self.initial.setdefault("org", settings.OUR_ORG)
+
+
+class WizardCriteriaForm(forms.Form):
+    cats = forms.MultipleChoiceField(label="넣을 요구사항 분류", required=False, widget=forms.CheckboxSelectMultiple)
+    keywords = forms.CharField(label="꼭 넣을 기능", required=False, max_length=300,
+                               help_text="쉼표로 구분, 최대 5개. 목록에 없으면 새 요구사항으로 만듭니다",
+                               widget=forms.TextInput(attrs={"placeholder": "전자결재 연계, 모바일 조회"}))
+
+    def __init__(self, *args, **kwargs):
+        from .wizard import CRITERIA
+        super().__init__(*args, **kwargs)
+        self.fields["cats"].choices = [(c, f"{name} ({c})") for c, name, _ in CRITERIA]
 
 
 class DraftItemForm(forms.ModelForm):

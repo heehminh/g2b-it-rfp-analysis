@@ -3,7 +3,8 @@
 {% block title %}초안 작성{% endblock %}
 {% block content %}
 <h1>제안요청서 초안</h1>
-<p><a class="btn" href="{% url 'pipeline:draft_new' %}">새 초안</a></p>
+<p><a class="btn" href="{% url 'pipeline:draft_wizard' %}">마법사로 초안 만들기</a> <a class="btn light" href="{% url 'pipeline:draft_new' %}">빈 초안</a></p>
+<p class="muted">마법사: 대상 시스템·사업유형·기준을 고르면 비슷한 사업의 제안요청서에 많이 나오는 요구사항으로 초안을 한 번에 만듭니다.</p>
 <p class="muted">초안에는 우리 기관 내부 정보가 들어갈 수 있습니다. 이 서버의 DB에만 저장되고, 작성자와 작성자가 공동 작성로 추가한 사람(작성자 포함 최대 {{ max_people }}명)만 볼 수 있습니다.</p>
 <table><tr><th>사업명</th><th>대상 시스템</th><th>작성자</th><th>내 권한</th><th>요구사항</th><th>수정</th></tr>
 {% for d in drafts %}<tr><td><a href="{% url 'pipeline:draft_detail' d.pk %}">{{ d.title }}</a></td><td>{{ d.system }}</td><td>{{ d.owner|who }}</td><td>{{ d.my_role }}</td><td class="num">{{ d.n }}</td><td>{{ d.updated|date:"Y-m-d H:i" }}</td></tr>

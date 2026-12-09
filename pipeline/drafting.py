@@ -505,12 +505,17 @@ def lint(item, org_names: list[str] | None = None) -> list[str]:
 
 # ---------------------------------------------------------------- 자동 완성 (필수값 → 나머지 칸)
 
+_INLINE_BULLET = re.compile(r"\s+(?=(?:ㅇ|[○￮❍◦•■□◯●])\s)")
+
+
 def detail_blocks(detail: str, profile: "style.Profile", max_items: int = 20) -> list[str]:
     """다른 요구사항의 세부내용('· 항목 - 하위' 한 줄 = 항목 하나) → 문체 기준 글머리 묶음 목록.
     묶음 하나 = 항목 줄 + 그 아래 하위 줄 (체크 목록의 한 칸)"""
     blocks = []
-    for line in (detail or "").splitlines():
-        line = re.sub(r"^[\s·•○◦❍■□￮◯]+", "", line).strip()
+    # 추출하면서 줄바꿈이 빠져 한 줄에 '○ 가 ㅇ 나 ㅇ 다'처럼 붙은 항목은 글머리 앞에서 나눔
+    lines = [x for line in (detail or "").splitlines() for x in _INLINE_BULLET.split(line)]
+    for line in lines:
+        line = re.sub(r"^(?:[\s·•○◦❍■□￮◯●]|ㅇ(?=\s))+", "", line).strip()
         line = re.sub(r"\s*│.*$", "", line)
         if not line:
             continue
