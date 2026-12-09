@@ -10,11 +10,25 @@
   {% if can_edit %}<a class="btn" href="{% url 'pipeline:item_new' draft.pk %}">요구사항 추가</a>{% endif %}
   <button type="button" class="light" id="copy">요구사항 표 복사 (한글에 붙여넣기)</button>
   <a class="btn light" href="{% url 'pipeline:draft_gaps' draft.pk %}">빠진 요구사항 점검</a>
-  <a class="btn light" href="{% url 'pipeline:draft_export_docx' draft.pk %}">Word 내려받기</a>
+  <a class="btn light" href="{% url 'pipeline:draft_export_rfp' draft.pk %}">제안요청서 Word (전체)</a>
+  <a class="btn light" href="{% url 'pipeline:draft_export_rfp_pdf' draft.pk %}" title="Word 와 같은 내용을 PDF 로. 만드는 데 수십 초 걸릴 수 있습니다">제안요청서 PDF (전체)</a>
+  <a class="btn light" href="{% url 'pipeline:draft_export_docx' draft.pk %}">요구사항 정의서 Word</a>
+  <a class="btn light" href="{% url 'pipeline:draft_export_pdf' draft.pk %}">요구사항 정의서 PDF</a>
   <a class="btn light" href="{% url 'pipeline:draft_export' draft.pk %}">Excel 내려받기</a>
   <span id="copied" class="muted" role="status" aria-live="polite"></span>
 </p>
-<p class="muted">복사한 표는 한글(HWP)에 바로 붙여넣을 수 있습니다. Word·Excel 파일은 '다운로드' 폴더에 저장되므로 보안 프로그램이 삭제하기 전에 옮겨 두세요.</p>
+<p class="muted">복사한 표는 한글(HWP)에 바로 붙여넣을 수 있습니다. Word·PDF·Excel 파일은 '다운로드' 폴더에 저장되므로 보안 프로그램이 삭제하기 전에 옮겨 두세요.</p>
+
+<details class="page noprint rfp-outline"{% if draft.sections %} open{% endif %}><summary><b>제안요청서 목차</b>
+  <span class="muted">· 양식: {% if draft.template %}<a href="{% url 'pipeline:document_text' draft.template.pk %}">{{ draft.template.notice.title|truncatechars:50 }}</a>{% else %}표준 양식{% endif %}</span></summary>
+  <ol class="wiz-outline">{% for s in sections %}<li>{{ s.title }} <span class="tag{% if s.kind == 'keep' or s.kind == 'common' %} keep{% elif s.kind == 'guide' %} guide{% endif %}">{{ kind_labels|get_item:s.kind }}</span></li>{% endfor %}</ol>
+  {% if empty_parts %}<p class="warn">사업 개요에서 비어 있는 절: {{ empty_parts|join:", " }} — Word 에 '[작성 필요]'로 표시됩니다.{% if can_edit %} <a href="{% url 'pipeline:draft_edit' draft.pk %}">초안 정보 수정</a>에서 채우세요.{% endif %}</p>{% endif %}
+  {% if n_spots %}<p class="warn">원문 유지 장에 바꿀 옛 이름이 {{ n_spots }}곳 남아 있습니다: {% for n, c in spot_counts %}{{ n }} {{ c }}곳{% if not forloop.last %}, {% endif %}{% endfor %}.{% if can_edit %} <a class="btn small" href="{% url 'pipeline:draft_names' draft.pk %}">한 곳씩 보며 바꾸기</a>{% endif %}</p>{% endif %}
+  {% if foreign_orgs %}<p class="warn">원문 유지 장에 다른 기관 이름이 남아 있습니다: {% for n, c in foreign_orgs %}{{ n }} {{ c }}곳{% if not forloop.last %}, {% endif %}{% endfor %}. 초안 정보에 발주기관을 넣으면 한 곳씩 보며 바꿀 수 있습니다.</p>{% endif %}
+  {% if not draft.template %}<p class="muted">'공통 양식' 장은 보안·입찰 안내·평가·서식의 공통 문구입니다. 발주기관·사업명·사업기간·담당자는 기본정보로 채우고, '[확인 필요]' 줄(예산 규모·업종에 따라 달라지는 참가 자격 등)은 사업에 맞게 고쳐야 합니다.</p>{% endif %}
+  {% if draft.template %}<p class="muted">'원문 유지' 장은 양식 문서의 글과 표를 그대로 넣습니다(옛 사업명·기관명은 한 곳씩 확인하며 바꿈).</p>{% endif %}
+  {% if flat_tables %}<p class="warn">이 양식 문서는 원본 파일이 남아 있지 않아(또는 PDF라) 표가 '칸 | 칸' 줄로 들어갑니다. 원래 표 모양이 필요하면 원본 HWP·HWPX 를 마법사에서 다시 올려 양식으로 쓰세요.</p>{% endif %}
+</details>
 
 {% for it in items %}{% if it.warnings %}
   <div class="warn">{{ it.display_id }}: {% for w in it.warnings %}{{ w }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>

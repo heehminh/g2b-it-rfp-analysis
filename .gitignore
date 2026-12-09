@@ -19,6 +19,7 @@
 !pipeline/templates/**
 !pipeline/static/**
 !pipeline/rules/*.yaml
+!pipeline/rfp_template/*.json
 
 # ------------------------------------------------------------
 # 항상 제외 (위 허용 목록보다 우선)

@@ -7,7 +7,9 @@
 - 초안 작성 도우미
 """
 import io
+import json
 import re
+from pathlib import Path
 import time
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -30,10 +32,10 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
-from . import collab, drafting, gaps, hotterms, listing, store, style, wizard
+from . import collab, drafting, gaps, hotterms, listing, rfpdoc, store, style, wizard
 from .classify.rules import OTHER as OTHER_FIELD
 from .forms import (META_FIELDS, DraftForm, DraftItemForm, ProfileForm, SearchForm, SignupForm, UploadForm,
-                    WizardCriteriaForm, WizardInfoForm, WizardTypeForm)
+                    WizardCriteriaForm, WizardInfoForm, WizardTemplateForm, WizardTypeForm)
 from .models import (Document, Draft, DraftItem, DraftMember, DraftRole, Notice, Project, ReqCategory,
                      Requirement, Run)
 
@@ -428,33 +430,111 @@ def _pool_matrix() -> list[tuple[str, list[int]]]:
     return [(f, [counts.get((f, b), 0) for b in wizard.BIZ_TYPES]) for f in DRAFT_FIELDS]
 
 
+WIZ_LABELS = [(1, "사업유형"), (2, "양식"), (3, "기본정보"), (4, "기준설정"), (5, "미리보기·내려받기")]
+
+
+def _template_docs(q: str) -> list[Document]:
+    """양식으로 고를 수 있는 제안요청서 (텍스트가 있고 같은 내용 중복이 아닌 것). q 가 없으면 우리 기관 것"""
+    qs = (Document.objects.filter(kind=Document.Kind.RFP, duplicate_of__isnull=True).exclude(text="")
+          .select_related("notice").order_by("-notice__posted", "-pk"))
+    q = q or settings.OUR_ORG
+    if q:
+        qs = qs.filter(Q(notice__title__icontains=q) | Q(notice__org__icontains=q) | Q(notice__demand_org__icontains=q))
+    return list(qs[:15])
+
+
+def _upload_template(request, f) -> Document | None:
+    """마법사에서 올린 제안요청서를 등록(검색에도 들어감)하고 그 문서를 돌려줌. 이미 있는 파일이면 그 문서"""
+    data = f.read()
+    ext = Path(f.name).suffix.lower()
+    if ext not in settings.UPLOAD_EXTENSIONS or len(data) > settings.UPLOAD_MAX_MB * 1024 * 1024:
+        messages.error(request, f"HWP·HWPX·PDF 파일({settings.UPLOAD_MAX_MB}MB 이하)만 올릴 수 있습니다.")
+        return None
+    from .docs.extract import extract_file
+
+    # 등록 이름은 원문의 '사 업 명 : …' (없으면 파일 이름). 같은 이름으로 사업 목록에 들어가고, 원문 유지 장의 옛 사업명을 바꿀 때도 씀
+    title = Path(f.name).stem
+    try:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / ("x" + ext)
+            path.write_bytes(data)
+            title = rfpdoc.old_title(extract_file(path) or "") or title
+    except Exception:
+        pass
+    with transaction.atomic():
+        res = store.register_upload(title=title[:300], org=settings.OUR_ORG or "", files=[(f.name, data)],
+                                    rfp_names={f.name}, user=request.user)
+    r = res["results"][0]
+    d = r.get("existing") or r.get("document")
+    if d is None or not store.doc_text(d):
+        messages.error(request, f"{f.name}: 글을 꺼내지 못했습니다 ({r.get('status', '')}). 다른 파일이나 표준 양식을 골라 주세요.")
+        return None
+    if r.get("existing"):
+        messages.info(request, f"{f.name}: 이미 등록된 파일이라 등록된 문서를 양식으로 씁니다.")
+    return d
+
+
+def _template_text(doc: Document) -> str:
+    """양식 문서의 글: 표 모양을 살린 글이 있으면 그것(Word 에 원래 표로 나옴), 없으면 검색용 글(표가 '칸 | 칸' 줄)"""
+    return store.layout_text(doc) or store.doc_text(doc)
+
+
+def _old_names(doc: Document) -> list[list[str]]:
+    """양식 문서의 옛 사업명·기관명 [[옛 값, title|org]] (초안의 사업명·발주기관으로 바꿀 것).
+    원문의 '사 업 명 : …'을 먼저 (공고명은 앞뒤에 말이 붙어 원문과 다를 때가 많음)"""
+    n = doc.notice
+    names = [[rfpdoc.old_title(store.doc_text(doc)), "title"], [n.title, "title"],
+             [n.project.name if n.project_id else "", "title"], [n.demand_org or n.org, "org"], [n.org, "org"]]
+    return [x for x in names if (x[0] or "").strip()]
+
+
 @login_required
 def draft_wizard(request):
-    """초안 만들기 마법사. 단계마다 POST 로 앞 단계 값을 숨은 칸으로 들고 다니고, 마지막 '초안 만들기'에서만 DB에 저장
-    (중간에 그만두어도 빈 초안이 남지 않음). go: 가려는 단계 1·2·3 또는 create"""
-    post = request.POST if request.method == "POST" else {}
-    seen = {k for k in ("1", "2", "3") if post.get(f"seen{k}")}
+    """초안 만들기 마법사. 단계마다 POST 로 앞 단계 값을 숨은 칸으로 들고 다니고, 마지막 '초안 만들기'에서만 초안을 저장
+    (중간에 그만두어도 빈 초안이 남지 않음. 양식으로 올린 파일만은 올릴 때 제안요청서로 등록됨).
+    go: 가려는 단계 1~4 또는 create"""
+    post = request.POST.copy() if request.method == "POST" else {}
+    seen = {k for k in ("1", "2", "3", "4") if post.get(f"seen{k}")}
+    if "2" in seen and post.get("source") == "upload" and request.FILES.get("file"):
+        d = _upload_template(request, request.FILES["file"])
+        if d is not None:
+            post["doc"] = str(d.pk)
     f1 = WizardTypeForm(post if "1" in seen else None)
-    f2 = WizardInfoForm(post if "2" in seen else None)
+    f2 = WizardTemplateForm(post if "2" in seen else None)
+    f3 = WizardInfoForm(post if "3" in seen else None)
     biz = post.get("biz_type", "")
-    f3 = WizardCriteriaForm(post if "3" in seen else None, initial={"cats": wizard.DEFAULT_CATS.get(biz, [])})
+    f4 = WizardCriteriaForm(post if "4" in seen else None, initial={"cats": wizard.DEFAULT_CATS.get(biz, [])})
     go = post.get("go", "1")
-    target = 4 if go == "create" else (int(go) if go in ("1", "2", "3") else 1)
+    target = 5 if go == "create" else (int(go) if go in ("1", "2", "3", "4") else 1)
     step = target
-    for k, f in ((1, f1), (2, f2), (3, f3)):
+    for k, f in ((1, f1), (2, f2), (3, f3), (4, f4)):
         if k < target and (str(k) not in seen or not f.is_valid()):
             step = k   # 앞 단계가 비었거나 틀렸으면 그 단계로
             break
-    ctx = {"f1": f1, "f2": f2, "f3": f3, "seen": seen, "criteria": wizard.CRITERIA, "biz_types": wizard.BIZ_TYPES,
-           "min_biz": wizard.MIN_BIZ_POOL, "wiz_labels": [(1, "사업유형"), (2, "기본정보"), (3, "기준설정"), (4, "미리보기·내려받기")],
-           "carry_sig": post.get("sig", ""), "carry_picks": post.getlist("pick") if post else []}
+    ctx = {"f1": f1, "f2": f2, "f3": f3, "f4": f4, "seen": seen, "criteria": wizard.CRITERIA,
+           "biz_types": wizard.BIZ_TYPES, "min_biz": wizard.MIN_BIZ_POOL, "wiz_labels": WIZ_LABELS,
+           "carry_sig": post.get("sig", ""), "carry_picks": post.getlist("pick") if post else [],
+           "kind_labels": rfpdoc.KIND_LABELS}
     if step == 1:
         ctx["matrix"] = _pool_matrix()
+    if step == 2:
+        docs = _template_docs((post.get("q") or "").strip())
+        chosen = Document.objects.select_related("notice").filter(pk=post.get("doc") or 0).first()
+        # 고른 문서가 지금 찾은 목록에 없으면 목록 맨 위에 체크된 채로 (숨은 칸으로 두면 새로 고른 것보다 앞설 수 있음)
+        ctx["docs"] = ([chosen] if chosen and chosen not in docs else []) + docs
+        ctx["chosen_doc"] = chosen
     if step >= 3:
+        doc = f2.cleaned_data["document"]
+        ctx["doc"] = doc
+        # 미리보기도 실제로 만들 목차와 같게 (목차를 못 찾으면 표준 양식, 개요·요구사항 장이 없으면 넣음)
+        ctx["flat_tables"] = bool(doc) and not store.layout_text(doc)
+        ctx["outline"], ctx["outline_note"] = rfpdoc.from_document(_template_text(doc)) if doc else (rfpdoc.standard(), {})
+    if step >= 4:
         system, biz = f1.cleaned_data["system"], f1.cleaned_data["biz_type"]
-        f3.is_valid()
-        cats = f3.cleaned_data.get("cats", []) if f3.is_bound else wizard.DEFAULT_CATS.get(biz, [])
-        keywords = wizard.keywords_of(f3.cleaned_data.get("keywords", "") if f3.is_bound else "")
+        f4.is_valid()
+        cats = f4.cleaned_data.get("cats", []) if f4.is_bound else wizard.DEFAULT_CATS.get(biz, [])
+        keywords = wizard.keywords_of(f4.cleaned_data.get("keywords", "") if f4.is_bound else "")
         sig = wizard.signature(system, biz, sorted(cats), keywords)
         res = wizard.candidates(system, biz, cats, keywords)
         picks = set(post.getlist("pick")) if post.get("sig") == sig else None   # 기준이 바뀌면 처음 체크 상태로
@@ -462,26 +542,106 @@ def draft_wizard(request):
             for r in rows:
                 r["on"] = r["key"] in picks if picks is not None else r["checked"]
         chosen = [r for _, _, rows in res["groups"] for r in rows if r["on"]]
-        if step == 4:
+        if step == 5:
             if picks is None:
-                step = 3
+                step = 4
                 messages.info(request, "기준이 바뀌어 요구사항 목록을 다시 만들었습니다. 확인한 뒤 '초안 만들기'를 눌러 주세요.")
             elif not chosen and not res["missing"]:
-                step = 3
+                step = 4
                 messages.error(request, "넣을 요구사항을 하나 이상 골라 주세요.")
             else:
-                d2 = f2.cleaned_data
+                d3 = f3.cleaned_data
+                meta = {k: d3[k].strip() for k in META_FIELDS if (d3.get(k) or "").strip()}
+                sections, note = rfpdoc.standard(), {}
+                if doc:
+                    sections, note = rfpdoc.from_document(_template_text(doc))
                 draft = wizard.create_draft(request.user, {
-                    "title": d2["title"], "system": system, "biz_type": biz, "style_ref": d2["style_ref"] or "",
-                    "meta": {k: d2[k] for k in META_FIELDS if d2.get(k)},
+                    "title": d3["title"], "system": system, "biz_type": biz, "style_ref": d3["style_ref"] or "",
+                    "meta": meta, "template": doc, "sections": sections, "old_names": _old_names(doc) if doc else [],
                     "memo": f"초안 만들기 마법사로 만듦: {res['pool_n']}개 비슷한 사업에 많이 나오는 요구사항에서 골랐습니다.",
                 }, chosen, res["missing"])
                 messages.info(request, f"요구사항 {draft.items.count()}개로 초안을 만들었습니다. 내용을 확인하고 고쳐 주세요.")
+                if note.get("fallback"):
+                    messages.warning(request, "양식 문서에서 목차를 찾지 못해 표준 양식을 썼습니다.")
+                n_spots = len(_name_spots(draft))
+                if n_spots:
+                    messages.info(request, f"원문 유지 장에 옛 사업명·기관명이 {n_spots}곳 있습니다. 한 곳씩 보며 바꿔 주세요.")
+                    return redirect("pipeline:draft_names", pk=draft.pk)
                 return redirect("pipeline:draft_detail", pk=draft.pk)
         ctx.update(res=res, sig=sig, n_chosen=len(chosen), cats=cats, keywords=keywords,
                    biz_type=biz, system=system)
     ctx["step"] = step
     return render(request, "pipeline/draft_wizard.html", ctx)
+
+
+def _rename_pairs(draft, orgs: list[str] | None = None) -> list[tuple[str, str]]:
+    """초안의 원문 유지 장에서 바꿀 (옛 값, 새 값): 양식 문서의 옛 사업명·기관명 → 초안의 사업명·발주기관,
+    다른 기관 이름 → 우리 기관. 초안의 사업명·발주기관을 고치면 새 값도 따라 바뀜"""
+    if not draft.sections:
+        return []
+    ours = ((draft.meta or {}).get("org") or "").strip()
+    new = {"title": draft.title, "org": ours}
+    pairs = [(old, new.get(role, "")) for old, role in draft.old_names or []]
+    if ours:
+        pairs += [(n, ours) for n in (orgs if orgs is not None else drafting._org_names()) if n not in ours]
+    return rfpdoc.rename_pairs(pairs)
+
+
+def _name_spots(draft, orgs: list[str] | None = None) -> list[dict]:
+    return rfpdoc.name_spots(draft.sections or [], _rename_pairs(draft, orgs), draft.name_skips)
+
+
+@login_required
+def draft_names(request, pk):
+    """원문 유지 장의 옛 사업명·기관명을 한 곳씩 보며 바꾸기. 늘 남은 곳 중 첫 곳을 보여 주고
+    '바꾸기'(새 값은 고칠 수 있음)·'건너뛰기'를 누를 때마다 저장하고 다음 곳으로"""
+    draft, role = _draft(request, pk, collab.EDITOR)
+    if request.method == "POST":
+        action = request.POST.get("action", "")
+        with transaction.atomic():
+            draft = Draft.objects.select_for_update().get(pk=draft.pk)
+            pairs = _rename_pairs(draft)
+            spots = rfpdoc.name_spots(draft.sections or [], pairs, draft.name_skips)
+            new = " ".join((request.POST.get("new") or "").split())   # 줄바꿈이 들어가면 줄 번호(주소)가 어긋남
+            try:
+                key = json.loads(request.POST.get("key") or "null")
+            except ValueError:
+                key = None
+            spot = next((sp for sp in spots if sp["key"] == key), None)
+            if action == "reset":
+                draft.name_skips = []
+                draft.save(update_fields=["name_skips", "updated"])
+            elif action == "all" and spot:
+                new, n = new or spot["new"], 0
+                for _ in range(len(spots)):
+                    sp = next((x for x in rfpdoc.name_spots(draft.sections, pairs, draft.name_skips)
+                               if x["old"] == spot["old"]), None)
+                    if sp is None or not rfpdoc.replace_spot(draft.sections, sp["key"], new):
+                        break
+                    draft.name_skips = rfpdoc.after_replace(draft.name_skips, sp["key"], new, pairs)
+                    n += 1
+                draft.save(update_fields=["sections", "name_skips", "updated"])
+                messages.info(request, f"'{spot['old']}'을(를) '{new}'(으)로 {n}곳 바꿨습니다.")
+            elif spot is None:
+                messages.warning(request, "그 사이 글이 바뀌어 다시 찾았습니다. 지금 보이는 곳을 확인해 주세요.")
+            elif action == "replace":
+                new = new or spot["new"]
+                rfpdoc.replace_spot(draft.sections, spot["key"], new)
+                draft.name_skips = rfpdoc.after_replace(draft.name_skips, spot["key"], new, pairs)
+                draft.save(update_fields=["sections", "name_skips", "updated"])
+            elif action == "skip":
+                draft.name_skips = [*draft.name_skips, spot["key"]]
+                draft.save(update_fields=["name_skips", "updated"])
+        return redirect("pipeline:draft_names", pk=draft.pk)
+    spots = _name_spots(draft)
+    left = {}
+    for sp in spots:
+        left[sp["old"]] = left.get(sp["old"], 0) + 1
+    cur = spots[0] if spots else None
+    return render(request, "pipeline/draft_names.html", {
+        "draft": draft, "spot": cur, "key": json.dumps(cur["key"], ensure_ascii=False) if cur else "",
+        "n_left": len(spots), "n_skipped": len(draft.name_skips), "same_left": left.get(cur["old"], 0) if cur else 0,
+        "left": sorted(left.items(), key=lambda kv: -kv[1]), **_collab_ctx(request, draft, role)})
 
 
 @login_required
@@ -495,8 +655,23 @@ def draft_detail(request, pk):
         it.warnings = drafting.lint(it, orgs)
         it.display_id = profile.req_id(it.category, it.seq)
     problems = [(it.display_id, it.name, it.problem) for it in items if it.problem]
+    _, parts = rfpdoc.overview_parts(draft)
+    ours = ((draft.meta or {}).get("org") or "").strip()
+    spots = _name_spots(draft, orgs)
+    spot_counts = {}
+    for sp in spots:
+        spot_counts[sp["old"]] = spot_counts.get(sp["old"], 0) + 1
+    # 우리 기관을 안 넣었으면 다른 기관 이름을 바꿀 값이 없어 남은 것만 알림
+    foreign = rfpdoc.other_orgs(draft.sections or [], orgs, ours) if draft.sections and not ours else {}
     return render(request, "pipeline/draft_detail.html", {
         "draft": draft, "items": items, "problems": problems, "profile": profile,
+        "sections": rfpdoc.sections_of(draft), "kind_labels": rfpdoc.KIND_LABELS,
+        "empty_parts": [t for t, text, _ in parts if not text],
+        "foreign_orgs": sorted(foreign.items(), key=lambda kv: -kv[1])[:8],
+        "n_spots": len(spots), "spot_counts": sorted(spot_counts.items(), key=lambda kv: -kv[1])[:8],
+        # 원문 유지 장이 있는데 표 모양 글이 없으면(원본이 지워진 예전 문서·PDF) 표가 '칸 | 칸' 줄로 나감
+        "flat_tables": any(s["kind"] == "keep" for s in draft.sections or [])
+                       and not any("[[표]]" in (s.get("body") or "") for s in draft.sections or []),
         **_collab_ctx(request, draft, role)})
 
 
@@ -791,15 +966,45 @@ def draft_export(request, pk):
     return resp
 
 
+DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def _word_or_pdf(request, draft, data: bytes, stem: str, fmt: str):
+    """Word 파일 내용을 그대로, 또는 PDF 로 바꿔 내려받기. PDF 로 못 바꾸면 초안 화면에 이유를 보여 줌"""
+    if fmt == "pdf":
+        from . import pdf_export
+        try:
+            data = pdf_export.docx_to_pdf(data)
+        except pdf_export.PdfUnavailable as e:
+            messages.error(request, str(e))
+            return redirect("pipeline:draft_detail", pk=draft.pk)
+        ctype = "application/pdf"
+    else:
+        ctype, fmt = DOCX_TYPE, "docx"
+    resp = HttpResponse(data, content_type=ctype)
+    resp["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(f'{stem}_{draft.title}.{fmt}')}"
+    return resp
+
+
 @login_required
-def draft_export_docx(request, pk):
+def draft_export_docx(request, pk, fmt="docx"):
+    """요구사항 정의서 Word / PDF"""
     from . import docx_export
 
     draft = _draft(request, pk)[0]
     data = docx_export.requirements_docx(draft, draft.ordered_items(), style.get(draft.style_ref))
-    resp = HttpResponse(data, content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-    resp["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(f'요구사항정의서_{draft.title}.docx')}"
-    return resp
+    return _word_or_pdf(request, draft, data, "요구사항정의서", fmt)
+
+
+@login_required
+def draft_export_rfp(request, pk, fmt="docx"):
+    """제안요청서 전체 Word / PDF: 표지·목차·사업 개요(기본정보)·요구사항·양식의 나머지 장"""
+    from . import docx_export
+
+    draft = _draft(request, pk)[0]
+    data, _ = docx_export.rfp_docx(draft, draft.ordered_items(), style.get(draft.style_ref),
+                                   rfpdoc.sections_of(draft), timezone.localdate())
+    return _word_or_pdf(request, draft, data, "제안요청서", fmt)
 
 
 @login_required

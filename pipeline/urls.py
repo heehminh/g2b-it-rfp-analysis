@@ -32,6 +32,7 @@ urlpatterns = [
     path("drafts/wizard/", views.draft_wizard, name="draft_wizard"),
     path("drafts/<int:pk>/", views.draft_detail, name="draft_detail"),
     path("drafts/<int:pk>/gaps/", views.draft_gaps, name="draft_gaps"),
+    path("drafts/<int:pk>/names/", views.draft_names, name="draft_names"),
     path("drafts/<int:pk>/edit/", views.draft_edit, name="draft_edit"),
     path("drafts/<int:pk>/items/new/", views.item_edit, name="item_new"),
     path("drafts/<int:pk>/autofill/", views.autofill, name="autofill"),
@@ -40,6 +41,9 @@ urlpatterns = [
     path("drafts/<int:pk>/items/<int:item_pk>/delete/", views.item_delete, name="item_delete"),
     path("drafts/<int:pk>/export.xlsx", views.draft_export, name="draft_export"),
     path("drafts/<int:pk>/export.docx", views.draft_export_docx, name="draft_export_docx"),
+    path("drafts/<int:pk>/rfp.docx", views.draft_export_rfp, name="draft_export_rfp"),
+    path("drafts/<int:pk>/rfp.pdf", views.draft_export_rfp, {"fmt": "pdf"}, name="draft_export_rfp_pdf"),
+    path("drafts/<int:pk>/export.pdf", views.draft_export_docx, {"fmt": "pdf"}, name="draft_export_pdf"),
     path("drafts/<int:pk>/live/", views.draft_live, name="draft_live"),
     path("drafts/<int:pk>/share/", views.draft_share, name="draft_share"),
 ]

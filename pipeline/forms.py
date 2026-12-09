@@ -8,7 +8,7 @@ from django.conf import settings
 
 from . import style
 from .classify.rules import DRAFT_FIELDS
-from .models import Draft, DraftItem, Profile, Project, ReqCategory, Requirement, Source
+from .models import Document, Draft, DraftItem, Profile, Project, ReqCategory, Requirement, Source
 
 User = get_user_model()
 
@@ -143,7 +143,10 @@ class DraftForm(forms.ModelForm):
 
 # ---------------------------------------------------------------- 초안 만들기 마법사 (단계마다 폼 하나)
 
-META_FIELDS = ["org", "period", "budget", "manager_dept", "manager_name", "manager_contact"]  # Draft.meta 에 저장
+# Draft.meta 에 저장. 앞은 표지·기본 정보, 뒤는 사업 개요의 절 (입력한 글을 고치지 않고 그대로 넣음)
+META_FIELDS = ["org", "period", "budget", "contract_method", "manager_dept", "manager_name", "manager_contact",
+               "background", "goal", "scope", "schedule", "effect"]
+_AREA = {"rows": 4}
 
 
 class WizardTypeForm(forms.Form):
@@ -162,6 +165,18 @@ class WizardInfoForm(forms.Form):
     manager_dept = forms.CharField(label="담당 부서", max_length=100, required=False)
     manager_name = forms.CharField(label="담당자", max_length=50, required=False)
     manager_contact = forms.CharField(label="연락처", max_length=100, required=False)
+    contract_method = forms.CharField(label="계약방식", max_length=100, required=False,
+                                      widget=forms.TextInput(attrs={"placeholder": "협상에 의한 계약"}))
+    background = forms.CharField(label="추진 배경 및 필요성", required=False, max_length=3000,
+                                 widget=forms.Textarea(attrs={**_AREA, "placeholder": "현행 ERP 가 노후화되어 유지보수 비용이 늘고, 모바일 결재가 안 됨"}))
+    goal = forms.CharField(label="사업 목표", required=False, max_length=3000,
+                           widget=forms.Textarea(attrs={**_AREA, "placeholder": "회계·인사 업무 통합\n모바일에서 결재·조회"}))
+    scope = forms.CharField(label="사업 범위", required=False, max_length=3000,
+                            widget=forms.Textarea(attrs={**_AREA, "placeholder": "재무회계, 인사급여 시스템 고도화\n기존 데이터 이관\n사용자 교육"}))
+    schedule = forms.CharField(label="추진 일정", required=False, max_length=2000,
+                               widget=forms.Textarea(attrs={"rows": 2}), help_text="비워 두면 '작성 필요'로 표시합니다")
+    effect = forms.CharField(label="기대 효과", required=False, max_length=2000,
+                             widget=forms.Textarea(attrs={"rows": 2}), help_text="비워 두면 '작성 필요'로 표시합니다")
     style_ref = StyleChoiceField(help_text="이 제안요청서의 말투·고유번호·글머리를 따라 씁니다")
 
     def __init__(self, *args, **kwargs):
@@ -169,6 +184,27 @@ class WizardInfoForm(forms.Form):
         self.initial.setdefault("style_ref", settings.STYLE_REF)
         if settings.OUR_ORG:
             self.initial.setdefault("org", settings.OUR_ORG)
+
+
+class WizardTemplateForm(forms.Form):
+    SOURCES = [("standard", "표준 양식"), ("upload", "쓰던 제안요청서 올리기"), ("db", "등록된 제안요청서에서 고르기")]
+    source = forms.ChoiceField(label="양식", choices=SOURCES, widget=forms.RadioSelect, initial="standard")
+    file = forms.FileField(label="제안요청서 파일 (HWP·HWPX·PDF)", required=False)
+    doc = forms.IntegerField(required=False, widget=forms.HiddenInput)
+    q = forms.CharField(label="찾기", required=False, max_length=100,
+                        widget=forms.TextInput(attrs={"placeholder": "사업명이나 기관명"}))
+
+    def clean(self):
+        c = super().clean()
+        c["document"] = None
+        if c.get("source") in ("upload", "db"):
+            d = (Document.objects.select_related("notice").filter(pk=c.get("doc")).first()
+                 if c.get("doc") else None)
+            if d is None:
+                raise forms.ValidationError("파일을 올리거나 목록에서 제안요청서를 골라 주세요."
+                                            if c.get("source") == "upload" else "목록에서 제안요청서를 골라 주세요.")
+            c["document"] = d
+        return c
 
 
 class WizardCriteriaForm(forms.Form):

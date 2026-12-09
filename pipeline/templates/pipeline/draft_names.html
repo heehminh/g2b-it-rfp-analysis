@@ -1,0 +1,41 @@
+{% extends "pipeline/base.html" %}
+{% block title %}옛 이름 바꾸기 · {{ draft.title }}{% endblock %}
+{% block content %}
+<h1>옛 사업명·기관명 바꾸기</h1>
+<p class="muted"><a href="{% url 'pipeline:draft_detail' draft.pk %}">{{ draft.title }}</a> · 원문 유지 장에 남은 양식 문서의 사업명·기관명과 다른 기관 이름을 한 곳씩 보고 바꿉니다.</p>
+{% include "pipeline/_collab_bar.html" %}
+
+{% if spot %}
+<p><b>남은 곳 {{ n_left }}곳</b>{% if n_skipped %} <span class="muted">· 건너뛴 곳 {{ n_skipped }}곳</span>{% endif %}</p>
+<div class="page name-spot">
+  <p class="muted">{{ spot.title }}{% if spot.table %} · 표 안{% endif %}</p>
+  <p class="name-context">…{{ spot.before }}<mark>{{ spot.old }}</mark>{{ spot.after }}…</p>
+  <p class="name-context muted">바꾸면: …{{ spot.before }}<ins id="preview">{{ spot.new }}</ins>{{ spot.after }}…</p>
+  <form method="post" class="name-form">{% csrf_token %}
+    <input type="hidden" name="key" value="{{ key }}">
+    <label for="new">'{{ spot.old }}' →</label>
+    <input type="text" id="new" name="new" value="{{ spot.new }}" maxlength="300">
+    <button type="submit" name="action" value="replace" autofocus>바꾸고 다음</button>
+    <button type="submit" name="action" value="skip" class="light">건너뛰고 다음</button>
+    {% if same_left > 1 %}<button type="submit" name="action" value="all" class="light"
+      onclick="return confirm('\'{{ spot.old|escapejs }}\' 남은 {{ same_left }}곳을 모두 바꿀까요?')">'{{ spot.old }}' 남은 {{ same_left }}곳 모두 바꾸기</button>{% endif %}
+  </form>
+</div>
+<details class="page"><summary>남은 이름 ({{ left|length }}가지)</summary>
+  <ul>{% for old, n in left %}<li>{{ old }} {{ n }}곳</li>{% endfor %}</ul>
+</details>
+{% else %}
+<p>바꿀 곳이 더 없습니다.{% if n_skipped %} 건너뛴 {{ n_skipped }}곳은 원문 그대로 둡니다.{% endif %}</p>
+{% endif %}
+
+<p>
+  <a class="btn light" href="{% url 'pipeline:draft_detail' draft.pk %}">초안으로 돌아가기</a>
+  {% if n_skipped %}<form method="post" style="display:inline">{% csrf_token %}<button type="submit" name="action" value="reset" class="light">건너뛴 {{ n_skipped }}곳 다시 보기</button></form>{% endif %}
+</p>
+<script>
+(function () {
+  var box = document.getElementById("new"), out = document.getElementById("preview");
+  if (box && out) box.addEventListener("input", function () { out.textContent = box.value; });
+})();
+</script>
+{% endblock %}

@@ -12,6 +12,7 @@ from docx.shared import Cm, Pt, RGBColor
 
 FONT = "맑은 고딕"
 LABEL_FILL = "F2F2F2"
+PAGE_WIDTH_PT = 481.9   # A4 너비 21cm - 좌우 여백 2cm×2 = 17cm
 
 META_LABELS = [("org", "발주기관"), ("period", "사업기간"), ("budget", "사업예산"),
                ("manager_dept", "담당 부서"), ("manager_name", "담당자"), ("manager_contact", "연락처")]
@@ -127,3 +128,241 @@ def requirements_docx(draft, items, profile) -> bytes:
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------- 제안요청서 전체 (표지 · 목차 · 장)
+
+GUIDE_COLOR = RGBColor(0x9A, 0x67, 0x00)
+MAX_TABLE_CELLS = 20000   # 실제 양식 표는 많아야 수백 칸
+
+
+def _para(doc, text, size=10, bold=False, color=None, align=None, italic=False):
+    p = doc.add_paragraph()
+    r = p.add_run(text)
+    _font(r, size=size, bold=bold)
+    r.italic = italic
+    if color:
+        r.font.color.rgb = color
+    if align is not None:
+        p.alignment = align
+    p.paragraph_format.space_after = Pt(2)
+    return p
+
+
+def _guide(doc, text):
+    """사람이 채워야 할 자리: '[작성 필요]' + 작성방법 (색으로 구분)"""
+    _para(doc, f"[작성 필요] {text}", color=GUIDE_COLOR, italic=True)
+
+
+BORDER_SIDES = ("left", "top", "right", "bottom")   # layout 'bd' 순서
+BORDER_VALS = {"single", "dotted", "dashed", "double", "dotDash", "dotDotDash", "thick", "triple", "wave"}
+
+
+def _rgb(hexcolor):
+    try:
+        return RGBColor.from_string(hexcolor.upper()) if hexcolor else None
+    except (ValueError, AttributeError):
+        return None
+
+
+def _cell_look(tcs, c: dict):
+    """layout 칸의 배경('bg')·선('bd') → Word 칸 서식. 'bd' 가 없으면 표 기본선(Table Grid) 그대로,
+    있으면 네 변을 원본대로 (None = 선 없음)"""
+    bd, bg = c.get("bd"), _rgb(c.get("bg"))
+    if not bd and not bg:
+        return
+    for tc in tcs:
+        tcpr = tc.get_or_add_tcPr()
+        if isinstance(bd, list) and len(bd) == 4:
+            borders = OxmlElement("w:tcBorders")
+            by_side = dict(zip(BORDER_SIDES, bd))
+            for side in ("top", "left", "bottom", "right"):   # 스키마 순서 (틀리면 Word 가 못 엶)
+                b = by_side[side]
+                e = OxmlElement(f"w:{side}")
+                if isinstance(b, list) and len(b) == 3 and b[0] != "none":
+                    e.set(qn("w:val"), b[0] if b[0] in BORDER_VALS else "single")
+                    # 굵기: 1/8 pt 단위, Word 가 받는 범위 2~96
+                    e.set(qn("w:sz"), str(max(2, min(96, round(float(b[1] or 0.5) * 8)))))
+                    e.set(qn("w:space"), "0")
+                    e.set(qn("w:color"), str(_rgb(b[2]) or "000000"))
+                else:
+                    e.set(qn("w:val"), "nil")
+                borders.append(e)
+            _tcpr_put(tcpr, borders)
+        if bg:
+            shd = OxmlElement("w:shd")
+            shd.set(qn("w:val"), "clear")
+            shd.set(qn("w:color"), "auto")
+            shd.set(qn("w:fill"), str(bg))
+            _tcpr_put(tcpr, shd)
+
+
+# w:tcPr 안 순서 (스키마): tcW, gridSpan, hMerge, vMerge, tcBorders, shd, noWrap, tcMar, textDirection, tcFitText, vAlign, hideMark
+TCPR_ORDER = ["tcW", "gridSpan", "hMerge", "vMerge", "tcBorders", "shd", "noWrap", "tcMar",
+              "textDirection", "tcFitText", "vAlign", "hideMark"]
+
+
+def _tcpr_put(tcpr, el):
+    """같은 요소가 있으면 바꾸고, 없으면 스키마 순서 자리에 넣음 (순서가 틀리면 Word 가 파일을 못 엶)"""
+    name = el.tag.split("}")[1]
+    old = tcpr.find(qn(f"w:{name}"))
+    if old is not None:
+        tcpr.replace(old, el)
+        return
+    later = TCPR_ORDER[TCPR_ORDER.index(name) + 1:]
+    for child in tcpr:
+        if child.tag.split("}")[1] in later:
+            child.addprevious(el)
+            return
+    tcpr.append(el)
+
+
+def _table(doc, t: dict):
+    """'[[표]]' 줄 → Word 표 (칸 병합 포함). 병합이 겹치는 등 문서 값이 어긋나면 그 병합만 건너뜀"""
+    from .docs import layout
+
+    nr, nc, cells = layout.grid(t["cells"], t.get("nr", 0), t.get("nc", 0))
+    if not nr or not nc:
+        return
+    if nr * nc > MAX_TABLE_CELLS:
+        # 예전에 저장한 표 모양 글에는 크기가 잘못 늘어난 표가 있을 수 있음 → 표로 만들지 않고 칸 글만 (서버가 멈추지 않게)
+        _para(doc, layout.flat(layout.encode(nr, nc, cells)).strip("│ ").replace(" │ ", " | "), size=8)
+        return
+    table = doc.add_table(rows=nr, cols=nc)
+    table.style = "Table Grid"
+    # table.cell(r, c) 는 부를 때마다 표 전체 칸을 다시 계산해 큰 서식 표에서 수십 초가 걸림 → 병합 전에 칸을 한 번에 받아 둠
+    # (병합 영역끼리 겹치지 않으므로 아직 병합하지 않은 칸의 참조는 그대로 쓸 수 있음)
+    grid_cells = [list(row.cells) for row in table.rows]
+    widths = t.get("w")
+    if widths and len(widths) == nc:
+        # 원본 열 너비(pt) 비율 그대로. 쪽 너비(여백 뺀 17cm)보다 넓으면 같은 비율로 줄임. 병합하면 칸 너비가 더해짐
+        scale = min(1.0, PAGE_WIDTH_PT / sum(widths))
+        table.autofit = False
+        for i, w in enumerate(widths):
+            width = Pt(max(w * scale, 2))
+            table.columns[i].width = width
+            for row in grid_cells:
+                row[i].width = width
+    taken = set()
+    for c in sorted(cells, key=lambda c: (c["r"], c["c"])):
+        r0, c0 = c["r"], c["c"]
+        span = {(r, k) for r in range(r0, r0 + c["rs"]) for k in range(c0, c0 + c["cs"])}
+        if span & taken:
+            continue
+        taken |= span
+        cell = grid_cells[r0][c0]
+        if len(span) > 1:
+            try:
+                cell = cell.merge(grid_cells[r0 + c["rs"] - 1][c0 + c["cs"] - 1])
+            except Exception:
+                pass
+        # 병합해도 행마다 칸(tc)이 남음(세로 병합) → 배경·선은 그 칸들 모두에
+        _cell_look([grid_cells[r][c0]._tc for r in range(r0, r0 + c["rs"])], c)
+        color = _rgb(c.get("fg"))
+        p = cell.paragraphs[0]
+        for i, line in enumerate((c.get("t") or "").split("\n")):
+            if i:
+                p = cell.add_paragraph()
+            p.paragraph_format.space_after = Pt(0)
+            run = p.add_run(line)
+            _font(run, size=9, bold=True if c.get("b") else None)
+            if color:
+                run.font.color.rgb = color
+    doc.add_paragraph()
+
+
+def _body(doc, text):
+    """원문 그대로인 장·공통 양식. 표(│로 나뉜 줄)는 추출하면서 칸 모양을 잃었으므로 작은 글씨로 둠.
+    '[작성 필요'·'[확인 필요]'로 시작하는 줄은 사람이 손볼 자리라 색으로 구분"""
+    from .docs import layout
+
+    table_lines = 0
+    for line in (text or "").splitlines():
+        if not line.strip():
+            continue
+        t = layout.decode(line)
+        if t is not None:
+            _table(doc, t)
+        elif line.lstrip().startswith(("[작성 필요", "[확인 필요]")):
+            _para(doc, line.strip(), color=GUIDE_COLOR, italic=True)
+        elif "│" in line:
+            cells = [c.strip() for c in line.split("│") if c.strip()]
+            _para(doc, " | ".join(cells), size=8)
+            table_lines += 1
+        else:
+            _para(doc, line.strip())
+    return table_lines
+
+
+def rfp_docx(draft, items, profile, sections, today) -> tuple[bytes, dict]:
+    """제안요청서 전체 Word. 반환: (파일, {"table_lines": 원문 표 줄 수})"""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+
+    from . import rfpdoc
+
+    doc = new_document()
+    meta = draft.meta or {}
+    # 표지
+    for _ in range(6):
+        doc.add_paragraph()
+    _para(doc, draft.title, size=20, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
+    _para(doc, "제 안 요 청 서", size=28, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
+    for _ in range(8):
+        doc.add_paragraph()
+    _para(doc, f"{today:%Y. %m.}", size=14, align=WD_ALIGN_PARAGRAPH.CENTER)
+    if meta.get("org"):
+        _para(doc, meta["org"], size=16, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
+    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+    # 목차
+    _para(doc, "목   차", size=16, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER)
+    for i, s in enumerate(sections):
+        _para(doc, f"{rfpdoc.roman(i)}. {s['title']}", size=12)
+    stats = {"table_lines": 0}
+    for i, s in enumerate(sections):
+        doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+        heading(doc, f"{rfpdoc.roman(i)}. {s['title']}", level=1)
+        if s["kind"] == "overview":
+            basic, parts = rfpdoc.overview_parts(draft)
+            heading(doc, "1. 사업 기본 정보", level=2)
+            t = doc.add_table(rows=0, cols=2)
+            t.style = "Table Grid"
+            for label, value in basic:
+                c = t.add_row().cells
+                _write(c[0], label, label=True)
+                _write(c[1], value or "[작성 필요]")
+                c[0].width, c[1].width = Cm(4), Cm(13)
+            for n, (title, text, guide) in enumerate(parts, start=2):
+                heading(doc, f"{n}. {title}", level=2)
+                if text:
+                    for line in text.splitlines():
+                        if line.strip():
+                            _para(doc, line.strip())
+                else:
+                    _guide(doc, guide)
+        elif s["kind"] == "requirements":
+            heading(doc, "1. 요구사항 총괄표", level=2)
+            t = doc.add_table(rows=1, cols=3)
+            t.style = "Table Grid"
+            for c, label in zip(t.rows[0].cells, ("요구사항 분류", "고유번호", profile.name_label)):
+                _write(c, label, label=True)
+            for it in items:
+                c = t.add_row().cells
+                _write(c[0], it.get_category_display())
+                _write(c[1], profile.req_id(it.category, it.seq))
+                _write(c[2], it.name)
+            doc.add_paragraph()
+            heading(doc, "2. 요구사항 상세", level=2)
+            for it in items:
+                requirement_table(doc, it, profile.req_id(it.category, it.seq), profile.name_label)
+            if not items:
+                _guide(doc, "요구사항을 초안 화면에서 추가하세요.")
+        elif s["kind"] == "keep":
+            stats["table_lines"] += _body(doc, s.get("body", ""))
+        elif s["kind"] == "common":
+            stats["table_lines"] += _body(doc, rfpdoc.fill(s.get("body", ""), draft))
+        else:
+            for line in (s.get("body") or "").splitlines():
+                _guide(doc, line)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue(), stats

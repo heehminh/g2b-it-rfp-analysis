@@ -1,0 +1,94 @@
+"""표 모양을 살린 글 (양식 문서를 Word 로 다시 만들 때 씀).
+
+글은 보통 줄 그대로이고, 표 하나는 한 줄로 '[[표]]' + JSON:
+  {"nr": 행 수, "nc": 열 수, "w": [열 너비(pt)…], "cells": [{"r": 행, "c": 열, "rs": 행 병합, "cs": 열 병합, "t": 글(줄바꿈 포함)}]}
+'w'(열 너비)는 원본 칸 너비에서 구함. 없으면 Word 가 알아서 정함.
+칸 모양(원본에 있을 때만, 없으면 Word 기본 표 선·검은 글):
+  "bg": 배경 'RRGGBB', "fg": 글자 색 'RRGGBB', "b": 1 = 굵게,
+  "bd": [왼, 위, 오른, 아래] 각 [Word 선 이름(single·dotted·dashed·double…), 굵기 pt, 'RRGGBB'] 또는 null(선 없음)
+표 안의 표는 바깥 칸의 글로 풀어 넣음 (Word 에서 칸 안에 표를 다시 만들지 않음).
+
+검색·요구사항 분석에 쓰는 기존 글(Document.text, 표 = '│' 한 줄)과 따로 저장한다 (Document.layout).
+"""
+import json
+
+PREFIX = "[[표]]"
+
+
+def encode(nr: int, nc: int, cells: list[dict], widths: list[float] | None = None) -> str:
+    t = {"nr": nr, "nc": nc, "cells": [{k: v for k, v in c.items() if k != "w"} for c in cells]}
+    if widths and len(widths) == nc and all(w > 0 for w in widths):
+        t["w"] = [round(w, 1) for w in widths]
+    return PREFIX + json.dumps(t, ensure_ascii=False, separators=(",", ":"))
+
+
+def col_widths(cells: list[dict], nc: int) -> list[float] | None:
+    """칸 너비('w', 칸마다) → 열 너비. 병합 안 한 칸의 너비를 먼저 쓰고, 병합 칸은 아는 열을 뺀 나머지를 모르는 열에 나눔.
+    끝까지 모르는 열이 있으면 None (Word 가 정하게)"""
+    known: dict[int, list[float]] = {}
+    for c in cells:
+        if c.get("cs", 1) == 1 and c.get("w"):
+            known.setdefault(c["c"], []).append(c["w"])
+    cols = {k: sorted(v)[len(v) // 2] for k, v in known.items()}   # 같은 열의 칸 너비가 조금씩 다르면 가운데 값
+    for _ in range(nc):
+        changed = False
+        for c in cells:
+            span = range(c["c"], c["c"] + c.get("cs", 1))
+            unknown = [k for k in span if k not in cols]
+            if c.get("w") and unknown:
+                rest = c["w"] - sum(cols[k] for k in span if k in cols)
+                if rest > 0:
+                    for k in unknown:
+                        cols[k] = rest / len(unknown)
+                    changed = True
+        if not changed:
+            break
+    if len(cols) < nc or any(cols[k] <= 0 for k in range(nc)):
+        return None
+    return [cols[k] for k in range(nc)]
+
+
+def decode(line: str) -> dict | None:
+    if not line.startswith(PREFIX):
+        return None
+    try:
+        t = json.loads(line[len(PREFIX):])
+    except ValueError:
+        return None
+    return t if isinstance(t, dict) and t.get("cells") is not None else None
+
+
+def flat(line: str) -> str:
+    """표 줄 → 기존 형식 '│ 칸 │ 칸 │' (장 제목 찾기·이름 바꾸기 등 글로 다룰 때). 표가 아니면 그대로"""
+    t = decode(line)
+    if t is None:
+        return line
+    cells = sorted(t["cells"], key=lambda c: (c.get("r", 0), c.get("c", 0)))
+    return "│ " + " │ ".join(" ".join((c.get("t") or "").split()) for c in cells) + " │"
+
+
+def grid(cells: list[dict], nr: int = 0, nc: int = 0) -> tuple[int, int, list[dict]]:
+    """칸 위치·병합이 표 크기를 넘지 않게 정리 (문서마다 값이 어긋난 경우가 있음). 반환: (행 수, 열 수, 칸)
+    문서가 표 크기(nr, nc)를 밝혔으면 그 크기를 믿고 밖의 칸은 버림: HWP 표 캡션('(단위 : 천원)')이 칸처럼 읽히며
+    위치가 (54644, 45730) 같은 엉뚱한 값이라, 크기를 칸에 맞춰 늘리면 수십억 칸짜리 표가 되어 Word 만들기가 멈춤.
+    크기를 모를 때(0)만 칸에 맞춰 정함"""
+    if cells and not (nr > 0 and nc > 0):
+        nr = max([nr] + [c["r"] + max(c.get("rs", 1), 1) for c in cells])
+        nc = max([nc] + [c["c"] + max(c.get("cs", 1), 1) for c in cells])
+    out = []
+    for c in cells:
+        r, col = c["r"], c["c"]
+        if r >= nr or col >= nc:
+            continue
+        out.append({**c, "rs": max(1, min(c.get("rs", 1), nr - r)), "cs": max(1, min(c.get("cs", 1), nc - col))})
+    return nr, nc, out
+
+
+def map_text(line: str, fn) -> str:
+    """표 줄이면 칸마다 fn(글) 을 적용, 아니면 줄 전체에 적용 (자리표시 채우기·옛 이름 바꾸기)"""
+    t = decode(line)
+    if t is None:
+        return fn(line)
+    for c in t["cells"]:
+        c["t"] = fn(c.get("t") or "")
+    return encode(t["nr"], t["nc"], t["cells"], t.get("w"))

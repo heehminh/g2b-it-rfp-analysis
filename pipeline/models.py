@@ -110,6 +110,9 @@ class Document(models.Model):
     text_path = models.CharField("텍스트 경로", max_length=500, blank=True)
     text = models.TextField("추출 텍스트", blank=True,
                             help_text="원본 파일은 보안 프로그램이 지울 수 있으므로 텍스트를 DB에 보관")
+    layout = models.TextField("표 모양을 살린 텍스트", blank=True,
+                              help_text="표를 행·열·병합까지 살린 글 (docs/layout.py). 초안 양식으로 Word 를 만들 때 씀. "
+                                        "HWP·HWPX 만, 원본이 있을 때 만듦")
     sha256 = models.CharField(max_length=64, blank=True, db_index=True)
     size = models.BigIntegerField("크기", default=0)
     duplicate_of = models.ForeignKey("self", verbose_name="같은 내용 문서", null=True, blank=True,
@@ -240,11 +243,22 @@ class Draft(models.Model):
     biz_type = models.CharField("사업유형", max_length=50, blank=True,
                                 help_text="신규 구축·고도화 등. 비슷한 사업을 고르는 기준 (초안 만들기 마법사에서 정함)")
     meta = models.JSONField("기본정보", default=dict, blank=True,
-                            help_text="발주기관·사업기간·사업예산·담당자 등 표지에 들어갈 값")
+                            help_text="발주기관·사업기간·사업예산·담당자, 추진 배경·사업 목표·사업 범위 등 사업 개요에 들어갈 값")
+    template = models.ForeignKey("Document", verbose_name="양식으로 쓴 제안요청서", null=True, blank=True,
+                                 on_delete=models.SET_NULL, related_name="+",
+                                 help_text="비우면 표준 양식. 이 문서의 목차와 공통 조항(보안·평가 등)을 그대로 씀")
+    sections = models.JSONField("목차", default=list, blank=True,
+                                help_text="[{title, kind: overview|requirements|keep|guide, body}] 초안을 만들 때 양식에서 떼어 둔 것 "
+                                          "(원문이 나중에 바뀌어도 초안은 그대로)")
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="작성자", on_delete=models.CASCADE,
                               related_name="drafts")
     memo = models.TextField("메모", blank=True)
     dismissed_gaps = models.JSONField("해당 없음으로 표시한 누락 후보", default=list, blank=True)
+    old_names = models.JSONField("양식 문서의 옛 이름", default=list, blank=True,
+                                 help_text="[[옛 값, title|org]] 원문 유지 장에서 이 초안의 사업명(title)·발주기관(org)으로 바꿀 값. "
+                                           "초안을 만들 때 양식 문서에서 떼어 둠 (양식 문서가 지워져도 남음)")
+    name_skips = models.JSONField("이름 바꾸기에서 건너뛴 곳", default=list, blank=True,
+                                  help_text="[[장, 줄, 칸(-1: 표 아님), 글자 위치, 옛 값]] 원문 유지 장에서 바꾸지 않기로 한 옛 이름")
     style_ref = models.CharField("문체 기준", max_length=300, blank=True,
                                  help_text="이 제안요청서의 말투·고유번호·글머리를 따라 씁니다")
     created = models.DateTimeField(auto_now_add=True)

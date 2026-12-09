@@ -70,6 +70,7 @@ def hwp_to_text(path: Path) -> str:
     sections = sorted(
         (e for e in ole.listdir() if e[0] == "BodyText"),
         key=lambda e: int(re.sub(r"\D", "", e[1]) or 0))
+    fills, chars = _hwp_styles(ole, compressed)
     lines = []
     for entry in sections:
         raw = ole.openstream(entry).read()
@@ -180,3 +181,282 @@ def extract_file(path: Path) -> str | None:
     if ext == ".pdf":
         return pdf_to_text(path)
     return None
+
+
+# ---------------------------------------------------------------- 표 모양을 살린 글 (docs/layout.py 형식)
+
+TAG_TABLE = TAG_BEGIN + 61
+TAG_BORDER_FILL = TAG_BEGIN + 4    # DocInfo: 칸 테두리·배경
+TAG_CHAR_SHAPE = TAG_BEGIN + 5     # DocInfo: 글자 모양 (색·굵기)
+TAG_PARA_CHAR_SHAPE = TAG_BEGIN + 52
+
+# 선 종류 → Word 선 이름 (HWP 숫자 / HWPX 이름). None = 선 없음
+HWP_STROKES = {0: None, 1: "single", 2: "dashed", 3: "dotted", 4: "dotDash", 5: "dotDotDash", 6: "dashed",
+               7: "dotted", 8: "double", 9: "double", 10: "double", 11: "triple", 12: "wave", 13: "doubleWave"}
+HWPX_STROKES = {"NONE": None, "SOLID": "single", "DASH": "dashed", "DOT": "dotted", "DASH_DOT": "dotDash",
+                "DASH_DOT_DOT": "dotDotDash", "LONG_DASH": "dashed", "CIRCLE": "dotted", "DOUBLE_SLIM": "double",
+                "SLIM_THICK": "double", "THICK_SLIM": "double", "SLIM_THICK_SLIM": "triple", "WAVE": "wave",
+                "DOUBLE_WAVE": "doubleWave"}
+HWP_WIDTH_MM = [0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0]
+THIN = ["single", 0.5, "000000"]   # 보통 표 선 → 따로 적지 않음 (Word 기본 선)
+
+
+def _look(sides: list, bg: str | None) -> dict:
+    """칸 선 [왼, 위, 오른, 아래] (각 (Word 선 이름|None, 굵기 mm, 'RRGGBB')) 와 배경 → layout 칸 키 bd·bg.
+    가는 선(0.4mm 미만)은 Word 기본 굵기 0.5pt 로"""
+    out = {}
+    bd = []
+    for kind, mm, color in sides:
+        if not kind:
+            bd.append(None)
+            continue
+        pt = mm * 72 / 25.4
+        bd.append([kind, 0.5 if pt < 1.1 else round(pt, 2), color])
+    if any(b != THIN for b in bd):
+        out["bd"] = bd
+    if bg and bg != "FFFFFF":
+        out["bg"] = bg
+    return out
+
+
+def _bgr(v: int) -> str:
+    """HWP COLORREF(0x00BBGGRR) → 'RRGGBB'"""
+    return "%02X%02X%02X" % (v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF)
+
+
+def _hwp_styles(ole, compressed) -> tuple[list[dict], list[dict]]:
+    """DocInfo → (칸 모양 목록[id-1], 글자 모양 목록[id]). 읽지 못하면 빈 목록 (선·색 없이 표만)"""
+    fills, chars = [], []
+    try:
+        raw = ole.openstream("DocInfo").read()
+        data = zlib.decompress(raw, -15) if compressed else raw
+        for tag, _level, p in records(data):
+            if tag == TAG_BORDER_FILL and len(p) >= 36:
+                sides = []
+                for k in (0, 2, 1, 3):   # 저장 순서 왼·오른·위·아래 → 왼·위·오른·아래
+                    kind, width, color = struct.unpack_from("<BBI", p, 2 + 6 * k)
+                    sides.append((HWP_STROKES.get(kind, "single"), HWP_WIDTH_MM[width & 15], _bgr(color)))
+                fill = struct.unpack_from("<I", p, 32)[0]
+                bg = None
+                if fill & 1 and len(p) >= 40:
+                    v = struct.unpack_from("<I", p, 36)[0]
+                    bg = None if v >> 24 else _bgr(v)   # 0xFFFFFFFF = 색 없음
+                fills.append(_look(sides, bg))
+            elif tag == TAG_CHAR_SHAPE and len(p) >= 56:
+                attr = struct.unpack_from("<I", p, 46)[0]
+                color = _bgr(struct.unpack_from("<I", p, 52)[0])
+                chars.append({**({"fg": color} if color != "000000" else {}), **({"b": 1} if attr & 2 else {})})
+    except (OSError, zlib.error, struct.error):
+        return [], []
+    return fills, chars
+TBL_ID = b" lbt"   # 컨트롤 ID 'tbl ' (리틀 엔디언)
+
+
+def _cell_text(parts: list[str]) -> str:
+    return "\n".join(p for p in parts if p.strip()).strip()
+
+
+def hwp_layout(path: Path) -> str:
+    """HWP → 글 + 표([[표]] 줄). 표 레코드 아래 칸(LIST_HEADER)의 열·행 위치와 병합 수를 읽음"""
+    from . import layout
+
+    ole = olefile.OleFileIO(str(path))
+    header = ole.openstream("FileHeader").read()
+    props = struct.unpack_from("<I", header, 36)[0]
+    if props & 6:
+        return ""
+    compressed = props & 1
+    sections = sorted((e for e in ole.listdir() if e[0] == "BodyText"),
+                      key=lambda e: int(re.sub(r"\D", "", e[1]) or 0))
+    fills, chars = _hwp_styles(ole, compressed)
+    lines = []
+    for entry in sections:
+        raw = ole.openstream(entry).read()
+        data = zlib.decompress(raw, -15) if compressed else raw
+        stack = []   # 열린 표: {"lvl", "nr", "nc", "cells", "cur"}
+
+        def close():
+            t = stack.pop()
+            for c in t["cells"]:
+                c["t"] = _cell_text(c.pop("parts"))
+                c.pop("_text", None)
+                c.pop("_char", None)
+            if stack and stack[-1]["cur"] is not None:   # 표 안의 표 → 바깥 칸의 글로
+                inner = layout.flat(layout.encode(t["nr"], t["nc"], t["cells"]))
+                stack[-1]["cur"]["parts"].append(inner)
+            elif t["cells"]:
+                nr, nc, cells = layout.grid(t["cells"], t["nr"], t["nc"])
+                lines.append(layout.encode(nr, nc, cells, layout.col_widths(cells, nc)))
+
+        for tag, level, payload in records(data):
+            while stack and level <= stack[-1]["lvl"]:
+                close()
+            if tag == TAG_CTRL_HEADER and payload[:4] == TBL_ID:
+                stack.append({"lvl": level, "nr": 0, "nc": 0, "cells": [], "cur": None})
+            elif stack and level == stack[-1]["lvl"] + 1 and tag == TAG_TABLE and len(payload) >= 8:
+                stack[-1]["nr"], stack[-1]["nc"] = struct.unpack_from("<HH", payload, 4)
+            elif stack and level == stack[-1]["lvl"] + 1 and tag == TAG_LIST_HEADER and len(payload) >= 20:
+                col, row, cs, rs, width = struct.unpack_from("<HHHHI", payload, 8)
+                # 칸 너비: HWPUNIT(1/7200 인치) → pt
+                cell = {"r": row, "c": col, "rs": rs or 1, "cs": cs or 1, "w": width / 100, "parts": []}
+                if len(payload) >= 34:   # 칸 모양 번호 (1부터)
+                    bf = struct.unpack_from("<H", payload, 32)[0]
+                    if 0 < bf <= len(fills):
+                        cell.update(fills[bf - 1])
+                stack[-1]["cells"].append(cell)
+                stack[-1]["cur"] = cell
+            elif (tag == TAG_PARA_CHAR_SHAPE and stack and stack[-1]["cur"] is not None
+                  and stack[-1]["cur"].pop("_text", False) and len(payload) >= 8):
+                # 칸에서 글이 있는 첫 문단의 첫 글자 모양 = 칸 글자 색·굵기
+                cur = stack[-1]["cur"]
+                cs_id = struct.unpack_from("<I", payload, 4)[0]
+                if "_char" not in cur and cs_id < len(chars):
+                    cur.update(chars[cs_id])
+                cur["_char"] = 1
+            elif tag == TAG_PARA_TEXT:
+                t = para_text(payload).replace("\n", " ").strip()
+                if stack and stack[-1]["cur"] is not None:
+                    stack[-1]["cur"]["parts"].append(t)
+                    stack[-1]["cur"]["_text"] = bool(t)
+                elif t:
+                    lines.append(t)
+        while stack:
+            close()
+    return "\n".join(lines)
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def hwpx_layout(path: Path) -> str:
+    """HWPX → 글 + 표([[표]] 줄). hp:tc 의 cellAddr(열·행)·cellSpan(병합)을 읽음"""
+    import xml.etree.ElementTree as ET
+
+    from . import layout
+
+    def text_of(el, skip_tables=True) -> str:
+        """문단 글. 표는 건너뜀(따로 처리), 글상자 등 다른 개체의 글은 이어 붙임"""
+        out = []
+        for ch in el:
+            name = _local(ch.tag)
+            if name == "tbl" and skip_tables:
+                continue
+            if name == "t":
+                out.append("".join(ch.itertext()))
+            else:
+                out.append(text_of(ch, skip_tables))
+        return "".join(out)
+
+    def table(tbl) -> tuple[int, int, list[dict]]:
+        cells = []
+        for tr in (x for x in tbl if _local(x.tag) == "tr"):
+            for tc in (x for x in tr if _local(x.tag) == "tc"):
+                addr = next((x for x in tc if _local(x.tag) == "cellAddr"), None)
+                span = next((x for x in tc if _local(x.tag) == "cellSpan"), None)
+                size = next((x for x in tc if _local(x.tag) == "cellSz"), None)
+                if addr is None:
+                    continue
+                parts = []
+                for p in (x for x in tc.iter() if _local(x.tag) == "p"):
+                    parts.append(text_of(p))
+                for inner in (x for x in tc.iter() if _local(x.tag) == "tbl"):
+                    parts.append(layout.flat(layout.encode(*table(inner))))
+                run = next((r for r in tc.iter() if _local(r.tag) == "run"
+                            and any((t.text or "").strip() for t in r if _local(t.tag) == "t")), None)
+                cells.append({"r": int(addr.get("rowAddr", 0)), "c": int(addr.get("colAddr", 0)),
+                              "rs": int(span.get("rowSpan", 1)) if span is not None else 1,
+                              "cs": int(span.get("colSpan", 1)) if span is not None else 1,
+                              "w": int(size.get("width", 0) or 0) / 100 if size is not None else 0,   # HWPUNIT → pt
+                              "t": _cell_text(parts),
+                              **fills.get(tc.get("borderFillIDRef"), {}),
+                              **(chars.get(run.get("charPrIDRef"), {}) if run is not None else {})})
+        nr, nc, cells = layout.grid(cells, int(tbl.get("rowCnt", 0) or 0), int(tbl.get("colCnt", 0) or 0))
+        return nr, nc, cells, layout.col_widths(cells, nc)
+
+    lines = []
+    with zipfile.ZipFile(path) as z:
+        if sum(i.file_size for i in z.infolist()) > HWPX_MAX_UNCOMPRESSED:
+            return ""
+        fills, chars = _hwpx_styles(z)
+        names = sorted((n for n in z.namelist() if re.match(r"Contents/section\d+\.xml", n)),
+                       key=lambda n: int(re.sub(r"\D", "", n) or 0))
+        for n in names:
+            root = ET.fromstring(z.read(n))
+            for p in (x for x in root if _local(x.tag) == "p"):   # 본문 문단 (표 칸 안 문단은 table() 이 읽음)
+                t = " ".join(text_of(p).split())
+                if t:
+                    lines.append(t)
+                for tbl in (x for x in p.iter() if _local(x.tag) == "tbl"):
+                    if any(_local(a.tag) == "tbl" for a in _ancestors(p, tbl)):
+                        continue   # 표 안의 표는 바깥 표가 처리
+                    lines.append(layout.encode(*table(tbl)))
+    return "\n".join(lines)
+
+
+def _hwpx_color(v: str | None) -> str | None:
+    v = (v or "").lstrip("#").upper()
+    return v if re.fullmatch(r"[0-9A-F]{6}", v) else None   # 'none' 등 = 색 없음
+
+
+def _hwpx_styles(z) -> tuple[dict, dict]:
+    """Contents/header.xml → ({borderFill id: 칸 키}, {charPr id: 글자 키}). 없거나 읽지 못하면 빈 사전"""
+    import xml.etree.ElementTree as ET
+
+    fills, chars = {}, {}
+    try:
+        root = ET.fromstring(z.read("Contents/header.xml"))
+    except (KeyError, ET.ParseError):
+        return fills, chars
+    for el in root.iter():
+        name = _local(el.tag)
+        if name == "borderFill":
+            kids = {_local(x.tag): x for x in el}
+            sides = []
+            for side in ("leftBorder", "topBorder", "rightBorder", "bottomBorder"):
+                b = kids.get(side)
+                if b is None:
+                    sides.append(("single", 0.12, "000000"))
+                    continue
+                m = re.match(r"\s*([\d.]+)", b.get("width") or "")
+                sides.append((HWPX_STROKES.get(b.get("type", "SOLID"), "single"), float(m.group(1)) if m else 0.12,
+                              _hwpx_color(b.get("color")) or "000000"))
+            brush = next((x for x in el.iter() if _local(x.tag) == "winBrush"), None)
+            fills[el.get("id")] = _look(sides, _hwpx_color(brush.get("faceColor")) if brush is not None else None)
+        elif name == "charPr":
+            color = _hwpx_color(el.get("textColor"))
+            bold = any(_local(x.tag) == "bold" for x in el)
+            chars[el.get("id")] = {**({"fg": color} if color and color != "000000" else {}), **({"b": 1} if bold else {})}
+    return fills, chars
+
+
+def _ancestors(root, target) -> list:
+    """root 안에서 target 의 조상들 (target 제외, root 제외)"""
+    path = []
+
+    def walk(el):
+        for ch in el:
+            if ch is target:
+                return True
+            path.append(ch)
+            if walk(ch):
+                return True
+            path.pop()
+        return False
+
+    walk(root)
+    return path
+
+
+def layout_file(path: Path) -> str:
+    """표 모양을 살린 글. HWP·HWPX 만 (PDF 는 표 구조가 없어 빈 글)"""
+    ext = path.suffix.lower()
+    if ext not in (".hwp", ".hwpx"):
+        return ""
+    with open(path, "rb") as f:
+        magic = f.read(4)
+    if magic[:2] == b"PK":
+        return hwpx_layout(path)
+    if magic == bytes([0xD0, 0xCF, 0x11, 0xE0]):
+        return hwp_layout(path)
+    return ""

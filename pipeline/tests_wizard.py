@@ -4,8 +4,8 @@ import io
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from . import drafting, gaps, style, wizard
-from .models import Document, Draft, Notice, Project, Requirement, Source
+from . import drafting, gaps, rfpdoc, style, wizard
+from .models import Document, Draft, DraftMember, DraftRole, Notice, Project, Requirement, Source
 from .tests import StaffMixin
 
 DETAIL = "○ 사용자별 권한을 부여하여야 함\n○ 권한 변경 이력을 남겨야 함"
@@ -17,7 +17,10 @@ class DetailBlocksTests(SimpleTestCase):
         self.assertEqual(got, ["○ 성능 개발 방안 제시", "○ 성능테스트 실시", "○ 결과 보고"])
 
 
-@override_settings(STYLE_REF="")
+TYPE = dict(seen1="1", system="ERP", biz_type="고도화", seen2="1", source="standard", seen3="1")
+
+
+@override_settings(STYLE_REF="", OUR_ORG="")
 class WizardTests(StaffMixin, TestCase):
     def mk(self, name, fields, biz, reqs):
         p = Project.objects.create(key=name, name=name, demand_org="OO", fields=fields, field=fields[0], biz_type=biz)
@@ -70,26 +73,36 @@ class WizardTests(StaffMixin, TestCase):
     def post(self, **data):
         return self.client.post("/drafts/wizard/", data)
 
+    def create(self, base: dict):
+        """4단계를 열어 처음 체크 상태 그대로 초안 만들기"""
+        r = self.post(**base, go="4")
+        picks = [row["key"] for _, _, rows in r.context["res"]["groups"] for row in rows if row["on"]]
+        return self.post(**base, seen4="1", cats=r.context["cats"], sig=r.context["sig"], pick=picks, go="create")
+
     def test_steps_and_create(self):
         self.assertContains(self.client.get("/drafts/wizard/"), "1. 사업유형 선택")
         # 1단계를 비우고 다음 → 1단계에 머묾
         self.assertContains(self.post(seen1="1", go="2"), "1. 사업유형 선택")
-        r = self.post(seen1="1", system="ERP", biz_type="고도화", go="2")
-        self.assertContains(r, "2. 기본정보 입력")
+        self.assertContains(self.post(seen1="1", system="ERP", biz_type="고도화", go="2"), "2. 양식 선택")
+        r = self.post(seen1="1", system="ERP", biz_type="고도화", seen2="1", source="standard", go="3")
+        self.assertContains(r, "3. 기본정보 입력")
+        self.assertContains(r, "표준 양식")
         self.assertNotContains(r, "필수 항목입니다")   # 처음 보는 단계에서는 오류를 띄우지 않음
-        base = dict(seen1="1", system="ERP", biz_type="고도화", seen2="1", title="우리 ERP 고도화", org="우리공사",
-                    period="8개월", style_ref="")
-        r = self.post(**base, go="3")
-        self.assertContains(r, "3. 기준설정")
+        base = dict(TYPE, title="우리 ERP 고도화", org="우리공사", period="8개월", style_ref="", goal="모바일 결재\n업무 통합")
+        r = self.post(**base, go="4")
+        self.assertContains(r, "4. 기준설정")
         self.assertContains(r, "고도화 사업 <b>3개</b>")
         sig = r.context["sig"]
         picks = [row["key"] for _, _, rows in r.context["res"]["groups"] for row in rows if row["on"]]
         self.assertEqual(Draft.objects.count(), 0)   # 만들기 전에는 저장하지 않음
         cats = r.context["cats"]
-        r = self.post(**base, seen3="1", cats=cats, sig=sig, pick=picks, go="create")
+        r = self.post(**base, seen4="1", cats=cats, sig=sig, pick=picks, go="create")
         d = Draft.objects.get()
         self.assertRedirects(r, f"/drafts/{d.pk}/")
         self.assertEqual((d.biz_type, d.meta["org"], d.meta["period"]), ("고도화", "우리공사", "8개월"))
+        self.assertEqual(d.meta["goal"], "모바일 결재\n업무 통합")   # 입력 그대로
+        self.assertIsNone(d.template)
+        self.assertEqual([x["kind"] for x in d.sections][:3], ["overview", "requirements", "common"])
         items = list(d.items.all())
         self.assertEqual(len(items), len(picks))
         self.assertEqual(len({i.req_id for i in items}), len(items))
@@ -100,21 +113,18 @@ class WizardTests(StaffMixin, TestCase):
         self.assertTrue(any(i.category == "SER" for i in items))   # 고도화 기본 분류에 보안이 있음
 
     def test_changed_criteria_resets_picks(self):
-        base = dict(seen1="1", system="ERP", biz_type="고도화", seen2="1", title="T", style_ref="", seen3="1")
+        base = dict(TYPE, title="T", style_ref="", seen4="1")
         r = self.post(**base, cats=["SER"], sig="old", pick=[], go="create")
         self.assertEqual(Draft.objects.count(), 0)
         self.assertContains(r, "기준이 바뀌어")
 
     def test_back_keeps_values(self):
-        r = self.post(seen1="1", system="ERP", biz_type="고도화", seen2="1", title="남는 사업명", style_ref="", go="1")
+        r = self.post(**TYPE, title="남는 사업명", style_ref="", go="1")
         self.assertContains(r, 'value="남는 사업명"')   # 숨은 칸으로 들고 다님
 
     def test_docx_export(self):
         from docx import Document as Docx
-        base = dict(seen1="1", system="ERP", biz_type="고도화", seen2="1", title="워드 사업", org="우리공사", style_ref="")
-        r = self.post(**base, go="3")
-        picks = [row["key"] for _, _, rows in r.context["res"]["groups"] for row in rows if row["on"]]
-        self.post(**base, seen3="1", cats=r.context["cats"], sig=r.context["sig"], pick=picks, go="create")
+        self.create(dict(TYPE, title="워드 사업", org="우리공사", style_ref=""))
         d = Draft.objects.get()
         r = self.client.get(f"/drafts/{d.pk}/export.docx")
         self.assertEqual(r.status_code, 200)
@@ -123,6 +133,39 @@ class WizardTests(StaffMixin, TestCase):
         self.assertIn("우리공사", text)
         self.assertIn("SFR-001", text)
         self.assertIn("권한 변경 이력", text)
+        rfp = Docx(io.BytesIO(self.client.get(f"/drafts/{d.pk}/rfp.docx").content))
+        paras = "\n".join(p.text for p in rfp.paragraphs)
+        self.assertIn("보안 준수사항", paras)
+        self.assertIn("우리공사", paras)          # {발주기관} 채움
+        self.assertNotIn("{발주기관}", paras)
+        self.assertIn("[확인 필요]", paras)
+
+    def test_pdf_export_converts_same_docx(self):
+        """PDF 는 Word 파일을 그대로 바꾼 것 (변환 프로그램은 테스트에서 흉내)"""
+        from unittest import mock
+        from urllib.parse import unquote
+        self.create(dict(TYPE, title="피디에프 사업", org="우리공사", style_ref=""))
+        d = Draft.objects.get()
+        seen = []
+        fake = lambda data: seen.append(data[:2]) or b"%PDF-1.7 fake"
+        with mock.patch("pipeline.pdf_export.docx_to_pdf", side_effect=fake):
+            for url, stem in ((f"/drafts/{d.pk}/rfp.pdf", "제안요청서"), (f"/drafts/{d.pk}/export.pdf", "요구사항정의서")):
+                r = self.client.get(url)
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r["Content-Type"], "application/pdf")
+                self.assertEqual(r.content, b"%PDF-1.7 fake")
+                self.assertTrue(unquote(r["Content-Disposition"]).endswith(f"{stem}_피디에프 사업.pdf"))
+        self.assertEqual(seen, [b"PK", b"PK"])   # docx(zip) 를 넘김
+
+    def test_pdf_export_without_converter_shows_message(self):
+        from unittest import mock
+        from . import pdf_export
+        self.create(dict(TYPE, title="변환기 없음", style_ref=""))
+        d = Draft.objects.get()
+        with mock.patch("pipeline.pdf_export.docx_to_pdf", side_effect=pdf_export.PdfUnavailable("PDF로 바꿀 프로그램이 없습니다.")):
+            r = self.client.get(f"/drafts/{d.pk}/rfp.pdf", follow=True)
+        self.assertContains(r, "PDF로 바꿀 프로그램이 없습니다.")
+        self.assertContains(r, "제안요청서 PDF (전체)")
 
     def test_draft_form_edits_meta(self):
         d = Draft.objects.create(title="T", system="ERP", owner=self.user, meta={"org": "A"})
@@ -130,3 +173,427 @@ class WizardTests(StaffMixin, TestCase):
                                                      "org": "", "budget": "10억", "style_ref": "", "memo": ""})
         d.refresh_from_db()
         self.assertEqual((d.biz_type, d.meta), ("신규 구축", {"budget": "10억"}))
+
+
+def mock_org_names(names):
+    from unittest import mock
+    return mock.patch("pipeline.drafting._org_names", return_value=names)
+
+
+OLD_RFP = """우리공사 옛 ERP 구축 제 안 요 청 서
+목   차
+Ⅰ. 사업개요 3
+Ⅱ. 제안요청내용 7
+Ⅲ. 보안 준수사항 20
+Ⅳ. 제안서 작성요령 25
+│ Ⅰ │ │ 사업개요
+1. 사 업 명 : 옛 ERP 구축
+2. 사업기간 : 계약일로부터 6개월
+│ Ⅱ │ │ 제안요청내용
+SFR-001 옛 기능
+Ⅲ 보안 준수사항
+○ 옛공사 보안 지침을 준수하여야 함
+○ 옛 ERP 구축 산출물은 옛공사 승인 후 반출
+│ 구분 │ 내용 │ 비고 │
+Ⅳ. 제안서 작성요령
+○ 제안서는 50쪽 이내로 작성
+"""
+
+
+class OutlineTests(SimpleTestCase):
+    def test_roman_and_table_cell_heads_skip_toc(self):
+        secs = rfpdoc.outline(OLD_RFP)
+        self.assertEqual([(s["title"], s["kind"]) for s in secs],
+                         [("사업개요", "overview"), ("제안요청내용", "requirements"),
+                          ("보안 준수사항", "keep"), ("제안서 작성요령", "keep")])
+        self.assertIn("50쪽", secs[3]["body"])
+
+    def test_arabic_chapter_chain(self):
+        text = ("1. 사업 개요\n1. 사업명\n4. 사업 목적\n가. 목적\n2. 현황\n내용\n"
+                "3. 제안요청 내용\n요구\n4. 제안서 작성 요령\n작성")
+        secs = rfpdoc.outline(text)
+        self.assertEqual([s["title"] for s in secs], ["사업 개요", "현황", "제안요청 내용", "제안서 작성 요령"])
+
+    def test_from_document_keeps_old_names(self):
+        secs, note = rfpdoc.from_document(OLD_RFP)
+        self.assertIn("옛공사 보안 지침", secs[2]["body"])   # 바로 바꾸지 않음 (초안 화면에서 한 곳씩)
+        self.assertEqual(secs[0]["body"], "")   # 새로 쓰는 장의 원문은 저장하지 않음
+
+    def test_name_spots_step_by_step(self):
+        from pipeline.docs import layout
+        secs, _ = rfpdoc.from_document(OLD_RFP)
+        secs[3]["body"] += "\n" + layout.encode(1, 2, [{"r": 0, "c": 0, "t": "발주"}, {"r": 0, "c": 1, "t": "옛공사 옛공사"}])
+        pairs = rfpdoc.rename_pairs([("옛공사", "새공사"), ("옛 ERP 구축", "새 ERP 고도화"), ("공사", "새공사"), ("", "x")])
+        self.assertEqual(pairs, [("옛 ERP 구축", "새 ERP 고도화"), ("옛공사", "새공사")])   # 새 값 안에 든 '공사'는 뺌
+        spots = rfpdoc.name_spots(secs, pairs)
+        self.assertEqual([(sp["old"], sp["table"]) for sp in spots],
+                         [("옛공사", False), ("옛 ERP 구축", False), ("옛공사", False), ("옛공사", True), ("옛공사", True)])
+        self.assertEqual(spots[0]["after"], " 보안 지침을 준수하여야 함")
+        # 표 칸의 첫 '옛공사'는 건너뛰고 둘째를 바꿈: 건너뛴 곳은 다시 나오지 않음
+        skips = [spots[3]["key"]]
+        self.assertTrue(rfpdoc.replace_spot(secs, spots[4]["key"], "새공사"))
+        self.assertFalse(rfpdoc.replace_spot(secs, spots[4]["key"], "새공사"))   # 이미 바뀐 자리
+        # 앞쪽을 길이가 다른 값으로 바꾸면 같은 칸 뒤쪽의 건너뛴 위치가 따라 움직임
+        skips = [spots[4]["key"][:3] + [7, "새공사"]]
+        self.assertTrue(rfpdoc.replace_spot(secs, spots[3]["key"], "우리 새공사"))
+        self.assertEqual(rfpdoc.after_replace(skips, spots[3]["key"], "우리 새공사", pairs)[0][3], 10)
+        cell = layout.decode(secs[3]["body"].split("\n")[-1])["cells"][1]["t"]
+        self.assertEqual(cell, "우리 새공사 새공사")
+        self.assertEqual(len(rfpdoc.name_spots(secs, pairs, [spots[0]["key"]])), 2)
+
+    def test_no_outline_falls_back_to_standard(self):
+        secs, note = rfpdoc.from_document("목차 없는 글")
+        self.assertTrue(note["fallback"])
+        self.assertEqual(secs[0]["kind"], "overview")
+
+
+@override_settings(STYLE_REF="", OUR_ORG="")
+class TemplateWizardTests(WizardTests):
+    """쓰던 제안요청서(DB에서 고르기·올리기)를 양식으로"""
+
+    def old_doc(self):
+        p = Project.objects.create(key="old", name="옛 ERP 구축", demand_org="옛공사", fields=["ERP"])
+        n = Notice.objects.create(source=Source.MANUAL, notice_no="OLD", title="옛 ERP 구축", org="옛공사",
+                                  demand_org="옛공사", project=p)
+        return Document.objects.create(notice=n, file_name="old.hwp", kind=Document.Kind.RFP, text=OLD_RFP)
+
+    def test_db_template_full_rfp_docx(self):
+        from docx import Document as Docx
+        d0 = self.old_doc()
+        r = self.post(seen1="1", system="ERP", biz_type="고도화", seen2="1", source="db", doc=str(d0.pk), go="3")
+        self.assertContains(r, "원문 유지")
+        base = dict(TYPE, source="db", doc=str(d0.pk), title="새 ERP 고도화", org="새공사", background="노후화")
+        r = self.create(base)
+        d = Draft.objects.get()
+        self.assertRedirects(r, f"/drafts/{d.pk}/names/", fetch_redirect_response=False)
+        self.assertIn("옛공사 보안 지침", d.sections[2]["body"])   # 아직 안 바꿈
+        self.replace_all_names(d)
+        self.assertEqual(d.template, d0)
+        self.assertEqual([s["kind"] for s in d.sections], ["overview", "requirements", "keep", "keep"])
+        r = self.client.get(f"/drafts/{d.pk}/")
+        self.assertContains(r, "제안요청서 목차")
+        self.assertContains(r, "비어 있는 절: 사업 목표")
+        r = self.client.get(f"/drafts/{d.pk}/rfp.docx")
+        doc = Docx(io.BytesIO(r.content))
+        text = "\n".join(p.text for p in doc.paragraphs)
+        cells = "\n".join(c.text for t in doc.tables for row in t.rows for c in row.cells)
+        self.assertIn("제 안 요 청 서", text)
+        self.assertIn("Ⅲ. 보안 준수사항", text)
+        self.assertIn("새공사 보안 지침", text)
+        self.assertNotIn("옛공사", text)
+        self.assertIn("노후화", text)                 # 입력 그대로
+        self.assertIn("[작성 필요]", text)           # 비어 있는 사업 목표
+        self.assertIn("구분 | 내용 | 비고", text)    # 원문 표 줄
+        self.assertIn("새 ERP 고도화", cells)        # 기본 정보 표
+        self.assertIn("SFR-001", cells)
+
+    def test_upload_template(self):
+        from unittest import mock
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        f = SimpleUploadedFile("우리 옛 제안요청서.hwp", b"fake-hwp-bytes")
+        with mock.patch("pipeline.docs.extract.extract_file", return_value=OLD_RFP):
+            r = self.client.post("/drafts/wizard/", dict(seen1="1", system="ERP", biz_type="고도화", seen2="1",
+                                                         source="upload", go="3", file=f))
+        self.assertContains(r, "3. 기본정보 입력")
+        self.assertContains(r, "양식: <b>옛 ERP 구축</b>")      # 올린 파일이 양식 (원문의 사업명으로 등록)
+        d = Document.objects.get(file_name__endswith="우리 옛 제안요청서.hwp")
+        self.assertEqual(d.kind, Document.Kind.RFP)
+        self.assertContains(r, f'name="doc" value="{d.pk}"')   # 다음 단계부터는 등록된 문서로 들고 다님
+
+    def test_new_pick_beats_previous_pick(self):
+        d0 = self.old_doc()
+        d1 = Document.objects.create(notice=d0.notice, file_name="other.hwp", kind=Document.Kind.RFP, text=OLD_RFP + " ")
+        # 앞에서 d0 를 골랐다가 다시 찾아 d1 을 고름: 두 값이 같이 와도 새로 고른 것(라디오 하나뿐)이 양식
+        r = self.post(seen1="1", system="ERP", biz_type="고도화", seen2="1", source="db", doc=str(d0.pk), q="없는말", go="2")
+        self.assertEqual(r.content.decode().count('name="doc"'), 1)   # 고른 문서는 체크된 라디오 한 줄로만
+        self.assertContains(r, f'value="{d0.pk}" id="doc-{d0.pk}" checked')
+        r = self.post(seen1="1", system="ERP", biz_type="고도화", seen2="1", source="db", doc=str(d1.pk), go="3")
+        self.assertEqual(r.context["doc"], d1)
+
+    def test_upload_replaces_old_title_from_text(self):
+        from unittest import mock
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        with mock.patch("pipeline.docs.extract.extract_file", return_value=OLD_RFP):
+            r = self.client.post("/drafts/wizard/", dict(seen1="1", system="ERP", biz_type="고도화", seen2="1",
+                                                         source="upload", go="3",
+                                                         file=SimpleUploadedFile("01_제안요청서.hwp", b"x")))
+        d0 = r.context["doc"]
+        self.assertEqual(d0.notice.title, "옛 ERP 구축")   # 파일 이름이 아니라 원문의 사업명으로 등록
+        self.create(dict(TYPE, source="db", doc=str(d0.pk), title="새 ERP 고도화", org="새공사"))
+        from docx import Document as Docx
+        d = Draft.objects.get()
+        self.replace_all_names(d)
+        text = "\n".join(p.text for p in Docx(io.BytesIO(self.client.get(f"/drafts/{d.pk}/rfp.docx").content)).paragraphs)
+        self.assertNotIn("옛 ERP 구축", text)
+        self.assertIn("새 ERP 고도화 산출물", text)
+
+    def replace_all_names(self, d):
+        """이름 바꾸기 화면에서 '바꾸고 다음'만 눌러 끝까지"""
+        for _ in range(20):
+            r = self.client.get(f"/drafts/{d.pk}/names/")
+            if r.context["spot"] is None:
+                break
+            self.client.post(f"/drafts/{d.pk}/names/", {"action": "replace", "key": r.context["key"],
+                                                         "new": r.context["spot"]["new"]})
+        self.assertContains(r, "바꿀 곳이 더 없습니다")
+
+    def test_names_review_skip_edit_and_reset(self):
+        d0 = self.old_doc()
+        self.create(dict(TYPE, source="db", doc=str(d0.pk), title="새 ERP 고도화", org="새공사"))
+        d = Draft.objects.get()
+        url = f"/drafts/{d.pk}/names/"
+        r = self.client.get(url)
+        self.assertContains(r, "남은 곳 3곳")
+        self.assertContains(r, "<mark>옛공사</mark>")
+        self.assertContains(self.client.get(f"/drafts/{d.pk}/"), "바꿀 옛 이름이 3곳")
+        self.client.post(url, {"action": "skip", "key": r.context["key"]})          # 첫 곳은 그대로
+        r = self.client.get(url)
+        self.assertContains(r, "남은 곳 2곳")
+        self.assertEqual(r.context["spot"]["old"], "옛 ERP 구축")
+        self.client.post(url, {"action": "replace", "key": r.context["key"], "new": "고친 사업명"})   # 새 값을 고쳐서
+        r = self.client.post(url, {"action": "replace", "key": r.context["key"], "new": "x"})  # 이미 바뀐 곳: 다시 찾음
+        self.assertEqual(r.status_code, 302)
+        d.refresh_from_db()
+        body = d.sections[2]["body"]
+        self.assertIn("옛공사 보안 지침", body)
+        self.assertIn("고친 사업명 산출물", body)
+        self.assertNotIn("x 산출물", body)
+        r = self.client.get(url)
+        self.assertContains(r, "건너뛴 곳 1곳")
+        self.client.post(url, {"action": "all", "key": r.context["key"], "new": "새공사"})
+        r = self.client.get(url)
+        self.assertContains(r, "바꿀 곳이 더 없습니다")
+        self.client.post(url, {"action": "reset"})
+        self.assertContains(self.client.get(url), "남은 곳 1곳")    # 건너뛴 곳을 다시 봄
+
+    def test_names_new_value_containing_old_is_replaced_once(self):
+        d0 = self.old_doc()
+        self.create(dict(TYPE, source="db", doc=str(d0.pk), title="새 ERP 고도화", org="새공사"))
+        d = Draft.objects.get()
+        self.assertEqual(d.old_names[-1], ["옛공사", "org"])   # 양식 문서의 옛 이름을 초안에 저장
+        url = f"/drafts/{d.pk}/names/"
+        r = self.client.get(url)
+        self.client.post(url, {"action": "all", "key": r.context["key"], "new": "옛공사\n 본사"})
+        d.refresh_from_db()
+        body = d.sections[2]["body"]
+        self.assertEqual(body.count("옛공사 본사"), 2)
+        self.assertNotIn("본사 본사", body)
+        self.assertEqual(self.client.get(url).context["spot"]["old"], "옛 ERP 구축")   # 바꾼 곳은 다시 안 나옴
+
+    def test_names_review_needs_editor(self):
+        d0 = self.old_doc()
+        self.create(dict(TYPE, source="db", doc=str(d0.pk), title="새 사업", org="새공사"))
+        d = Draft.objects.get()
+        from django.contrib.auth.models import User
+        other = User.objects.create_user("viewer2", password="pw-test-only")
+        DraftMember.objects.create(draft=d, user=other, role=DraftRole.VIEWER)
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(f"/drafts/{d.pk}/names/").status_code, 403)
+
+    def test_foreign_org_warning(self):
+        d0 = self.old_doc()
+        self.create(dict(TYPE, source="db", doc=str(d0.pk), title="새 사업", org="새공사"))
+        d = Draft.objects.get()
+        d.sections[2]["body"] += "\n옛공사 정보화팀 담당"
+        d.meta = {}   # 기관을 비우면 옛공사가 바뀌지 않고 남음
+        d.save()
+        with mock_org_names(["옛공사"]):
+            self.assertContains(self.client.get(f"/drafts/{d.pk}/"), "다른 기관 이름이 남아 있습니다: 옛공사")
+
+    def test_upload_without_file_stays(self):
+        r = self.post(seen1="1", system="ERP", biz_type="고도화", seen2="1", source="upload", go="3")
+        self.assertContains(r, "파일을 올리거나")
+
+
+class StandardTemplateTests(SimpleTestCase):
+    def test_standard_has_common_chapters_without_source_org(self):
+        secs = rfpdoc.standard()
+        self.assertEqual([s["kind"] for s in secs][:2], ["overview", "requirements"])
+        self.assertEqual({s["title"] for s in secs if s["kind"] == "common"},
+                         {"보안 준수사항", "입찰 및 제안서 작성 안내", "제안서 작성 요령",
+                          "제안서 평가 및 사업자 선정 방식", "제안서 작성관련 양식"})
+        body = "\n".join(s["body"] for s in secs)
+        for w in ("인터넷진흥원", "KISA", "진흥원", "데이터 금고", "061-"):
+            self.assertNotIn(w, body)
+        self.assertIn("{발주기관}", body)
+
+    def test_fill_placeholders(self):
+        from types import SimpleNamespace
+        d = SimpleNamespace(title="새 사업", meta={"org": "우리공사", "manager_name": "홍길동"})
+        got = rfpdoc.fill("{발주기관} {사업명} {담당자} {연락처}", d)
+        self.assertEqual(got, "우리공사 새 사업 홍길동 [작성 필요: 연락처]")
+
+
+HWPX_SECTION = """<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
+ <hp:p><hp:run><hp:t>Ⅲ. 보안 준수사항</hp:t></hp:run></hp:p>
+ <hp:p><hp:run><hp:t>표 앞 문단</hp:t><hp:tbl rowCnt="2" colCnt="2">
+  <hp:tr>
+   <hp:tc><hp:subList><hp:p><hp:run><hp:t>구분</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="2"/><hp:cellSz width="3000" height="1000"/></hp:tc>
+   <hp:tc><hp:subList><hp:p><hp:run><hp:t>첫 줄</hp:t></hp:run></hp:p><hp:p><hp:run><hp:t>둘째 줄</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="1" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="9000" height="1000"/></hp:tc>
+  </hp:tr>
+  <hp:tr>
+   <hp:tc><hp:subList><hp:p><hp:run><hp:t>아래</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="1" rowAddr="1"/><hp:cellSpan colSpan="1" rowSpan="1"/></hp:tc>
+  </hp:tr>
+ </hp:tbl></hp:run></hp:p>
+ <hp:p><hp:run><hp:t>표 뒤 문단</hp:t></hp:run></hp:p>
+</hs:sec>"""
+
+
+class LayoutTests(SimpleTestCase):
+    def test_encode_flat_map(self):
+        from .docs import layout
+        line = layout.encode(1, 2, [{"r": 0, "c": 0, "rs": 1, "cs": 1, "t": "Ⅰ"}, {"r": 0, "c": 1, "rs": 1, "cs": 1, "t": "사업개요"}])
+        self.assertEqual(layout.flat(line), "│ Ⅰ │ 사업개요 │")
+        self.assertEqual(layout.flat("그냥 줄"), "그냥 줄")
+        got = layout.decode(layout.map_text(line, lambda t: t.replace("사업", "새")))
+        self.assertEqual(got["cells"][1]["t"], "새개요")
+
+    def test_table_box_heading_found(self):
+        from .docs import layout
+        box = lambda n, t: layout.encode(1, 3, [{"r": 0, "c": 0, "t": n}, {"r": 0, "c": 1, "t": ""}, {"r": 0, "c": 2, "t": t}])
+        text = "\n".join([box("Ⅰ", "사업개요"), "개요", box("Ⅱ", "제안요청 내용"), "요구", box("Ⅲ", "보안"), "보안 글"])
+        self.assertEqual([s["title"] for s in rfpdoc.outline(text)], ["사업개요", "제안요청 내용", "보안"])
+
+    def test_hwpx_layout(self):
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from .docs import layout
+        from .docs.extract import layout_file
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "a.hwpx"
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("Contents/section0.xml", HWPX_SECTION)
+            lines = layout_file(f).splitlines()
+        self.assertEqual(lines[0], "Ⅲ. 보안 준수사항")
+        self.assertEqual(lines[1], "표 앞 문단")
+        t = layout.decode(lines[2])
+        self.assertEqual((t["nr"], t["nc"]), (2, 2))
+        self.assertIn({"r": 0, "c": 0, "rs": 2, "cs": 1, "t": "구분"}, t["cells"])
+        self.assertIn({"r": 0, "c": 1, "rs": 1, "cs": 1, "t": "첫 줄\n둘째 줄"}, t["cells"])
+        self.assertEqual(lines[3], "표 뒤 문단")
+        self.assertEqual(t["w"], [30.0, 90.0])   # 칸 너비(HWPUNIT) → 열 너비(pt)
+
+    def test_col_widths_from_spans(self):
+        from .docs import layout
+        cells = [{"r": 0, "c": 0, "cs": 2, "w": 100}, {"r": 0, "c": 2, "cs": 1, "w": 50},
+                 {"r": 1, "c": 0, "cs": 1, "w": 30}, {"r": 1, "c": 1, "cs": 2, "w": 120}]
+        self.assertEqual(layout.col_widths(cells, 3), [30, 70, 50])
+        self.assertIsNone(layout.col_widths([{"r": 0, "c": 0, "cs": 1}], 1))   # 너비 정보 없음
+
+    def test_docx_merged_table(self):
+        import datetime
+        from types import SimpleNamespace
+        from docx import Document as Docx
+        from . import docx_export
+        from .docs import layout
+        tbl = layout.encode(2, 2, [{"r": 0, "c": 0, "rs": 2, "cs": 1, "t": "구분"}, {"r": 0, "c": 1, "t": "가"},
+                                   {"r": 1, "c": 1, "t": "{발주기관} 나"}], [100, 300])
+        draft = SimpleNamespace(title="T", meta={"org": "우리공사"})
+        secs = [{"title": "보안", "kind": "common", "body": "앞\n" + tbl + "\n뒤"}]
+        data, _ = docx_export.rfp_docx(draft, [], style.DEFAULT, secs, datetime.date(2026, 1, 1))
+        doc = Docx(io.BytesIO(data))
+        t = doc.tables[-1]
+        self.assertEqual(len(t.rows), 2)
+        self.assertEqual(t.cell(0, 0)._tc, t.cell(1, 0)._tc)       # 세로 병합
+        self.assertEqual(t.cell(1, 1).text, "우리공사 나")         # 칸 안 자리표시도 채움
+        self.assertEqual([round(c.width.pt) for c in t.columns], [100, 300])   # 원본 열 너비
+
+    def test_hwpx_cell_look(self):
+        """header.xml 의 칸 모양(선·배경)·글자 모양(색·굵기)이 칸으로"""
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from .docs import layout
+        from .docs.extract import layout_file
+        header = """<?xml version="1.0" encoding="UTF-8"?>
+<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"><hh:refList>
+ <hh:borderFills>
+  <hh:borderFill id="3"><hh:leftBorder type="NONE" width="0.1 mm" color="#000000"/><hh:rightBorder type="SOLID" width="0.12 mm" color="#000000"/>
+   <hh:topBorder type="DOT" width="0.12 mm" color="#999999"/><hh:bottomBorder type="SOLID" width="0.5 mm" color="#000000"/>
+   <hc:fillBrush><hc:winBrush faceColor="#000080" hatchColor="#000000" alpha="0"/></hc:fillBrush></hh:borderFill>
+  <hh:borderFill id="4"><hh:leftBorder type="SOLID" width="0.12 mm" color="#000000"/><hh:rightBorder type="SOLID" width="0.12 mm" color="#000000"/>
+   <hh:topBorder type="SOLID" width="0.12 mm" color="#000000"/><hh:bottomBorder type="SOLID" width="0.12 mm" color="#000000"/></hh:borderFill>
+ </hh:borderFills>
+ <hh:charProperties><hh:charPr id="7" height="1000" textColor="#FFFFFF"><hh:bold/></hh:charPr><hh:charPr id="0" textColor="#000000"/></hh:charProperties>
+</hh:refList></hh:head>"""
+        section = HWPX_SECTION.replace("<hp:tc><hp:subList><hp:p><hp:run><hp:t>구분",
+                                       '<hp:tc borderFillIDRef="3"><hp:subList><hp:p><hp:run charPrIDRef="7"><hp:t>구분', 1)
+        section = section.replace("<hp:tc><hp:subList><hp:p><hp:run><hp:t>첫 줄",
+                                  '<hp:tc borderFillIDRef="4"><hp:subList><hp:p><hp:run charPrIDRef="0"><hp:t>첫 줄', 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "a.hwpx"
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("Contents/header.xml", header)
+                z.writestr("Contents/section0.xml", section)
+            t = layout.decode(layout_file(f).splitlines()[2])
+        head = next(c for c in t["cells"] if c["t"] == "구분")
+        self.assertEqual(head["bg"], "000080")
+        self.assertEqual((head["fg"], head["b"]), ("FFFFFF", 1))
+        self.assertEqual(head["bd"], [None, ["dotted", 0.5, "999999"], ["single", 0.5, "000000"], ["single", 1.42, "000000"]])
+        plain = next(c for c in t["cells"] if c["t"].startswith("첫 줄"))
+        self.assertFalse({"bg", "bd", "fg", "b"} & set(plain))   # 보통 가는 검은 선·검은 글 → 따로 적지 않음
+
+    def test_hwp_colors(self):
+        from .docs.extract import _bgr, _look
+        self.assertEqual(_bgr(0x00EFCDC0), "C0CDEF")   # COLORREF 는 BGR 순서
+        self.assertEqual(_look([("single", 0.12, "000000")] * 4, None), {})
+        self.assertEqual(_look([(None, 0.1, "000000")] * 4, "F2F2F2"), {"bd": [None] * 4, "bg": "F2F2F2"})
+
+    def test_docx_cell_look(self):
+        """칸 배경·선·글자 색이 Word 칸 서식으로 (요소 순서도 스키마대로)"""
+        import re
+        import zipfile
+        from docx import Document as Docx
+        from . import docx_export
+        from .docs import layout
+        doc = Docx()
+        cells = [{"r": 0, "c": 0, "rs": 2, "cs": 1, "t": "머리", "bg": "000080", "fg": "FFFFFF", "b": 1,
+                  "bd": [None, ["dotted", 0.5, "999999"], ["single", 0.5, "000000"], ["double", 1.5, "000000"]]},
+                 {"r": 0, "c": 1, "t": "보통"}, {"r": 1, "c": 1, "t": "아래"}]
+        docx_export._table(doc, layout.decode(layout.encode(2, 2, cells, [100, 200])))
+        buf = io.BytesIO()
+        doc.save(buf)
+        x = zipfile.ZipFile(buf).read("word/document.xml").decode()
+        self.assertEqual(x.count('w:fill="000080"'), 2)    # 세로 병합한 두 행 모두
+        borders = re.search(r"<w:tcBorders>(.*?)</w:tcBorders>", x).group(1)
+        self.assertEqual(re.findall(r"<w:(\w+) ", borders), ["top", "left", "bottom", "right"])
+        self.assertIn('<w:left w:val="nil"/>', borders)
+        self.assertIn('<w:top w:val="dotted" w:sz="4" w:space="0" w:color="999999"/>', borders)
+        self.assertIn('<w:bottom w:val="double" w:sz="12"', borders)
+        self.assertRegex(x, r"<w:tcBorders>.*?</w:tcBorders><w:shd ")
+        run = Docx(io.BytesIO(buf.getvalue())).tables[0].cell(0, 0).paragraphs[0].runs[0]
+        self.assertTrue(run.font.bold)
+        self.assertEqual(str(run.font.color.rgb), "FFFFFF")
+        self.assertNotIn("tcBorders", x.split("보통")[0].rsplit("<w:tc>", 1)[-1])   # 정보 없는 칸은 표 기본선
+
+    def test_grid_drops_stray_caption_outside_declared_size(self):
+        """HWP 표 캡션이 엉뚱한 위치의 칸으로 읽혀도 표가 수십억 칸으로 늘지 않음 (Word 내려받기가 멈추던 문제)"""
+        from .docs import layout
+        cells = [{"r": 0, "c": 0, "rs": 1, "cs": 1, "t": "구분"}, {"r": 0, "c": 1, "rs": 1, "cs": 3, "t": "넘침"},
+                 {"r": 54644, "c": 45730, "rs": 1, "cs": 8504, "t": "(단위 : 천원)"}]
+        nr, nc, out = layout.grid(cells, 1, 2)
+        self.assertEqual((nr, nc), (1, 2))
+        self.assertEqual([c["t"] for c in out], ["구분", "넘침"])
+        self.assertEqual(out[1]["cs"], 1)
+        self.assertEqual(layout.grid(cells[:2])[:2], (1, 4))   # 크기를 모르면 칸에 맞춤
+
+    def test_oversized_saved_table_becomes_text_not_hang(self):
+        from docx import Document as Docx
+        from . import docx_export
+        doc = Docx()
+        docx_export._table(doc, {"nr": 54645, "nc": 54234, "cells": [{"r": 0, "c": 0, "rs": 1, "cs": 1, "t": "가"},
+                                                                    {"r": 0, "c": 1, "rs": 1, "cs": 1, "t": "나"}]})
+        self.assertEqual(len(doc.tables), 0)
+        self.assertIn("가 | 나", doc.paragraphs[-1].text)
+
+    def test_standard_template_has_real_tables(self):
+        from .docs import layout
+        bodies = [s["body"] for s in rfpdoc.standard() if s["kind"] == "common"]
+        tables = [layout.decode(x) for b in bodies for x in b.splitlines() if x.startswith(layout.PREFIX)]
+        self.assertGreater(len(tables), 20)
+        self.assertTrue(any(c["rs"] > 1 or c["cs"] > 1 for t in tables for c in t["cells"]))   # 병합 칸이 있음
+        looks = [c for t in tables for c in t["cells"]]
+        self.assertTrue(any(c.get("bg") for c in looks))                                         # 원본 칸 배경색
+        self.assertTrue(any(b and b[0] == "dotted" for c in looks for b in c.get("bd") or []))   # 원본 점선

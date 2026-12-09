@@ -244,6 +244,7 @@ def register_documents(n: Notice, folder: Path, rfp_name: str = "") -> list[Docu
     for f in originals + text_only:
         is_text_only = f in text_only
         txt = f if is_text_only else folder / "텍스트" / (f.stem + ".txt")
+        lay = folder / "텍스트" / (f.stem + LAYOUT_SUFFIX)
         name = f.stem if is_text_only else f.name
         kind = Document.Kind.RFP if rfp_name and f.name == rfp_name else doc_kind(f.name)
         d, _ = Document.objects.update_or_create(
@@ -252,6 +253,9 @@ def register_documents(n: Notice, folder: Path, rfp_name: str = "") -> list[Docu
                           text_path=rel(txt) if txt.exists() else "",
                           text=txt.read_text(encoding="utf-8") if txt.exists() else "",
                           sha256=sha256(f), size=f.stat().st_size))
+        if lay.exists() and not d.layout:
+            d.layout = lay.read_text(encoding="utf-8")
+            d.save(update_fields=["layout"])
         mark_duplicate(d)
         docs.append(d)
     docs += kept
@@ -320,7 +324,36 @@ def extract_now(f: Path, text_dir: Path) -> bool:
         return False
     text_dir.mkdir(parents=True, exist_ok=True)
     (text_dir / (f.stem + ".txt")).write_text(text, encoding="utf-8")
+    lay = layout_of(f)
+    if lay:   # 표 모양 글은 확장자를 .txt 와 다르게 (텍스트만 남은 문서로 잘못 등록되지 않게)
+        (text_dir / (f.stem + LAYOUT_SUFFIX)).write_text(lay, encoding="utf-8")
     return True
+
+
+LAYOUT_SUFFIX = ".layout"
+
+
+def layout_of(f: Path) -> str:
+    """원본 파일 → 표 모양을 살린 글 (실패하면 빈 글)"""
+    from .docs.extract import layout_file
+    try:
+        return layout_file(f) or ""
+    except Exception:  # 손상 문서·예상 못 한 표 구조: 일반 텍스트만으로도 쓸 수 있으므로 무시
+        return ""
+
+
+def layout_text(d: Document) -> str:
+    """문서의 표 모양 글. 없고 원본이 남아 있으면 지금 만들어 저장. 그래도 없으면 빈 글"""
+    if d.layout:
+        return d.layout
+    path = settings.BASE_DIR / d.path if d.path else None
+    if path and path.exists():
+        lay = layout_of(path)
+        if lay:
+            d.layout = lay
+            d.save(update_fields=["layout"])
+            return lay
+    return ""
 
 
 def ingest_folder(notice: Notice, folder: Path) -> tuple[list[Document], int]:
@@ -440,7 +473,8 @@ def register_upload(*, title: str, org: str, demand_org: str = "", posted: date 
         kind = Document.Kind.RFP if name in rfp_names else doc_kind(name)
         d = Document.objects.create(
             notice=notice, file_name=fname, kind=kind, path=rel(orig),
-            text_path=rel(txt) if text else "", text=text or "", sha256=digest, size=len(data))
+            text_path=rel(txt) if text else "", text=text or "", sha256=digest, size=len(data),
+            layout=layout_of(orig) if text else "")
         mark_duplicate(d)
         reqs = parse_document(d)
         results.append(dict(name=name, status=err or "등록", chars=len(text or ""),

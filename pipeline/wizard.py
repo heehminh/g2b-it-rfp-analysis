@@ -101,7 +101,8 @@ def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str]) 
     info: title·system·biz_type·style_ref·meta. 번호는 분류마다 1부터 (빈 초안이라 겹치지 않음)"""
     draft = Draft.objects.create(owner=owner, title=info["title"], system=info["system"], biz_type=info["biz_type"],
                                  style_ref=info.get("style_ref", ""), meta=info.get("meta", {}),
-                                 memo=info.get("memo", ""))
+                                 memo=info.get("memo", ""), template=info.get("template"),
+                                 sections=info.get("sections") or [], old_names=info.get("old_names") or [])
     profile = style.get(draft.style_ref)
     details = dict(Requirement.objects.filter(pk__in=[p["rid"] for p in picked if p.get("rid")])
                    .values_list("pk", "detail"))
