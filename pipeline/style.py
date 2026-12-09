@@ -326,20 +326,28 @@ class OrgPool:
 
 
 class ReqIndex:
-    """DB 전체 요구사항을 이름·정의로 찾기 (세부내용 후보용, 문장 단위보다 가벼움)"""
+    """DB 전체 요구사항을 이름·정의로 찾기 (세부내용 후보용, 문장 단위보다 가벼움)
+    rows: (req_id, name, definition, detail, 공고 제목, 수요기관, 기관)"""
 
-    def __init__(self, reqs: list):
-        self.pool = Pool([(f"{r.name} {r.definition}", r.req_id, r.name, r.document.notice.title,
-                           r.document.notice.demand_org or r.document.notice.org) for r in reqs])
-        self.details = [r.detail for r in reqs]
+    def __init__(self, rows: list):
+        self.pool = Pool([(f"{name} {definition}", rid, name, title, demand_org or org)
+                          for rid, name, definition, _detail, title, demand_org, org in rows])
+        self.details = [r[3] for r in rows]
 
 
 @lru_cache(maxsize=1)
 def _req_index(_ver) -> ReqIndex:
+    # 요구사항 6만 개를 모델 객체로 만들면 16초쯤 걸려서, 필요한 칸만 튜플로 읽음 (약 1~2초)
     from .models import Requirement
-    qs = (Requirement.objects.filter(document__duplicate_of__isnull=True).select_related("document__notice")
-          .defer("document__text", "document__notice__raw"))
-    return ReqIndex(list(qs))
+    rows = (Requirement.objects.filter(document__duplicate_of__isnull=True)
+            .values_list("req_id", "name", "definition", "detail", "document__notice__title",
+                         "document__notice__demand_org", "document__notice__org"))
+    return ReqIndex(list(rows))
+
+
+def warm_req_index():
+    """서버를 켤 때 미리 만들어 둠 (첫 요구사항 화면의 자동 채우기가 기다리지 않게)"""
+    _req_index(_version())
 
 
 @lru_cache(maxsize=2)

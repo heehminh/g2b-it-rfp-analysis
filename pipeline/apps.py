@@ -12,12 +12,21 @@ class PipelineConfig(AppConfig):
 
         from django.conf import settings
 
-        if "runserver" in sys.argv and settings.LLM_ENABLED:
-            def warm():
+        if "runserver" not in sys.argv:
+            return
+
+        def warm():
+            # 초안 요구사항 화면의 자동 채우기(비슷한 요구사항 찾기)용 색인 — 안 하면 첫 화면이 몇 초 더 걸림
+            try:
+                from . import style
+                style.warm_req_index()
+            except Exception:
+                pass  # 미리 읽기는 덤: 실패해도 처음 쓸 때 만듦
+            if settings.LLM_ENABLED:
                 try:
                     from . import vectors
                     if vectors.count():
                         vectors._matrix()
                 except Exception:
-                    pass  # 미리 읽기는 덤: 실패해도 처음 쓸 때 읽음
-            threading.Thread(target=warm, daemon=True, name="vector-warmup").start()
+                    pass
+        threading.Thread(target=warm, daemon=True, name="warmup").start()
