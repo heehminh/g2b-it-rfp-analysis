@@ -22,7 +22,7 @@
 <h2>비밀번호</h2>
 <p class="muted">비밀번호를 변경해도 지금 로그인은 유지됩니다.</p>
 <p><a class="btn light" href="{% url 'pipeline:mypage_password' %}">비밀번호 변경</a></p>
-{% if user.is_staff %}<h2>관리</h2><p><a class="btn light" href="{% url 'pipeline:members' %}">회원·태그·실행 기록 관리</a></p>{% endif %}
+{% if user.is_staff %}<h2>ADMIN</h2><p><a class="btn light" href="{% url 'pipeline:members' %}">회원·태그·실행 기록 관리</a></p>{% endif %}
 </div>
 </div>
 
