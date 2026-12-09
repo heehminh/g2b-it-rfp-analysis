@@ -38,8 +38,8 @@ def env(name: str, default: str | None = None, required: bool = False) -> str:
 
 SECRET_KEY = env("DJANGO_SECRET_KEY", required=True)
 DEBUG = env("DJANGO_DEBUG", "1") == "1"
-# 지금은 이 PC에서만 사용
-ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+# 기본은 이 PC에서만 사용. 다른 PC에서 열 때만 .env 의 DJANGO_ALLOWED_HOSTS 에 쉼표로 추가 (예: rfp.example.go.kr)
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"] + [h.strip() for h in env("DJANGO_ALLOWED_HOSTS").split(",") if h.strip()]
 
 # 공공데이터포털 인증키: 포털의 Encoding 키를 넣어도 이중 인코딩되지 않도록 디코딩
 DATA_GO_KR_KEY = urllib.parse.unquote(env("DATA_GO_KR_KEY"))
@@ -143,6 +143,27 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+
+# ---- 로그인 세션·보안 (점검표: SECURITY.md) ----
+# 세션은 DB 에 저장, 로그인 후 12시간이 지나면 만료(사용 중에도 연장하지 않음 — 열어 둔 같이 쓰기 화면이 세션을 붙들지 않도록)
+SESSION_COOKIE_AGE = int(env("SESSION_HOURS") or 12) * 3600
+SESSION_COOKIE_HTTPONLY = True       # 스크립트에서 세션 쿠키를 못 읽게
+SESSION_COOKIE_SAMESITE = "Lax"      # 다른 사이트에서 온 POST 에는 쿠키를 안 보냄
+CSRF_COOKIE_HTTPONLY = True          # 화면의 JS 는 csrf 쿠키를 읽지 않음(폼의 토큰만 씀)
+CSRF_COOKIE_SAMESITE = "Lax"
+X_FRAME_OPTIONS = "DENY"             # 다른 사이트가 화면을 iframe 에 넣지 못하게
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+# 로그인 연속 실패 잠금 (pipeline/auth.py): 같은 사번+접속 주소에서 LOGIN_MAX_FAILS 번 틀리면 LOGIN_LOCK_MINUTES 분 동안 막음
+LOGIN_MAX_FAILS = 5
+LOGIN_LOCK_MINUTES = 15
+# HTTPS 로 서비스할 때만 .env 에 DJANGO_HTTPS=1 (HTTP 로 쓰는 중에 켜면 로그인이 안 됨)
+if env("DJANGO_HTTPS") == "1":
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_SSL_REDIRECT = True
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https") if env("DJANGO_BEHIND_PROXY") == "1" else None
 
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "pipeline:home"

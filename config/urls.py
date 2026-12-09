@@ -1,6 +1,7 @@
 from django.contrib.auth import views as auth_views
 from django.urls import include, path
 
+from pipeline.auth import ThrottledLoginView
 from pipeline.views import signup
 
 # Django 관리자 화면(/admin/)과 비밀번호 재설정 화면은 쓰지 않는다.
@@ -8,6 +9,6 @@ from pipeline.views import signup
 urlpatterns = [
     path("", include("pipeline.urls")),
     path("accounts/signup/", signup, name="signup"),
-    path("accounts/login/", auth_views.LoginView.as_view(), name="login"),
+    path("accounts/login/", ThrottledLoginView.as_view(), name="login"),
     path("accounts/logout/", auth_views.LogoutView.as_view(), name="logout"),
 ]
