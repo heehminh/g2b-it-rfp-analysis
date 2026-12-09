@@ -15,7 +15,7 @@
     <input type="hidden" name="key" value="{{ key }}">
     <label for="new">'{{ spot.old }}' →</label>
     <input type="text" id="new" name="new" value="{{ spot.new }}" maxlength="300">
-    <button type="submit" name="action" value="replace" autofocus>바꾸고 다음</button>
+    <button type="submit" name="action" value="replace" id="replace-btn">바꾸고 다음</button>
     <button type="submit" name="action" value="skip" class="light">건너뛰고 다음</button>
     {% if same_left > 1 %}<button type="submit" name="action" value="all" class="light"
       onclick="return confirm('\'{{ spot.old|escapejs }}\' 남은 {{ same_left }}곳을 모두 바꿀까요?')">'{{ spot.old }}' 남은 {{ same_left }}곳 모두 바꾸기</button>{% endif %}
@@ -36,6 +36,19 @@
 (function () {
   var box = document.getElementById("new"), out = document.getElementById("preview");
   if (box && out) box.addEventListener("input", function () { out.textContent = box.value; });
+  // 바꾸기·건너뛰기 뒤 다시 열린 화면이 맨 위로 가지 않게: 누를 때의 스크롤 위치를 되살림
+  var KEY = "draft-names-scroll-{{ draft.pk }}";
+  try {
+    var y = sessionStorage.getItem(KEY);
+    if (y !== null) { sessionStorage.removeItem(KEY); window.scrollTo(0, parseInt(y, 10) || 0); }
+  } catch (e) {}
+  var btn = document.getElementById("replace-btn");
+  if (btn) btn.focus({preventScroll: true});   // Enter 로 바로 바꾸기 (포커스 때문에 화면이 움직이지 않게)
+  document.querySelectorAll("form").forEach(function (f) {
+    f.addEventListener("submit", function () {
+      try { sessionStorage.setItem(KEY, String(window.scrollY)); } catch (e) {}
+    });
+  });
 })();
 </script>
 {% endblock %}
