@@ -262,6 +262,7 @@ form.share-add input[type=text] { min-width:220px; flex:0 1 280px; }
 .auth .auth-tour { text-align:center; margin:var(--s3) 0 0; }
 .auth .auth-tour a { text-decoration:underline; text-underline-offset:3px; }
 .auth a.btn { display:block; text-align:center; padding:10px; font-size:.938rem; }
+.auth .auth-ci { display:block; height:18px; width:auto; margin:var(--s5) auto 0; }
 
 @media (max-width:760px) {
   .grid2 { grid-template-columns:1fr; }
