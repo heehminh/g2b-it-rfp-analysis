@@ -618,3 +618,66 @@ class LayoutTests(SimpleTestCase):
         looks = [c for t in tables for c in t["cells"]]
         self.assertTrue(any(c.get("bg") for c in looks))                                         # 원본 칸 배경색
         self.assertTrue(any(b and b[0] == "dotted" for c in looks for b in c.get("bd") or []))   # 원본 점선
+
+
+class RebuildLayoutTests(TestCase):
+    """rebuild_layouts: 원본이 남은 HWP·HWPX 문서의 표 모양 글을 다시 만들고 텍스트/ 의 .layout 파일도 갱신"""
+
+    def setUp(self):
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(override_settings(BASE_DIR=self.tmp))
+        (self.tmp / "원본").mkdir()
+        (self.tmp / "텍스트").mkdir()
+        with zipfile.ZipFile(self.tmp / "원본" / "a.hwpx", "w") as z:
+            z.writestr("Contents/section0.xml", HWPX_SECTION)
+        n = Notice.objects.create(source=Source.MANUAL, notice_no="N1", title="t")
+        mk = lambda name, path, **kw: Document.objects.create(notice=n, file_name=name, path=path,
+                                                            text_path=f"텍스트/{name.rsplit('.', 1)[0]}.txt", **kw)
+        self.has_orig = mk("a.hwpx", "원본/a.hwpx")
+        self.old = mk("b.hwpx", "원본/a.hwpx", layout="옛 표 모양")        # 서식 추가 전에 만든 것
+        self.gone = mk("c.hwp", "원본/c.hwp")                              # 원본이 지워짐
+        self.gone_file = mk("d.hwp", "원본/d.hwp")                         # 원본은 없고 .layout 파일만
+        (self.tmp / "텍스트" / "d.layout").write_text("파일의 표 모양", encoding="utf-8")
+        self.pdf = mk("e.pdf", "원본/e.pdf")
+
+    def run_cmd(self, *args):
+        from io import StringIO
+        from django.core.management import call_command
+        out = StringIO()
+        call_command("rebuild_layouts", *args, stdout=out)
+        return out.getvalue()
+
+    def test_rebuild_missing_only(self):
+        out = self.run_cmd()
+        self.assertIn("HWP·HWPX 4건: 갱신 1 · 파일에서 1 · 있음 1 · 원본 없음 1", out)
+        self.has_orig.refresh_from_db()
+        self.assertIn("[[표]]", self.has_orig.layout)
+        self.assertEqual((self.tmp / "텍스트" / "a.layout").read_text(encoding="utf-8"), self.has_orig.layout)
+        self.old.refresh_from_db()
+        self.assertEqual(self.old.layout, "옛 표 모양")
+        self.gone_file.refresh_from_db()
+        self.assertEqual(self.gone_file.layout, "파일의 표 모양")
+        self.assertIn("HWP·HWPX 4건: 있음 3 · 원본 없음 1", self.run_cmd())   # 두 번째는 할 일 없음
+
+    def test_force_and_dry_run(self):
+        out = self.run_cmd("--force", "--dry-run")
+        self.assertIn("(저장 안 함)", out)
+        self.assertIn("갱신 2", out)
+        self.old.refresh_from_db()
+        self.assertEqual(self.old.layout, "옛 표 모양")
+        self.assertFalse((self.tmp / "텍스트" / "b.layout").exists())
+        self.run_cmd("--force", "--id", str(self.old.id))
+        self.old.refresh_from_db()
+        self.assertIn("[[표]]", self.old.layout)
+        self.assertTrue((self.tmp / "텍스트" / "b.layout").exists())
+        self.assertIn("같음 1", self.run_cmd("--force", "--id", str(self.old.id)))
+
+    def test_extract_text_writes_layout_file(self):
+        from io import StringIO
+        from django.core.management import call_command
+        call_command("extract_text", str(self.tmp / "원본"), str(self.tmp / "out"), stdout=StringIO())
+        self.assertTrue((self.tmp / "out" / "a.txt").exists())
+        self.assertIn("[[표]]", (self.tmp / "out" / "a.layout").read_text(encoding="utf-8"))

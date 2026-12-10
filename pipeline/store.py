@@ -356,6 +356,43 @@ def layout_text(d: Document) -> str:
     return ""
 
 
+def layout_path(d: Document) -> Path | None:
+    """문서의 '.layout' 파일 자리 (텍스트 파일 옆, extract_now 와 같은 이름). 텍스트 파일이 없으면 None"""
+    return (settings.BASE_DIR / d.text_path).with_suffix(LAYOUT_SUFFIX) if d.text_path else None
+
+
+def rebuild_layout(d: Document, force: bool = False, dry_run: bool = False) -> str:
+    """문서 1건의 표 모양 글을 다시 만듦 → 결과 이름
+    갱신: 원본에서 새로 만들어 저장(.layout 파일도) / 같음: 새로 만든 것이 저장된 것과 같음 /
+    있음: 이미 있어 건너뜀(force 아님) / 파일에서: 원본은 없고 .layout 파일만 있어 DB 에 넣음 /
+    실패: 원본은 있으나 만들지 못함 / 원본 없음 / 대상 아님(HWP·HWPX 아님)"""
+    if Path(d.file_name).suffix.lower() not in (".hwp", ".hwpx"):
+        return "대상 아님"
+    if d.layout and not force:
+        return "있음"
+    orig = settings.BASE_DIR / d.path if d.path else None
+    lay_file = layout_path(d)
+    if not (orig and orig.exists()):
+        if not d.layout and lay_file and lay_file.exists():
+            if not dry_run:
+                d.layout = lay_file.read_text(encoding="utf-8")
+                d.save(update_fields=["layout"])
+            return "파일에서"
+        return "원본 없음"
+    new = layout_of(orig)
+    if not new:
+        return "실패"
+    if new == d.layout:
+        return "같음"
+    if not dry_run:
+        d.layout = new
+        d.save(update_fields=["layout"])
+        if lay_file:
+            lay_file.parent.mkdir(parents=True, exist_ok=True)
+            lay_file.write_text(new, encoding="utf-8")
+    return "갱신"
+
+
 def ingest_folder(notice: Notice, folder: Path) -> tuple[list[Document], int]:
     """folder(원본/, 텍스트/)의 첨부를 공고에 등록하고 제안요청서 요구사항 저장. (문서 목록, 요구사항 수)
     파일명에 '제안요청서'가 없어도(과업지시서 등) 요구사항 표가 가장 많이 잡히는 문서를 제안요청서로 본다"""

@@ -120,7 +120,8 @@ Django 관리자 화면(`/admin/`)은 쓰지 않습니다(주소 자체를 없�
 | `g2b_search` | 나라장터 입찰공고(7일 단위)·사전규격(90일 단위) 기간 검색 → `01_데이터수집/raw/search/` JSON·CSV |
 | `g2b_fetch` | 나라장터 사전규격(`--prespec`)·입찰공고(`--bid`) 1건의 첨부 다운로드 |
 | `korail_fetch` | 기관 자체 전자조달 용역 입찰공고(`--bid`)·사전공개(`--prespec`) 상세 + 첨부 다운로드 |
-| `extract_text` | HWP/HWPX/PDF 본문 텍스트 추출 (HWP·HWPX 표 셀은 `│`로 구분, PDF는 페이지 단위) |
+| `extract_text` | HWP/HWPX/PDF 본문 텍스트 추출 (HWP·HWPX 표 셀은 `│`로 구분, PDF는 페이지 단위). HWP·HWPX 는 표 모양 글(`<이름>.layout`)도 같이 남김 |
+| `rebuild_layouts` | 등록된 HWP·HWPX 문서의 표 모양 글(Word 로 양식을 다시 만들 때 쓰는 글) 다시 만들기. 원본이 남은 문서만 가능하고, 텍스트 폴더의 `.layout` 파일도 갱신. 원본이 없고 `.layout` 파일만 있으면 그것을 DB에 넣음. `--force` 이미 있는 것도 다시, `--dry-run` 저장 안 함, `--id N` 특정 문서만 |
 | `parse_reqs` | 제안요청서 텍스트에서 요구사항 표를 뽑아 개수 확인·CSV 저장 |
 | `build_standard_template` | 표준 양식(`pipeline/rfp_template/standard.json`) 다시 만들기. 원본(공개 제안요청서를 웹 뷰어가 바꾼 XHTML 77쪽)이 `99_참고자료/표준양식_원본/`에 없으면 내려받고, 쪽마다 SHA-256(`rfp_template/build/source_sha256.json`)으로 같은 원본인지 확인한 뒤 만듦. 원본 기관·담당자 흔적이 남으면 실패. `--check` 는 저장하지 않고 지금 파일과 같은지만 확인. 원본에는 담당자 이름·연락처가 있어 저장소에 넣지 않음 |
 | `korail_rfps` | 기관 자체 전자조달 '사전공개 > 제안요청서' 목록에서 정보화 관련 건을 골라 다운로드 → 텍스트 추출 → DB 등록 (한 건씩 끝내고 다음 건, 이미 받은 건은 건너뜀, 담당자 정보는 저장하지 않음) |

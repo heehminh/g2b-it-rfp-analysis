@@ -104,13 +104,25 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
   확인할 것: 파일이 경고 없이 열리는지, 병합·열 너비·배경색·점선/이중선·흰 글자, 쪽 넘김 때 표가 깨지는지, PDF 변환 결과.
 - 완료 기준: 차이 목록(스크린샷)과 고친 내용. 고칠 것이 없으면 그렇게 기록.
 
-### P1-3. 이미 등록된 문서의 표 모양 다시 만들기
+### P1-3. 이미 등록된 문서의 표 모양 다시 만들기 — ✅ 완료 (2026-12-09)
+- 결과: `manage.py rebuild_layouts [--force] [--dry-run] [--id N]`, 한 건 처리는 `store.rebuild_layout`.
+  실행 결과(백업 `db.sqlite3.bak-20261209-layouts`): HWP·HWPX 1,303건 중 **갱신 4 · 이미 있음 2 · 원본 없음 1,297**.
+  이미 있던 2건은 `--force` 로 다시 만들어도 같음(최신 서식). 원본 없는 1,297건은 다시 만들 수 없음 → Word 에서 '칸 | 칸' 줄 그대로.
+- 원본 지우기 전 저장 확인: 원본을 지우는 것은 코드가 아니라 보안 프로그램. 자동 수집(`g2b_docs`, `korail_rfps`)은 받자마자
+  `store.extract_now` 로 `.layout` 을 남기고, 화면 등록은 등록 때 `layout` 저장. 빠져 있던 수동 흐름
+  (`g2b_fetch`/`korail_fetch` → `extract_text` → `import_rfps`)은 `extract_text` 가 `.layout` 도 쓰도록 고침.
+- 테스트 `RebuildLayoutTests` 3개.
+
+<details><summary>원래 지시</summary>
+
 - 문서 1,396건 중 표 모양 글(`layout`)이 있는 것은 **2건**뿐이다. 대부분 원본 파일이 지워져 있어 다시 만들 수 없고,
   이들은 Word 에서 '칸 | 칸' 줄로 나온다(화면에 안내 있음).
 - 할 일: 관리 명령(예: `manage.py rebuild_layouts [--force]`)을 만들어 원본이 남은 문서는 `layout` 을 새로 만들고,
   `텍스트/` 폴더의 `.layout` 파일도 갱신. `--force` 는 서식 추가 이전에 만든 `layout` 을 다시 만드는 용도.
   앞으로 수집할 때 원본을 지우는 단계가 있다면, 지우기 전에 `layout` 을 꼭 저장하는지 확인.
 - 완료 기준: 명령 실행 결과(갱신 수·실패 수) 출력, 테스트 1개 이상.
+
+</details>
 
 ### P2-1. 표 서식 더 살리기
 지금은 칸 배경·선·글자 색·굵기(칸의 첫 글자 기준)·열 너비·병합만 옮긴다. 빠진 것:

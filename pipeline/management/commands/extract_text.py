@@ -8,6 +8,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand
 
 from pipeline.docs.extract import extract_file
+from pipeline.store import LAYOUT_SUFFIX, layout_of
 
 
 class Command(BaseCommand):
@@ -28,4 +29,8 @@ class Command(BaseCommand):
                 continue
             out = dst / (f.stem + ".txt")
             out.write_text(text, encoding="utf-8")
+            # 표 모양 글도 지금 남김 (보안 프로그램이 원본을 지우면 나중에 만들 수 없음. import_rfps 가 DB 에 넣음)
+            lay = layout_of(f)
+            if lay:
+                (dst / (f.stem + LAYOUT_SUFFIX)).write_text(lay, encoding="utf-8")
             self.stdout.write(f"{f.name} -> {out.name}  ({len(text):,}자, {text.count(chr(10)) + 1:,}줄)")
