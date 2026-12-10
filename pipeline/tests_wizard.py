@@ -662,7 +662,7 @@ class LayoutTests(SimpleTestCase):
         cells = [{"r": 0, "c": 0, "t": "가운데", "al": "c", "va": "c", "sz": 12}, {"r": 0, "c": 1, "t": "오른쪽", "al": "r", "va": "b"},
                  {"r": 1, "c": 0, "t": "보통"}, {"r": 1, "c": 1, "t": "작게", "sz": 6}]
         for widths, scale in (([100, 200], 1.0), ([482, 482], 0.5)):   # 쪽 너비(482pt)의 두 배 → 절반으로
-            doc = Docx()
+            doc = docx_export.new_document()
             docx_export._table(doc, layout.decode(layout.encode(2, 2, cells, widths, [40, 0])))
             buf = io.BytesIO()
             doc.save(buf)
@@ -719,7 +719,7 @@ class LayoutTests(SimpleTestCase):
         from . import docx_export
         from .docs import layout
         cells = [{"r": 0, "c": 0, "t": "좁게", "ls": -1.2, "fg": "FF0000", "pd": [5.1, 5.1, 1.41, 1.41]}, {"r": 0, "c": 1, "t": "보통"}]
-        doc = Docx()
+        doc = docx_export.new_document()
         docx_export._table(doc, layout.decode(layout.encode(1, 2, cells, [100, 200], None, [1.41, 1.41, 0, 0])))
         buf = io.BytesIO()
         doc.save(buf)
@@ -738,6 +738,20 @@ class LayoutTests(SimpleTestCase):
         self.assertEqual(_look([("single", 0.12, "000000")] * 4, None), {})
         self.assertEqual(_look([(None, 0.1, "000000")] * 4, "F2F2F2"), {"bd": [None] * 4, "bg": "F2F2F2"})
 
+    def test_new_document_without_default_docx(self):
+        """보안 프로그램이 python-docx 의 default.docx 를 지워도 풀어 둔 서식 폴더로 Word 를 만듦 (2026-12-10 실제로 지워짐)"""
+        from pathlib import Path
+        from unittest import mock
+        from pipeline import docx_export
+        real = Path.exists
+        with mock.patch.object(Path, "exists", lambda p: False if p.name == "default.docx" else real(p)):
+            self.assertTrue(docx_export._blank_template().endswith("default-docx-template"))
+            doc = docx_export.new_document()
+        doc.add_paragraph("본문")
+        buf = io.BytesIO()
+        doc.save(buf)
+        self.assertGreater(len(buf.getvalue()), 1000)
+
     def test_docx_cell_look(self):
         """칸 배경·선·글자 색이 Word 칸 서식으로 (요소 순서도 스키마대로)"""
         import re
@@ -745,7 +759,7 @@ class LayoutTests(SimpleTestCase):
         from docx import Document as Docx
         from . import docx_export
         from .docs import layout
-        doc = Docx()
+        doc = docx_export.new_document()
         cells = [{"r": 0, "c": 0, "rs": 2, "cs": 1, "t": "머리", "bg": "000080", "fg": "FFFFFF", "b": 1,
                   "bd": [None, ["dotted", 0.5, "999999"], ["single", 0.5, "000000"], ["double", 1.5, "000000"]]},
                  {"r": 0, "c": 1, "t": "보통"}, {"r": 1, "c": 1, "t": "아래"}]
@@ -779,7 +793,7 @@ class LayoutTests(SimpleTestCase):
     def test_oversized_saved_table_becomes_text_not_hang(self):
         from docx import Document as Docx
         from . import docx_export
-        doc = Docx()
+        doc = docx_export.new_document()
         docx_export._table(doc, {"nr": 54645, "nc": 54234, "cells": [{"r": 0, "c": 0, "rs": 1, "cs": 1, "t": "가"},
                                                                     {"r": 0, "c": 1, "rs": 1, "cs": 1, "t": "나"}]})
         self.assertEqual(len(doc.tables), 0)

@@ -3,6 +3,7 @@
 한글 글꼴: python-docx 의 font.name 은 영문 글꼴만 바꾸므로 w:eastAsia 도 따로 지정해야 한글이 대체 글꼴로 나오지 않음.
 """
 import io
+from pathlib import Path
 
 from docx import Document
 from docx.enum.table import WD_ALIGN_VERTICAL, WD_ROW_HEIGHT_RULE, WD_TABLE_ALIGNMENT
@@ -57,8 +58,19 @@ def _write(cell, text, bold=False, label=False):
         _shade(cell)
 
 
+def _blank_template() -> str | None:
+    """python-docx 빈 문서 서식. 보안 프로그램이 site-packages 의 default.docx 까지 지우는 일이 있어(2026-12-10),
+    없으면 같은 내용을 풀어 둔 default-docx-template 폴더에서 엶 (python-docx 는 폴더도 패키지로 읽음)"""
+    import docx
+    base = Path(docx.__file__).parent / "templates"
+    if (base / "default.docx").exists():
+        return None
+    folder = base / "default-docx-template"
+    return str(folder) if folder.is_dir() else None
+
+
 def new_document() -> Document:
-    doc = Document()
+    doc = Document(_blank_template())
     for name in ("Normal", "Heading 1", "Heading 2", "Title"):
         _font(doc.styles[name])
     doc.styles["Normal"].font.size = Pt(10)
