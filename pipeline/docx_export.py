@@ -400,6 +400,18 @@ def _cell_body(doc, cell, c: dict, scale: float, ls: float, room: float, depth: 
     align = ALIGNS.get(c.get("al"))
     lines = (c.get("t") or "").split("\n")
     inner = {e["at"]: e for e in layout.inner_tables(c)} if depth < MAX_DEPTH else {}
+    # 줄마다 [(글, 모양)]: 부분 모양('rn')이 글과 맞으면 그대로, 아니면 칸 전체를 칸 모양으로
+    rn = layout.runs(c)
+    if rn is None:
+        pieces = [[(line, c)] for line in lines]
+    else:
+        pieces = [[]]
+        for r in rn:
+            for k, part in enumerate(str(r.get("t") or "").split("\n")):
+                if k:
+                    pieces.append([])
+                if part:
+                    pieces[-1].append((part, r))
     first = cell.paragraphs[0]
     fresh = [first]   # 아직 글을 쓰지 않은 문단 (처음 문단, 표 뒤에 Word 가 붙이는 빈 문단)
     i = 0
@@ -416,12 +428,24 @@ def _cell_body(doc, cell, c: dict, scale: float, ls: float, room: float, depth: 
         p.paragraph_format.space_after = Pt(0)
         if align is not None:
             p.alignment = align
-        run = p.add_run(lines[i])
-        _font(run, size=size, bold=True if c.get("b") else None)
-        if color:
-            run.font.color.rgb = color
-        if ls and -20 <= ls <= 20:
-            _spacing(run, ls)
+        for text, st in pieces[i] or [("", c)]:
+            run = p.add_run(text)
+            if st is c:
+                _font(run, size=size, bold=True if c.get("b") else None)
+                if color:
+                    run.font.color.rgb = color
+                if ls and -20 <= ls <= 20:
+                    _spacing(run, ls)
+            else:   # 부분 모양: 그 부분의 크기·굵기·색·자간 (표를 줄였으면 크기·자간도 같은 비율)
+                _font(run, size=_cell_size(st.get("sz"), scale), bold=True if st.get("b") else None)
+                if _rgb(st.get("fg")):
+                    run.font.color.rgb = _rgb(st.get("fg"))
+                try:
+                    run_ls = float(st.get("ls") or 0) * scale
+                except (TypeError, ValueError):
+                    run_ls = 0
+                if run_ls and -20 <= run_ls <= 20:
+                    _spacing(run, run_ls)
         i += 1
 
 

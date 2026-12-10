@@ -384,6 +384,28 @@ def hwpx_layout(path: Path) -> str:
                 out.append(text_of(ch, skip_tables))
         return "".join(out)
 
+    def run_pieces(p, whole: str) -> list[tuple]:
+        """문단 → [(글, 글자 모양 또는 None=공백뿐)]. 글자(run) 밖에 글이 있어 문단 글과 다르면 [(문단 글, 'x')] (부분 모양 안 씀)"""
+        out = []
+        for r in _own(p, "run"):
+            t = text_of(r)
+            st = {k: v for k, v in chars.get(r.get("charPrIDRef"), {}).items() if k in layout.RUN_KEYS}
+            out.append((t, st if t.strip() else None))
+        return out if "".join(t for t, _ in out) == whole else [(whole, {"x": 1})]
+
+    def cell_runs(parts, pieces):
+        """칸의 문단 조각 → 'rn' (칸 글 _cell_text 와 같은 방식으로 이음). 모양이 하나뿐이면 None"""
+        seq = []
+        for part, ps in zip(parts, pieces):
+            if not part.strip():
+                continue
+            if seq:
+                seq.append(("\n", None))
+            seq += ps
+        if any(st == {"x": 1} for _, st in seq):
+            return None
+        return layout.make_runs(seq, _cell_text(parts))
+
     def margin(el) -> list[float]:
         return _pad(*(int(el.get(k, 0) or 0) for k in ("left", "right", "top", "bottom")))
 
@@ -399,8 +421,10 @@ def hwpx_layout(path: Path) -> str:
                 # 칸의 문단만 차례로 (안쪽 표의 문단은 빼고, 안쪽 표는 그 문단 뒤에 행마다 한 줄로 = layout.inner_text).
                 # tc.iter() 로 모으면 안쪽 표의 글이 문단으로 한 번, 안쪽 표로 한 번 더 들어감
                 parts, first, run, inners = [], None, None, []
+                pieces = []   # 문단마다 [(글, 모양)] (부분 모양 'rn' 용)
                 for p in _own(tc, "p"):
                     parts.append(text_of(p))
+                    pieces.append(run_pieces(p, parts[-1]))
                     if first is None and parts[-1].strip():
                         first = p   # 글이 있는 첫 문단 = 칸 가로 정렬
                         run = next((r for r in _own(p, "run")
@@ -409,6 +433,7 @@ def hwpx_layout(path: Path) -> str:
                         sub_t = layout.decode(layout.encode(*table(inner)))   # 칸 키 'tb' 로 남길 표 모양
                         inners.append((len(parts), sub_t))
                         parts.append(layout.inner_text(sub_t["cells"]))
+                        pieces.append([(parts[-1], None)])   # 안쪽 표 줄: Word 에서 표로 그리므로 모양 없음(앞뒤에 붙임)
                 # 안쪽 표가 칸 글의 몇 번째 줄부터인지 (_cell_text 는 빈 문단을 뺌)
                 tb = [{"at": sum(len(parts[j].split("\n")) for j in range(i) if parts[j].strip()), "tbl": sub_t}
                       for i, sub_t in inners if parts[i].strip()]
@@ -429,7 +454,8 @@ def hwpx_layout(path: Path) -> str:
                               **(paras.get(first.get("paraPrIDRef"), {}) if first is not None else {}),
                               **({"va": va} if va else {}),
                               **({"pd": margin(own)} if own is not None else {}),
-                              **({"tb": tb} if tb else {})})
+                              **({"tb": tb} if tb else {}),
+                              **({"rn": rn} if (rn := cell_runs(parts, pieces)) else {})})
         nr, nc, cells = layout.grid(cells, int(tbl.get("rowCnt", 0) or 0), int(tbl.get("colCnt", 0) or 0))
         inm = next((x for x in tbl if _local(x.tag) == "inMargin"), None)
         return (nr, nc, cells, layout.col_widths(cells, nc), layout.row_heights(cells, nr),

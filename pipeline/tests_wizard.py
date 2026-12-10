@@ -1,6 +1,8 @@
 """초안 만들기 마법사: 비교 범위(분야+사업유형 → 분야 → 전체), 후보·체크, 단계 이동, 초안 만들기, Word 내려받기"""
 import io
 
+from docx.oxml.ns import qn
+
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
 
@@ -697,6 +699,70 @@ class LayoutTests(SimpleTestCase):
         broken = dict(self._nested_cell(), t="전혀 다른 글")
         self.assertEqual(layout.inner_tables(broken), [])
         self.assertNotIn("tb", layout.decode(layout.map_text(layout.encode(1, 1, [broken]), str))["cells"][0])
+
+    def test_hwpx_runs(self):
+        """칸 안 글자 모양이 부분마다 다르면 'rn' (공백뿐인 부분은 모양 없음 → 앞에 붙음). 하나뿐이면 없음"""
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from .docs import layout
+        from .docs.extract import layout_file
+        header = ('<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"><hh:refList><hh:charProperties>'
+                  '<hh:charPr id="1" height="1100"/><hh:charPr id="2" height="900"><hh:bold/></hh:charPr>'
+                  '<hh:charPr id="3" height="2000"/></hh:charProperties></hh:refList></hh:head>')
+        section = HWPX_SECTION.replace(
+            "<hp:p><hp:run><hp:t>첫 줄</hp:t></hp:run></hp:p>",
+            '<hp:p><hp:run charPrIDRef="1"><hp:t>데이터 요구사항</hp:t></hp:run><hp:run charPrIDRef="3"><hp:t> </hp:t></hp:run>'
+            '<hp:run charPrIDRef="2"><hp:t>(Data)</hp:t></hp:run></hp:p>')
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "a.hwpx"
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("Contents/header.xml", header)
+                z.writestr("Contents/section0.xml", section)
+            t = layout.decode(layout_file(f).splitlines()[2])
+        cell = next(c for c in t["cells"] if (c["r"], c["c"]) == (0, 1))
+        self.assertEqual(cell["t"], "데이터 요구사항 (Data)\n둘째 줄")
+        self.assertEqual(cell["rn"], [{"t": "데이터 요구사항 ", "sz": 11.0}, {"t": "(Data)\n", "b": 1, "sz": 9.0},
+                                      {"t": "둘째 줄"}])   # 모양 정보 없는 글자 = 기본 모양
+        self.assertNotIn("rn", next(c for c in t["cells"] if (c["r"], c["c"]) == (0, 0)))
+
+    def test_runs_follow_text_edits(self):
+        """부분 모양: 자리표시 채우기는 부분마다, 두 부분에 걸친 낱말은 글 차이로 다시 나눔. 옛 이름 바꾸기는 자리로 자름.
+        글만 바뀌어 맞지 않으면 무시"""
+        from .docs import layout
+        cell = {"r": 0, "c": 0, "t": "○ 한국철도공사에서 {사업명}", "rn": [{"t": "○ 한국철도", "b": 1}, {"t": "공사에서 {사업명}", "sz": 9.0}]}
+        c = layout.decode(layout.map_text(layout.encode(1, 1, [dict(cell)]),
+                                          lambda s: s.replace("한국철도공사", "{발주기관}").replace("{사업명}", "새 사업")))["cells"][0]
+        self.assertEqual(c["t"], "○ {발주기관}에서 새 사업")
+        self.assertEqual(c["rn"], [{"t": "○ {발주기관}", "b": 1}, {"t": "에서 새 사업", "sz": 9.0}])
+        secs = [{"title": "보안", "kind": "keep", "body": layout.encode(1, 1, [dict(cell)])}]
+        self.assertTrue(rfpdoc.replace_spot(secs, [0, 0, 0, 2, "한국철도공사"], "우리공사"))
+        c = layout.decode(secs[0]["body"])["cells"][0]
+        self.assertEqual(c["rn"], [{"t": "○ 우리공사", "b": 1}, {"t": "에서 {사업명}", "sz": 9.0}])
+        self.assertIsNone(layout.runs(dict(cell, t="다른 글")))
+
+    def test_docx_runs(self):
+        """부분 모양 → Word 글자(run)마다 크기·굵기·자간. 맞지 않으면 칸 모양 하나로"""
+        import datetime
+        from types import SimpleNamespace
+        from docx import Document as Docx
+        from . import docx_export
+        from .docs import layout
+
+        def render(cell):
+            secs = [{"title": "보안", "kind": "common", "body": layout.encode(1, 1, [cell], [300])}]
+            data, _ = docx_export.rfp_docx(SimpleNamespace(title="T", meta={}), [], style.DEFAULT, secs,
+                                           datetime.date(2026, 1, 1))
+            return Docx(io.BytesIO(data)).tables[-1].cell(0, 0)
+
+        cell = {"r": 0, "c": 0, "t": "◦ 착수\n보고", "sz": 10.0, "ls": -0.8,
+                "rn": [{"t": "◦", "sz": 10.0, "ls": -0.8}, {"t": " 착수\n보고", "sz": 12.0, "b": 1}]}
+        p0, p1 = render(cell).paragraphs
+        self.assertEqual([(r.text, r.font.size.pt, r.bold) for r in p0.runs], [("◦", 10.0, None), (" 착수", 12.0, True)])
+        self.assertIsNone(p0.runs[1]._r.rPr.find(qn("w:spacing")))            # 첫 글자 자간이 뒤로 번지지 않음
+        self.assertEqual([(r.text, r.font.size.pt) for r in p1.runs], [("보고", 12.0)])
+        plain = render(dict(cell, t="다른 글")).paragraphs[0].runs
+        self.assertEqual([(r.text, r.font.size.pt) for r in plain], [("다른 글", 10.0)])
 
     def test_docx_inner_table(self):
         """칸 안의 표 → Word 칸 안에 표 (앞뒤 글은 문단, 표 뒤에 빈 문단을 하나 더 만들지 않음). 맞지 않으면 줄 글"""

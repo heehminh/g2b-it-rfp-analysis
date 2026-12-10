@@ -146,7 +146,7 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 
 </details>
 
-### P2-1. 표 서식 더 살리기 — 🟡 정렬·글자 크기·행 높이·자간·칸 여백 완료, 부분 서식·표 안의 표 남음 (2026-12-10)
+### P2-1. 표 서식 더 살리기 — ✅ 완료 (HWPX 기준, 2026-12-10)
 - 결과: 칸 키 `al`(가로 c·r)·`va`(세로 c·b)·`sz`(글자 pt), 표 키 `h`(행 최소 높이 pt, 모르는 행 0) 추가.
   원본에 있을 때만 넣고 왼쪽·양쪽·위 정렬은 Word 기본이라 넣지 않음. 출처: HWP 문단 모양(PARA_SHAPE bit 2~4)·칸 리스트 헤더
   속성 bit 21~22·CHAR_SHAPE 크기·칸 높이, HWPX `paraPr/align`·`subList@vertAlign`·`charPr@height`·`cellSz@height`,
@@ -172,7 +172,18 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
   - 원본 흔적 검사(`main_template.leftovers`)가 `flat` 글만 보던 것을 저장할 JSON 전체도 보게 함(안쪽 표가 글을 한 번 더 담으므로).
   - `main.json`(`tb` 를 빼면 전과 같음), 문서 29·32·138 다시 만듦(백업 `db.sqlite3.bak-20261210-innertables`). HWP 는 원본이 없어 확인할 수 없어 줄 글 그대로.
   - 테스트 `test_inner_table_follows_text_edits`, `test_docx_inner_table`, `test_hwpx_nested_table_once` 에 `tb` 확인.
-- 남은 것: 칸 안에서 부분마다 다른 색·굵기·크기·자간 (아래 이어서).
+- 추가: **칸 안 부분 모양** (HWPX). 칸 키 `rn` = `[{"t", "fg"?, "b"?, "sz"?, "ls"?}]`. 칸 안 글자 모양이 둘 이상일 때만 넣고,
+  이어 붙인 글이 `t` 와 같을 때만 씀(`layout.runs`). 공백뿐인 글자(run)는 모양이 없는 것으로 보고 앞에 붙이고, 같은 모양끼리는 합침(`make_runs`).
+  - 실제 HWPX 3종: 모양이 섞인 칸 약 5%(304개, 모두 글과 맞음). 대부분 자간만 다름(약 230개). 지금까지는 첫 글자 자간을 칸 전체에 써서
+    '◦'(−0.8pt) 다음 ' 계약체결'까지 좁혔음. 진짜 강조는 굵은 낱말 약 30개, 작은 영문 부제 '(Data Requirement)' 등 크기 약 60개, 색 2개.
+  - 글 바꾸기: 자리표시 채우기(`map_cell`)는 부분마다 바꾸고, 맞지 않으면(바꿀 낱말이 두 부분에 걸침: '한국철도' + '공사') 바뀌기 전후 글 차이로
+    다시 나눔(`_rebase_runs`). 바뀐 글자는 그 자리가 시작하던 부분의 모양. 옛 이름 바꾸기(`splice_cell`)는 자리로 자름(`_splice_runs`).
+  - 기본 양식에는 108칸. 원본 장의 부분 모양이 모두 남음(처음에는 위의 걸친 낱말 1칸이 빠졌는데 글 차이로 다시 나누게 고침).
+    `rn` 을 빼면 `main.json` 이 전과 같음. 문서 29·32·138 다시 만듦(백업 `db.sqlite3.bak-20261210-runs`).
+  - 테스트 `test_hwpx_runs`, `test_runs_follow_text_edits`, `test_docx_runs`.
+- 남은 것: HWP 는 디스크에 원본이 하나도 없어 확인할 수 없어 부분 모양·칸 안의 표 모두 하지 않음(줄 글·칸 첫 글자 모양 그대로).
+  HWP 도 하려면 PARA_CHAR_SHAPE 의 글자 위치(제어 문자 포함 wchar 단위)를 PARA_TEXT 와 맞춰야 함. 원본이 생기면 할 것.
+  밑줄·기울임은 HWPX 에도 아직 없음.
   원본에 크기가 없는 칸(뷰어 기본값)은 9pt.
 
 <details><summary>원래 지시</summary>

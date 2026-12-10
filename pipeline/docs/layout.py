@@ -12,7 +12,8 @@
   "ls": 자간 pt(음수 = 좁게), "pd": 이 칸만 다른 안 여백 [왼, 오른, 위, 아래] pt,
   "al": 가로 정렬 "c"(가운데)·"r"(오른쪽), "va": 세로 정렬 "c"(가운데)·"b"(아래),
   "bd": [왼, 위, 오른, 아래] 각 [Word 선 이름(single·dotted·dashed·double…), 굵기 pt, 'RRGGBB'] 또는 null(선 없음)
-글자 색·굵기·크기·자간·가로 정렬은 칸에서 글이 있는 첫 문단·첫 글자 기준 (칸 안에서 부분마다 다른 모양은 살리지 않음).
+글자 색·굵기·크기·자간·가로 정렬은 칸에서 글이 있는 첫 문단·첫 글자 기준. 칸 안에서 글자 모양이 부분마다 다르면
+  칸 키 "rn" 에 부분마다 따로 (runs: 이어 붙인 글이 't' 와 같을 때만 씀).
 표 안의 표는 바깥 칸의 글로도 풀어 넣음: 안쪽 표의 행마다 한 줄, 칸은 " │ " 로 이음 (inner_text). 그 표 모양은 칸 키 "tb" 로 따로 두고
   글과 맞을 때만 Word 에서 칸 안에 표로 그림 (inner_tables).
 
@@ -175,7 +176,9 @@ def inner_tables(c: dict) -> list[dict]:
 
 
 def _settle(c: dict) -> None:
-    """글과 맞지 않게 된 안쪽 표를 뺌"""
+    """글과 맞지 않게 된 안쪽 표·부분 모양을 뺌"""
+    if "rn" in c and runs(c) is None:
+        del c["rn"]
     if "tb" in c:
         ok = inner_tables(c)
         if ok:
@@ -184,9 +187,92 @@ def _settle(c: dict) -> None:
             del c["tb"]
 
 
+# ---- 칸 안 부분 모양 ('rn') ----
+# 칸 키 "rn": [{"t": 글, "fg"·"b"·"sz"·"ls": 그 부분 모양}] — 칸 안에서 글자 모양이 둘 이상일 때만. 이어 붙이면 칸 글 't' 와
+# 같을 때만 씀 (다르면 지금처럼 칸 전체를 첫 글자 모양으로). 'tb' 와 같은 원칙
+
+RUN_KEYS = ("fg", "b", "sz", "ls")
+
+
+def runs(c: dict) -> list[dict] | None:
+    """칸의 부분 모양 (지금 글과 맞을 때만)"""
+    rn = c.get("rn")
+    if not isinstance(rn, list) or not rn or not all(isinstance(r, dict) for r in rn):
+        return None
+    return rn if "".join(str(r.get("t") or "") for r in rn) == (c.get("t") or "") else None
+
+
+def make_runs(pieces: list[tuple[str, dict | None]], text: str) -> list[dict] | None:
+    """[(글, 모양 또는 None=공백뿐이라 모양 없음)] → 'rn' 값. 앞뒤 공백을 칸 글처럼 자르고 같은 모양끼리 합침.
+    모양이 하나뿐이거나 이어 붙인 글이 text 와 다르면 None"""
+    out: list[list] = []
+    for t, st in pieces:
+        if not t:
+            continue
+        if out and (st is None or st == out[-1][1]):
+            out[-1][0] += t
+        elif out and out[-1][1] is None:   # 앞이 공백뿐 → 이 모양으로
+            out[-1] = [out[-1][0] + t, st]
+        else:
+            out.append([t, st])
+    if out:
+        out[0][0] = out[0][0].lstrip()
+        out[-1][0] = out[-1][0].rstrip()
+    out = [[t, st or {}] for t, st in out if t]
+    if "".join(t for t, _ in out) != text or len({tuple(sorted(st.items())) for _, st in out}) < 2:
+        return None
+    return [{"t": t, **{k: st[k] for k in RUN_KEYS if k in st}} for t, st in out]
+
+
+def _splice_runs(rn: list[dict], at: int, n: int, new: str) -> list[dict]:
+    """부분 모양 글의 at 부터 n 글자를 new 로. new 는 at 이 들어 있던 부분의 모양"""
+    out, pos, put = [], 0, False
+    for r in rn:
+        t = r.get("t") or ""
+        a, b = pos, pos + len(t)
+        pos = b
+        lo, hi = max(at, a), min(at + n, b)
+        if not put and a <= at <= b and (at < b or n == 0 or b == a):
+            t = t[:at - a] + new + t[max(hi, at) - a:]
+            put = True
+        elif lo < hi:
+            t = t[:lo - a] + t[hi - a:]
+        if t:
+            out.append({**r, "t": t})
+    return out
+
+
+def _rebase_runs(rn: list[dict], old: str, new: str) -> list[dict]:
+    """글이 old → new 로 바뀐 뒤 부분 모양을 다시 나눔: 같은 글자는 원래 부분에, 바뀐·새 글자는 그 자리가 시작하던 부분에.
+    바꿀 낱말이 두 부분에 걸친 경우('한국철도' + '공사' → '{발주기관}')"""
+    import difflib
+
+    owner = [i for i, r in enumerate(rn) for _ in str(r.get("t") or "")]   # old 글자마다 부분 번호
+    marks: list[int] = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if op == "equal":
+            marks += owner[i1:i2]
+        elif j2 > j1:
+            k = owner[i1] if i1 < len(owner) else (owner[-1] if owner else 0)
+            marks += [k] * (j2 - j1)
+    out: list[dict] = []
+    for ch, k in zip(new, marks):
+        if out and out[-1]["_k"] == k:
+            out[-1]["t"] += ch
+        else:
+            out.append({**rn[k], "t": ch, "_k": k})
+    return [{x: v for x, v in r.items() if x != "_k"} for r in out]
+
+
 def map_cell(c: dict, fn) -> None:
-    """칸 글에 fn 적용. 안쪽 표 칸에도 같이 적용해 맞으면 남김"""
-    c["t"] = fn(c.get("t") or "")
+    """칸 글에 fn 적용. 안쪽 표 칸·부분 모양에도 같이 적용해 맞으면 남김"""
+    rn = runs(c)
+    old = c.get("t") or ""
+    c["t"] = fn(old)
+    if rn is not None:
+        c["rn"] = [{**r, "t": fn(r.get("t") or "")} for r in rn]
+        if runs(c) is None and len(old) * len(c["t"]) < 4_000_000:   # 부분마다 바꾸면 맞지 않음 → 글 차이로 다시 나눔
+            c["rn"] = _rebase_runs(rn, old, c["t"])
     for e in c.get("tb") or []:
         for ic in (e.get("tbl") or {}).get("cells") or []:
             map_cell(ic, fn)
@@ -202,7 +288,10 @@ def splice_cell(c: dict, at: int, old: str, new: str) -> bool:
     if text[at:at + len(old)] != old:
         return False
     before = [e for e in inner_tables(c)]
+    rn = runs(c)
     c["t"] = text[:at] + new + text[at + len(old):]
+    if rn is not None:
+        c["rn"] = _splice_runs(rn, at, len(old), new)
     fixed = []
     for e in before:
         probe = {"t": c["t"], "tb": [e]}
