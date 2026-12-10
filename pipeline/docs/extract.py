@@ -384,14 +384,39 @@ def hwpx_layout(path: Path) -> str:
                 out.append(text_of(ch, skip_tables))
         return "".join(out)
 
-    def run_pieces(p, whole: str) -> list[tuple]:
-        """문단 → [(글, 글자 모양 또는 None=공백뿐)]. 글자(run) 밖에 글이 있어 문단 글과 다르면 [(문단 글, 'x')] (부분 모양 안 씀)"""
-        out = []
-        for r in _own(p, "run"):
-            t = text_of(r)
-            st = {k: v for k, v in chars.get(r.get("charPrIDRef"), {}).items() if k in layout.RUN_KEYS}
-            out.append((t, st if t.strip() else None))
-        return out if "".join(t for t, _ in out) == whole else [(whole, {"x": 1})]
+    OUTSIDE = {"x": 1}   # 글자(run) 밖의 글 → 그 칸은 부분 모양을 쓰지 않음
+
+    def split_at_tables(p) -> list:
+        """문단 → [글 조각, 표, 글 조각, …]. 글 조각 = [(글, 글자 모양 또는 None=공백뿐)]. 표 안으로는 내려가지 않음.
+        화면에 놓이는 차례를 따름 (실제 HWPX 의 lineseg 위치로 확인):
+        - 글자처럼 취급하는 표(pos@treatAsChar=1)는 글 속 그 자리 → 표 뒤 글은 표 다음 줄 ('* 대기업인 … 하한' 이 표 아래)
+        - 떠 있는 표는 문단 기준 위치(보통 첫 줄 아래)에 놓여 문단 글이 먼저 → 문단 글을 다 쓰고 표
+          ('2) 기술제안서(비계량부문Ⅱ)' 문단에 붙은 표가 그 제목 아래)
+        - 글 없는 글자처럼 취급하는 표(예: '겉표지 오른쪽 위에 [빈 상자] (가로5cm×세로2.5cm) 표기')는 글 줄 안의 작은 상자
+          → 줄을 나누지 않고 떠 있는 표처럼 뒤에 (전과 같음)"""
+        out, floating = [[]], []
+
+        def walk(el, st):
+            for ch in el:
+                name = _local(ch.tag)
+                if name == "tbl":
+                    pos = next((x for x in ch if _local(x.tag) == "pos"), None)
+                    if pos is not None and pos.get("treatAsChar") == "1" and text_of(ch, skip_tables=False).strip():
+                        out.extend([ch, []])
+                    else:
+                        floating.append(ch)
+                elif name == "t":
+                    t = "".join(ch.itertext())
+                    out[-1].append((t, st if t.strip() else None))
+                elif name == "run" and st is OUTSIDE:   # 글상자 안 글자는 바깥 글자 모양 (전과 같음)
+                    walk(ch, {k: v for k, v in chars.get(ch.get("charPrIDRef"), {}).items() if k in layout.RUN_KEYS})
+                else:
+                    walk(ch, st)
+
+        walk(p, OUTSIDE)
+        for tbl in floating:
+            out.extend([tbl, []])
+        return out
 
     def cell_runs(parts, pieces):
         """칸의 문단 조각 → 'rn' (칸 글 _cell_text 와 같은 방식으로 이음). 모양이 하나뿐이면 None"""
@@ -402,7 +427,7 @@ def hwpx_layout(path: Path) -> str:
             if seq:
                 seq.append(("\n", None))
             seq += ps
-        if any(st == {"x": 1} for _, st in seq):
+        if any(st is OUTSIDE for _, st in seq):
             return None
         return layout.make_runs(seq, _cell_text(parts))
 
@@ -423,17 +448,19 @@ def hwpx_layout(path: Path) -> str:
                 parts, first, run, inners = [], None, None, []
                 pieces = []   # 문단마다 [(글, 모양)] (부분 모양 'rn' 용)
                 for p in _own(tc, "p"):
-                    parts.append(text_of(p))
-                    pieces.append(run_pieces(p, parts[-1]))
-                    if first is None and parts[-1].strip():
+                    if first is None and text_of(p).strip():
                         first = p   # 글이 있는 첫 문단 = 칸 가로 정렬
                         run = next((r for r in _own(p, "run")
                                     if any((t.text or "").strip() for t in r if _local(t.tag) == "t")), None)
-                    for inner in _own(p, "tbl"):
-                        sub_t = layout.decode(layout.encode(*table(inner)))   # 칸 키 'tb' 로 남길 표 모양
-                        inners.append((len(parts), sub_t))
-                        parts.append(layout.inner_text(sub_t["cells"]))
-                        pieces.append([(parts[-1], None)])   # 안쪽 표 줄: Word 에서 표로 그리므로 모양 없음(앞뒤에 붙임)
+                    for k, seg in enumerate(split_at_tables(p)):
+                        if k % 2:   # 안쪽 표: 놓인 자리에 (문단 안에서 표 뒤 글은 표 다음 줄로)
+                            sub_t = layout.decode(layout.encode(*table(seg)))   # 칸 키 'tb' 로 남길 표 모양
+                            inners.append((len(parts), sub_t))
+                            parts.append(layout.inner_text(sub_t["cells"]))
+                            pieces.append([(parts[-1], None)])   # 안쪽 표 줄: Word 에서 표로 그리므로 모양 없음(앞뒤에 붙임)
+                        else:
+                            parts.append("".join(t for t, _ in seg))
+                            pieces.append(seg)
                 # 안쪽 표가 칸 글의 몇 번째 줄부터인지 (_cell_text 는 빈 문단을 뺌)
                 tb = [{"at": sum(len(parts[j].split("\n")) for j in range(i) if parts[j].strip()), "tbl": sub_t}
                       for i, sub_t in inners if parts[i].strip()]
@@ -472,12 +499,12 @@ def hwpx_layout(path: Path) -> str:
         for n in names:
             root = ET.fromstring(z.read(n))
             for p in (x for x in root if _local(x.tag) == "p"):   # 본문 문단 (표 칸 안 문단은 table() 이 읽음)
-                t = " ".join(text_of(p).split())
-                if t:
-                    lines.append(t)
-                for tbl in (x for x in p.iter() if _local(x.tag) == "tbl"):
-                    if any(_local(a.tag) == "tbl" for a in _ancestors(p, tbl)):
-                        continue   # 표 안의 표는 바깥 표가 처리
+                for k, seg in enumerate(split_at_tables(p)):   # 표 안의 표는 바깥 표가 처리 (split 이 표 안으로 안 들어감)
+                    if not k % 2:
+                        if t := " ".join("".join(x for x, _ in seg).split()):
+                            lines.append(t)
+                        continue
+                    tbl = seg
                     # 표 캡션('< 추 진 일 정 >')은 표 밖 글 한 줄로: 위쪽 캡션은 표 앞, 나머지는 표 뒤
                     cap = next((x for x in tbl if _local(x.tag) == "caption"), None)
                     words = [w for w in (" ".join(text_of(x).split()) for x in _own(cap, "p")) if w] if cap is not None else []

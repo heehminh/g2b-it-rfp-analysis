@@ -833,6 +833,45 @@ class LayoutTests(SimpleTestCase):
                                                           '<hp:tbl rowCnt="2" colCnt="2">' + cap(side)))
             self.assertEqual([x[:5] if x.startswith("[[표]]") else x for x in lines[1:]], want, side)
 
+    def test_hwpx_table_order_in_paragraph(self):
+        """한 문단에 표와 글이 같이 있을 때 화면 차례대로 (실제 HWPX 의 lineseg 위치로 확인한 규칙).
+        글자처럼 취급하는 표 → 표 뒤 글은 표 다음 줄. 떠 있는 표 → 문단 글 다음. 글 없는 글자 취급 표 → 줄을 나누지 않음"""
+        from .docs import layout
+        tbl = lambda pos, t="칸": (f'<hp:tbl rowCnt="1" colCnt="1">{pos}<hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:t>{t}</hp:t>'
+                                  '</hp:run></hp:p></hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/></hp:tc></hp:tr></hp:tbl>')
+        inline, floating = '<hp:pos treatAsChar="1"/>', '<hp:pos treatAsChar="0" vertOffset="2449"/>'
+        para = lambda t: f'<hp:p><hp:run><hp:t>앞</hp:t>{t}<hp:t>뒤 제목</hp:t></hp:run></hp:p>'
+        sec = lambda body: HWPX_SECTION.replace("<hp:p><hp:run><hp:t>표 뒤 문단</hp:t></hp:run></hp:p>", body)
+        short = lambda lines: [x[:5] if x.startswith("[[표]]") else x for x in lines[3:]]
+        self.assertEqual(short(self._hwpx_lines(sec(para(tbl(inline))))), ["앞", "[[표]]", "뒤 제목"])
+        self.assertEqual(short(self._hwpx_lines(sec(para(tbl(floating))))), ["앞뒤 제목", "[[표]]"])
+        self.assertEqual(short(self._hwpx_lines(sec(para(tbl(inline, ""))))), ["앞뒤 제목", "[[표]]"])
+        # 칸 안: 안쪽 표 뒤 글이 안쪽 표 다음 줄, 'tb' 위치도 맞음
+        lines = self._hwpx_lines(HWPX_SECTION.replace("<hp:t>첫 줄</hp:t>", f"<hp:t>첫 줄</hp:t>{tbl(inline, '안')}<hp:t>표 제목</hp:t>"))
+        cell = next(c for c in layout.decode(lines[2])["cells"] if (c["r"], c["c"]) == (0, 1))
+        self.assertEqual(cell["t"], "첫 줄\n안\n표 제목\n둘째 줄")
+        (e,) = layout.inner_tables(cell)
+        self.assertEqual(e["at"], 1)
+
+    def test_hwpx_all_sections(self):
+        """구역(section) 파일이 여럿이면 번호 차례대로 모두 (section10 이 section2 뒤)"""
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from .docs.extract import hwpx_to_text, layout_file
+        one = lambda t: HWPX_SECTION.split("<hp:p>")[0] + f"<hp:p><hp:run><hp:t>{t}</hp:t></hp:run></hp:p></hs:sec>"
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "a.hwpx"
+            with zipfile.ZipFile(f, "w") as z:
+                for n in (10, 0, 2, 1):
+                    z.writestr(f"Contents/section{n}.xml", HWPX_SECTION if n == 1 else one(f"구역 {n}"))
+            lines = layout_file(f).splitlines()
+            text = hwpx_to_text(f)
+        self.assertEqual([x for x in lines if x.startswith("구역")], ["구역 0", "구역 2", "구역 10"])
+        self.assertEqual(lines.index("구역 0"), 0)
+        self.assertTrue(lines[3].startswith("[[표]]") and lines[-1] == "구역 10")
+        self.assertLess(text.index("구역 2"), text.index("구역 10"))
+
     def test_docx_merged_table(self):
         import datetime
         from types import SimpleNamespace
