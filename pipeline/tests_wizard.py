@@ -245,6 +245,22 @@ class OutlineTests(SimpleTestCase):
         self.assertEqual([(s["title"], s["body"]) for s in rfpdoc.outline(text)],
                          [("사업개요", "본문"), ("입찰안내", "본문"), ("제안서 작성안내", "본문")])
 
+    def test_clearest_requirements_chapter_is_rewritten(self):
+        """'Ⅱ. 과업범위'와 'Ⅳ. 요구사항'이 다 요구사항 후보면 요구사항을 새로 씀. 과업범위를 새로 쓰면 원문 유지된
+        요구사항 장의 옛 요구사항이 새 요구사항과 함께 두 번 나왔음 (초안 5, 2026-12-10)"""
+        text = ("Ⅰ. 용역개요\n개요\nⅡ. 과업범위\n범위\nⅢ. 추진방안\n방안\nⅣ. 요구사항\n1. 요구사항 총괄표\n옛 요구사항\n"
+                "Ⅴ. 보안 요구사항\n보안\nⅥ. 입찰 안내\n안내")
+        secs = rfpdoc.outline(text)
+        self.assertEqual([(s["title"], s["kind"]) for s in secs],
+                         [("용역개요", "overview"), ("과업범위", "keep"), ("추진방안", "keep"),
+                          ("요구사항", "requirements"), ("보안 요구사항", "keep"), ("입찰 안내", "keep")])
+        secs, _ = rfpdoc.from_document(text)
+        self.assertEqual(secs[1]["body"], "범위")      # 과업범위는 원문 그대로
+        self.assertEqual(secs[3]["body"], "")          # 옛 요구사항은 남기지 않음
+        # 같은 순위면 앞의 것 ('과업내용'과 '보안 요구사항')
+        secs = rfpdoc.outline("Ⅰ. 사업개요\n가\nⅡ. 과업내용\n나\nⅢ. 보안 요구사항\n다")
+        self.assertEqual([s["kind"] for s in secs], ["overview", "requirements", "keep"])
+
     def test_kind_of_more_titles(self):
         for t in ("사업 개관", "사업 소개", "일반사항", "배경"):
             self.assertEqual(rfpdoc.kind_of(t), "overview", t)

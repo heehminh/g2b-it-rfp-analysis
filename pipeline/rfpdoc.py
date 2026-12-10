@@ -55,6 +55,20 @@ _REQ_WORDS = ("제안요청내용", "제안요청내역", "제안요청사항", 
               "제안요건", "제안요청범위", "사업세부", "세부사업", "과업세부", "사업수행세부", "사업추진내용")
 
 
+_REQ_MAIN = re.compile(r"제안요청(?:내용|내역|사항|세부내용)|^(?:제안|과업|상세)?요구사항")   # 요구사항 장 그 자체
+
+
+def _req_rank(title: str) -> int:
+    """요구사항 장 후보끼리 고를 때의 순위 (작을수록 먼저): 0 '요구사항'·'제안요청 내용' / 1 '과업내용'·'보안 요구사항' 등 /
+    2 '과업범위'·'제안요건'처럼 범위만 말하는 제목"""
+    t = re.sub(r"\s+", "", title)
+    if _REQ_MAIN.search(t):
+        return 0
+    if any(w in t for w in ("요구사항", "과업내용", "과업지시")):
+        return 1
+    return 2
+
+
 def kind_of(title: str) -> str:
     t = re.sub(r"\s+", "", title)
     if any(w in t for w in _REQ_WORDS):
@@ -191,10 +205,15 @@ def outline(text: str) -> list[dict]:
         if later and (len(c["body"]) < 200 or _toc_like(c["body"])):
             continue   # 목차에 실린 제목
         out.append({"title": c["title"], "kind": kind_of(c["title"]), "body": c["body"]})
-    # 개요·요구사항 장이 여러 개로 잡히면 (예: 'Ⅱ. 제안요청 개요'와 'Ⅰ. 사업개요') 첫 것만 새로 쓰고 나머지는 원문
-    for kind in ("overview", "requirements"):
-        for s in [s for s in out if s["kind"] == kind][1:]:
-            s["kind"] = "keep"
+    # 개요·요구사항 장이 여러 개로 잡히면 (예: 'Ⅱ. 제안요청 개요'와 'Ⅰ. 사업개요') 하나만 새로 쓰고 나머지는 원문.
+    # 개요는 첫 것, 요구사항은 제목이 가장 분명한 것 ('Ⅱ. 과업범위'·'Ⅳ. 요구사항'이면 요구사항 — 과업범위를 새로 쓰면
+    # 원문 유지된 요구사항 장의 옛 요구사항이 새 요구사항과 함께 두 번 나옴)
+    for kind, rank in (("overview", lambda s: 0), ("requirements", lambda s: _req_rank(s["title"]))):
+        found = [s for s in out if s["kind"] == kind]
+        best = min(found, key=rank, default=None)
+        for s in found:
+            if s is not best:
+                s["kind"] = "keep"
     return out
 
 
