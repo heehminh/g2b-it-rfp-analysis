@@ -25,9 +25,9 @@
 ## 3. 비밀값·데이터
 - [x] `.env`(SECRET_KEY, 인증키), `*.sqlite3`(DB·백업·색인)는 `.gitignore` 로 git 제외
 - [x] `SECRET_KEY` 가 없으면 서버가 시작되지 않음
-- [ ] `.env` 파일을 본인 계정만 읽도록 폴더 권한 확인 (Windows: 폴더 속성 → 보안)
+- [x] `.env` 파일을 본인 계정만 읽도록 폴더 권한 확인 (Windows: 폴더 속성 → 보안)
 - [ ] `db.sqlite3` 와 백업(`db.sqlite3.bak-*`)을 공유 폴더·클라우드 동기화 폴더에 두지 않기. 오래된 백업은 정리
-- [ ] 직원 퇴사·부서 이동 시 `/members/` 에서 계정 정지
+- [x] 직원 퇴사·부서 이동 시 `/members/` 에서 계정 정지
 
 ## 4. HTTPS 로 다른 PC에 공개할 때 (지금은 이 PC 전용이라 꺼 둠)
 - [x] `.env` 에 `DJANGO_HTTPS=1` 이면 세션·CSRF 쿠키 `Secure`, HTTPS 강제 이동, HSTS 1년 자동 적용
