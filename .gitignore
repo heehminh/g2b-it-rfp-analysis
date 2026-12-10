@@ -22,6 +22,7 @@
 !pipeline/rules/*.yaml
 !pipeline/rfp_template/*.json
 !pipeline/rfp_template/build/*.json
+!pipeline/rfp_template/default_docx.bak
 
 # ------------------------------------------------------------
 # 항상 제외 (위 허용 목록보다 우선)

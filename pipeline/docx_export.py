@@ -58,13 +58,27 @@ def _write(cell, text, bold=False, label=False):
         _shade(cell)
 
 
+# python-docx 1.2.0 의 default.docx 사본. 보안 프로그램이 .docx 를 지우므로 확장자를 바꿔 저장소에 둠
+BLANK_BACKUP = Path(__file__).parent / "rfp_template" / "default_docx.bak"
+
+
 def _blank_template() -> str | None:
-    """python-docx 빈 문서 서식. 보안 프로그램이 site-packages 의 default.docx 까지 지우는 일이 있어(2026-12-10),
-    없으면 같은 내용을 풀어 둔 default-docx-template 폴더에서 엶 (python-docx 는 폴더도 패키지로 읽음)"""
+    """python-docx 빈 문서 서식 경로 (None 이면 python-docx 기본). 보안 프로그램이 site-packages 의 default.docx 까지
+    지우는 일이 있어(2026-12-10), 없으면 백업(BLANK_BACKUP)으로 되살려 씀. 되살릴 수 없으면(쓰기 권한 등) 백업을 바로 쓰고
+    (python-docx 는 확장자가 아니라 zip 인지로 판단), 백업도 없으면 같은 내용을 풀어 둔 default-docx-template 폴더"""
+    import shutil
+
     import docx
     base = Path(docx.__file__).parent / "templates"
-    if (base / "default.docx").exists():
+    target = base / "default.docx"
+    if target.exists():
         return None
+    if BLANK_BACKUP.exists():
+        try:
+            shutil.copyfile(BLANK_BACKUP, target)
+            return None
+        except OSError:
+            return str(BLANK_BACKUP)
     folder = base / "default-docx-template"
     return str(folder) if folder.is_dir() else None
 

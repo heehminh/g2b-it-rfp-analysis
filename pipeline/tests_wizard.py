@@ -739,18 +739,44 @@ class LayoutTests(SimpleTestCase):
         self.assertEqual(_look([(None, 0.1, "000000")] * 4, "F2F2F2"), {"bd": [None] * 4, "bg": "F2F2F2"})
 
     def test_new_document_without_default_docx(self):
-        """보안 프로그램이 python-docx 의 default.docx 를 지워도 풀어 둔 서식 폴더로 Word 를 만듦 (2026-12-10 실제로 지워짐)"""
+        """보안 프로그램이 python-docx 의 default.docx 를 지워도(2026-12-10 실제로 지워짐) 백업으로 되살려 Word 를 만듦.
+        되살릴 수 없으면 백업을 바로, 백업도 없으면 풀어 둔 서식 폴더"""
+        import shutil
+        import tempfile
         from pathlib import Path
         from unittest import mock
+
+        import docx
         from pipeline import docx_export
-        real = Path.exists
-        with mock.patch.object(Path, "exists", lambda p: False if p.name == "default.docx" else real(p)):
-            self.assertTrue(docx_export._blank_template().endswith("default-docx-template"))
-            doc = docx_export.new_document()
-        doc.add_paragraph("본문")
-        buf = io.BytesIO()
-        doc.save(buf)
-        self.assertGreater(len(buf.getvalue()), 1000)
+        backup = docx_export.BLANK_BACKUP
+        self.assertTrue(backup.exists(), "저장소에 default.docx 백업이 있어야 함")
+
+        def save(doc):
+            doc.add_paragraph("본문")
+            buf = io.BytesIO()
+            doc.save(buf)
+            self.assertGreater(len(buf.getvalue()), 1000)
+
+        real_folder = Path(docx.__file__).parent / "templates" / "default-docx-template"
+        with tempfile.TemporaryDirectory() as tmp:
+            templates = Path(tmp, "docx", "templates")
+            templates.mkdir(parents=True)
+            with mock.patch.object(docx, "__file__", str(Path(tmp, "docx", "__init__.py"))):
+                # 1) 백업으로 되살림
+                self.assertIsNone(docx_export._blank_template())
+                self.assertEqual((templates / "default.docx").read_bytes(), backup.read_bytes())
+                # 2) 되살릴 수 없으면 백업 파일을 바로 엶 (확장자가 .bak 이어도)
+                (templates / "default.docx").unlink()
+                with mock.patch("shutil.copyfile", side_effect=PermissionError):
+                    path = docx_export._blank_template()
+                self.assertEqual(path, str(backup))
+                save(docx_export.Document(path))
+                # 3) 백업도 없으면 풀어 둔 서식 폴더
+                with mock.patch.object(docx_export, "BLANK_BACKUP", Path(tmp, "없음.bak")):
+                    shutil.copytree(real_folder, templates / "default-docx-template")
+                    path = docx_export._blank_template()
+                self.assertEqual(path, str(templates / "default-docx-template"))
+                save(docx_export.Document(path))
 
     def test_docx_cell_look(self):
         """칸 배경·선·글자 색이 Word 칸 서식으로 (요소 순서도 스키마대로)"""

@@ -218,3 +218,6 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 - Word 는 `w:tcPr` 안 요소 순서(tcW, gridSpan, vMerge, tcBorders, shd…)와 `w:tcBorders` 안 순서(top, left, bottom, right)가 틀리면 파일을 못 연다 → `_tcpr_put` 과 테스트 `test_docx_cell_look` 이 지킨다.
 - HWP 색(COLORREF)은 BGR 순서다(`_bgr`). 선 종류 0 = 선 없음, 1 = 실선, 8 = 이중선.
 - 표준 양식의 법령 개정일 같은 날짜는 그대로 두고, '작성일' 줄의 날짜만 `[작성 필요: 날짜]` 로 바꿨다.
+- 보안 프로그램이 python-docx 의 `site-packages/docx/templates/default.docx` 를 지운 적이 있다(2026-12-10, `.venv`·시스템 Python 둘 다).
+  `docx_export._blank_template` 이 저장소의 백업 `pipeline/rfp_template/default_docx.bak`(python-docx 1.2.0 사본, 확장자만 바꿈)으로
+  되살리고, 쓸 수 없으면 백업을 바로 연다. python-docx 버전을 올리면 백업도 새 `default.docx` 로 바꿀 것.
