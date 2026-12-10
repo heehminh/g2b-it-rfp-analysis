@@ -71,12 +71,15 @@ class _Page(HTMLParser):
             self.cell = None
         elif tag == "tr" and self.depth == 1 and self.row is not None:
             texts = [self.ctext(c) for c in self.row]
+            # 빈 행도 표에는 남김: 빼면 그 행에 걸친 행 병합 칸이 아래 칸과 겹쳐 Word·LibreOffice 에서 칸이 사라짐.
+            # 줄 목록(template.py 의 줄 번호 기준)에는 글이 있는 행만
+            self.t["rows"].append(self.row)
             if any(texts):
-                self.t["rows"].append(self.row)
+                self.t["text"] = True
                 self.out.append(("│ " + " │ ".join(" ".join(x.split()) for x in texts) + " │", self.t["tid"]))
             self.row = None
         elif tag == "table":
-            if self.depth == 1 and self.t["rows"]:
+            if self.depth == 1 and self.t.get("text"):
                 self.tables.append(self.grid(self.t["rows"]))
             self.depth -= 1
 

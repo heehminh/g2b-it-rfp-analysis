@@ -435,6 +435,20 @@ class StandardTemplateTests(SimpleTestCase):
         self.assertEqual({w: n for w, n in left.items() if n}, {})
         self.assertEqual(template.dumps(data), rfpdoc.TEMPLATE_PATH.read_text(encoding="utf-8"))
 
+    def test_viewer_empty_row_kept_in_table_not_in_lines(self):
+        """글 없는 행도 표에는 남김: 빼면 그 행에 걸친 행 병합 칸이 아래 칸과 겹쳐 Word·LibreOffice 에서 아래 칸이 사라짐
+        (표준 양식 '누출금지 정보' 상자). 줄 목록(장 범위 줄 번호)에는 글 있는 행만"""
+        from pipeline.rfp_template.build.xhtml_layout import convert
+        html = ('<table><tr><td></td><td rowspan="2">제목</td><td></td></tr>'
+                '<tr><td></td><td></td></tr>'
+                '<tr><td colspan="3">내용</td></tr></table>')
+        got = convert([html])
+        self.assertEqual([x["line"] for x in got["lines"]], ["│  │ 제목 │  │", "│ 내용 │"])
+        t = got["tables"][0]
+        self.assertEqual(t["nr"], 3)
+        self.assertIn((2, 0, 1, 3, "내용"), [(c["r"], c["c"], c["rs"], c["cs"], c["t"]) for c in t["cells"]])
+        self.assertEqual(convert(["<table><tr><td> </td></tr></table>"])["tables"], [])   # 글 없는 표는 표 번호를 안 씀
+
     def test_cell_style_from_viewer_td(self):
         from pipeline.rfp_template.build.xhtml_layout import cell_style
         got = cell_style("background-color:#000080; border-left:#999999 1.00pt dotted; border-top:1.00pt solid;"

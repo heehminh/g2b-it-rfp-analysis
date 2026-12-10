@@ -98,11 +98,31 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 
 </details>
 
-### P1-2. 실제 Word·한글에서 눈으로 확인
+### P1-2. 실제 Word·한글에서 눈으로 확인 — 🟡 LibreOffice 로 확인 완료, Word·한글은 남음 (2026-12-10)
+- 환경: 이 노트북의 Word 2013 은 COM 으로 열면 멈춤(사용자 확인: Word 가 안 열림) → **LibreOffice 26.8 설치**(winget)로 확인.
+  앱의 PDF 내려받기도 이제 LibreOffice 를 먼저 씀(`pdf_export._soffice`).
+- 대상: 표준 양식 초안, HWP 양식 초안(문서 1396), HWPX 양식 초안(문서 1395). 파일·PDF·비교 그림은 로컬 `05_산출물/P1-2_Word확인/`.
+- 결과
+  - 세 파일 모두 LibreOffice 에서 경고 없이 열리고 PDF 변환됨(표준 44쪽·HWP 14쪽·HWPX 14쪽, 2.8~6초. 첫 실행만 28초).
+  - 칸 단위 비교(LibreOffice 가 읽은 표 → HTML ↔ 표 모양 글): 병합·글·배경색·글자 색·굵기·선 종류. 표 62개, 칸 3,221개 **모두 같음**.
+  - 표준 양식은 원본 XHTML(Edge 로 찍음)과 나란히 비교: 상자형 표·회색 머리글·점선·이중선·파란 머리글 모두 원본과 같음.
+- **고친 것**: 표준 양식 변환이 글 없는 행을 표에서 빼서, 그 행에 걸친 행 병합 칸이 아래 칸과 겹침 →
+  '< 누출금지 정보 >' 상자의 내용 11줄이 LibreOffice 에서 통째로 사라짐. 빈 행을 표에 남기도록 고치고(`xhtml_layout.py`)
+  `standard.json` 다시 만듦(표 3개에 빈 행 1개씩, 장 범위 줄 번호는 그대로). 테스트 `test_viewer_empty_row_kept_in_table_not_in_lines`.
+- 남은 차이(원본과 다름, P2-1 에 이미 있음): 칸 글자 가로·세로 가운데 정렬, 행 높이, 글자 크기. 장 제목은 원본의 남색 상자 대신 초안 공통 제목 모양.
+- **못 한 것**
+  - Word 에서 열기: 이 노트북에서는 불가. Word 전용 규칙(`tcPr`·`tcBorders` 요소 순서)은 테스트 `test_docx_cell_look` 로만 확인 → Word 되는 PC 에서 위 3개 파일을 한 번 열어 볼 것.
+  - HWP·HWPX 원본 화면과 나란히 비교: LibreOffice 는 HWP 5 를 글자로 잘못 읽고(깨짐) HWPX 는 못 엶 → 한글(한컴오피스)이 있는 PC 에서 확인 필요.
+    대신 원본에서 뽑은 칸 데이터와의 비교는 위처럼 모두 같음.
+
+<details><summary>원래 지시</summary>
+
 - 개발 환경에 Word·LibreOffice 가 없어 **구조 검사만 했다**(병합 수, 열 너비, `tcPr`/`tcBorders` 요소 순서, python-docx 로 다시 열기).
 - 할 일: 표준 양식 초안 1건, HWP 양식 초안 1건, HWPX 양식 초안 1건을 Word 로 열어 원본과 나란히 비교.
   확인할 것: 파일이 경고 없이 열리는지, 병합·열 너비·배경색·점선/이중선·흰 글자, 쪽 넘김 때 표가 깨지는지, PDF 변환 결과.
 - 완료 기준: 차이 목록(스크린샷)과 고친 내용. 고칠 것이 없으면 그렇게 기록.
+
+</details>
 
 ### P1-3. 이미 등록된 문서의 표 모양 다시 만들기 — ✅ 완료 (2026-12-09)
 - 결과: `manage.py rebuild_layouts [--force] [--dry-run] [--id N]`, 한 건 처리는 `store.rebuild_layout`.
