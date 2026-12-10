@@ -70,7 +70,8 @@
 
 - `w`: 열 너비(pt). 원본 칸 너비로 계산(`layout.col_widths`). 쪽보다 넓으면 Word 에서 같은 비율로 줄임
 - `bg` 배경, `fg` 글자 색, `b` 굵게, `bd` 선 [왼, 위, 오른, 아래] (`null` = 선 없음). 원본에 있을 때만 들어감
-- 표 안의 표는 바깥 칸의 글로 풀어 넣음 (`layout.inner_text`: 행마다 한 줄 'a │ b', 칸 하나뿐인 행은 그 글 그대로)
+- 표 안의 표는 바깥 칸의 글로도 풀어 넣음 (`layout.inner_text`: 행마다 한 줄 'a │ b', 칸 하나뿐인 행은 그 글 그대로).
+  그 표 모양은 칸 키 `tb` = `[{"at": 줄 번호, "tbl": 표}]`. 글과 맞을 때만 Word 칸 안에 표로 그림(`layout.inner_tables`)
 - 검색·요구사항 분석용 `Document.text` 와 따로 저장(그쪽 표는 '│' 한 줄 형식 그대로)
 
 서식 출처: HWP 는 DocInfo 의 BorderFill(칸 LIST_HEADER 32번째 바이트의 번호, 1부터)·CharShape(PARA_CHAR_SHAPE),
@@ -159,7 +160,19 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
   (td 여백은 일부 칸에만 있어 넣지 않음). Word: `w:rPr/w:spacing`, `w:tblCellMar`, `w:tcMar` (요소 순서 테스트).
   원본 칸 여백(좌우 1.41pt)이 Word 기본(5.4pt)보다 좁고 자간도 좁아서, 좁은 칸에서 글이 넘어가던 것이 원본처럼 한 줄에 들어감.
   `standard.json`·등록 문서 11건 다시 만듦 (백업 `db.sqlite3.bak-20261210-spacing`), LibreOffice 칸 비교 모두 같음.
-- 남은 것: 칸 안에서 부분마다 다른 색·굵기, 표 안의 표 (둘 다 칸 글 형식을 바꿔야 함 → 옛 이름 바꾸기·자리표시 채우기도 같이).
+- 추가: **표 안의 표 → Word 칸 안의 표** (HWPX). 칸 키 `tb` = `[{"at": 칸 글의 줄 번호, "tbl": 안쪽 표}]`.
+  칸 글 `t` 에는 지금처럼 `inner_text` 로 풀어 둠(검색·장 나누기·이름 찾기는 그대로). `t` 의 at 번째 줄부터가 안쪽 표의 `inner_text` 와 같을 때만
+  Word 에서 그 줄들 대신 표를 그림(`layout.inner_tables`). 글만 아는 코드가 `t` 를 바꿔 맞지 않게 되면 표는 무시되고 줄 글로 나옴.
+  - 글 바꾸기: 자리표시 채우기(`map_text` → `map_cell`)는 안쪽 표 칸에도 같은 바꾸기. 옛 이름 바꾸기(`replace_spot` → `splice_cell`)는
+    안쪽 표 줄에 걸리면 안쪽 칸에서 같은 옛 이름을 하나씩 바꿔 보아 글이 맞는 것을 씀(못 맞추면 그 표만 줄 글).
+  - Word: `_table(…, box=칸, avail=칸 안 너비, depth)`. 칸 안 표 뒤에 Word 가 붙이는 빈 문단에 다음 줄을 씀(빈 줄 안 생김).
+    칸이 표로 시작하면 처음 빈 문단을 뺌. 깊이 3 까지.
+  - 실제 HWPX 3종: 안쪽 표 20개 모두 글과 맞음(버린 것 0). 기본 양식에는 4개(나머지 4개는 새로 쓰는 '상세 요구사항' 장).
+    표지 '기 술 제 안 서', 대기업 참여 하한 표, 평가등급 표 2개. LibreOffice PDF 에서 글은 한 번씩만 나옴.
+  - 원본 흔적 검사(`main_template.leftovers`)가 `flat` 글만 보던 것을 저장할 JSON 전체도 보게 함(안쪽 표가 글을 한 번 더 담으므로).
+  - `main.json`(`tb` 를 빼면 전과 같음), 문서 29·32·138 다시 만듦(백업 `db.sqlite3.bak-20261210-innertables`). HWP 는 원본이 없어 확인할 수 없어 줄 글 그대로.
+  - 테스트 `test_inner_table_follows_text_edits`, `test_docx_inner_table`, `test_hwpx_nested_table_once` 에 `tb` 확인.
+- 남은 것: 칸 안에서 부분마다 다른 색·굵기·크기·자간 (아래 이어서).
   원본에 크기가 없는 칸(뷰어 기본값)은 9pt.
 
 <details><summary>원래 지시</summary>

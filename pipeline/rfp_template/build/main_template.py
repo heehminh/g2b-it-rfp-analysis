@@ -140,7 +140,9 @@ def build(text: str) -> tuple[dict, dict[str, int]]:
         ],
     }
     body = "\n".join(layout.flat(x) for c in data["chapters"] for x in c.get("body", "").split("\n"))
-    return data, leftovers(body)
+    # 칸 안의 표('tb')·부분 모양 글은 칸 글을 따로 한 번 더 담으므로 저장할 JSON 전체도 검사
+    left = leftovers(body + "\n" + json.dumps(data, ensure_ascii=False))
+    return data, left
 
 
 def dumps(data: dict) -> str:

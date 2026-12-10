@@ -398,7 +398,7 @@ def hwpx_layout(path: Path) -> str:
                     continue
                 # 칸의 문단만 차례로 (안쪽 표의 문단은 빼고, 안쪽 표는 그 문단 뒤에 행마다 한 줄로 = layout.inner_text).
                 # tc.iter() 로 모으면 안쪽 표의 글이 문단으로 한 번, 안쪽 표로 한 번 더 들어감
-                parts, first, run = [], None, None
+                parts, first, run, inners = [], None, None, []
                 for p in _own(tc, "p"):
                     parts.append(text_of(p))
                     if first is None and parts[-1].strip():
@@ -406,7 +406,12 @@ def hwpx_layout(path: Path) -> str:
                         run = next((r for r in _own(p, "run")
                                     if any((t.text or "").strip() for t in r if _local(t.tag) == "t")), None)
                     for inner in _own(p, "tbl"):
-                        parts.append(layout.inner_text(table(inner)[2]))
+                        sub_t = layout.decode(layout.encode(*table(inner)))   # 칸 키 'tb' 로 남길 표 모양
+                        inners.append((len(parts), sub_t))
+                        parts.append(layout.inner_text(sub_t["cells"]))
+                # 안쪽 표가 칸 글의 몇 번째 줄부터인지 (_cell_text 는 빈 문단을 뺌)
+                tb = [{"at": sum(len(parts[j].split("\n")) for j in range(i) if parts[j].strip()), "tbl": sub_t}
+                      for i, sub_t in inners if parts[i].strip()]
                 sub = next((x for x in tc if _local(x.tag) == "subList"), None)
                 own = next((x for x in tc if _local(x.tag) == "cellMargin"), None) if tc.get("hasMargin") == "1" else None
                 va = HWPX_VALIGN.get(sub.get("vertAlign")) if sub is not None else None
@@ -423,7 +428,8 @@ def hwpx_layout(path: Path) -> str:
                               **(chars.get(run.get("charPrIDRef"), {}) if run is not None else {}),
                               **(paras.get(first.get("paraPrIDRef"), {}) if first is not None else {}),
                               **({"va": va} if va else {}),
-                              **({"pd": margin(own)} if own is not None else {})})
+                              **({"pd": margin(own)} if own is not None else {}),
+                              **({"tb": tb} if tb else {})})
         nr, nc, cells = layout.grid(cells, int(tbl.get("rowCnt", 0) or 0), int(tbl.get("colCnt", 0) or 0))
         inm = next((x for x in tbl if _local(x.tag) == "inMargin"), None)
         return (nr, nc, cells, layout.col_widths(cells, nc), layout.row_heights(cells, nr),

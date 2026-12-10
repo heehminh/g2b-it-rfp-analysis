@@ -294,18 +294,24 @@ def _cell_size(sz, scale: float) -> float:
     return max(MIN_CELL_PT, min(72, round(v * 2) / 2))
 
 
-def _table(doc, t: dict):
-    """'[[표]]' 줄 → Word 표 (칸 병합 포함). 병합이 겹치는 등 문서 값이 어긋나면 그 병합만 건너뜀"""
+MAX_DEPTH = 3   # 칸 안의 표를 표로 그리는 깊이 (그보다 깊으면 줄 글)
+
+
+def _table(doc, t: dict, box=None, avail: float = 0, depth: int = 0):
+    """'[[표]]' 줄 → Word 표 (칸 병합 포함). 병합이 겹치는 등 문서 값이 어긋나면 그 병합만 건너뜀.
+    box: 표를 넣을 곳 (없으면 문서 끝, 있으면 그 칸 안 = 칸 안의 표), avail: 쓸 수 있는 너비 pt (없으면 쪽 너비)"""
     from .docs import layout
+
+    avail = avail or PAGE_WIDTH_PT
 
     nr, nc, cells = layout.grid(t["cells"], t.get("nr", 0), t.get("nc", 0))
     if not nr or not nc:
         return
     if nr * nc > MAX_TABLE_CELLS:
         # 예전에 저장한 표 모양 글에는 크기가 잘못 늘어난 표가 있을 수 있음 → 표로 만들지 않고 칸 글만 (서버가 멈추지 않게)
-        _para(doc, layout.flat(layout.encode(nr, nc, cells)).strip("│ ").replace(" │ ", " | "), size=8)
+        _para(box or doc, layout.flat(layout.encode(nr, nc, cells)).strip("│ ").replace(" │ ", " | "), size=8)
         return
-    table = doc.add_table(rows=nr, cols=nc)
+    table = (box or doc).add_table(rows=nr, cols=nc)
     table.style = "Table Grid"
     # table.cell(r, c) 는 부를 때마다 표 전체 칸을 다시 계산해 큰 서식 표에서 수십 초가 걸림 → 병합 전에 칸을 한 번에 받아 둠
     # (병합 영역끼리 겹치지 않으므로 아직 병합하지 않은 칸의 참조는 그대로 쓸 수 있음)
@@ -314,7 +320,7 @@ def _table(doc, t: dict):
     scale = 1.0
     if widths and len(widths) == nc:
         # 원본 열 너비(pt) 비율 그대로. 쪽 너비(여백 뺀 17cm)보다 넓으면 같은 비율로 줄임. 병합하면 칸 너비가 더해짐
-        scale = min(1.0, PAGE_WIDTH_PT / sum(widths))
+        scale = min(1.0, avail / sum(widths))
         table.autofit = False
         for i, w in enumerate(widths):
             width = Pt(max(w * scale, 2))
@@ -371,23 +377,52 @@ def _table(doc, t: dict):
             ls = float(c.get("ls") or 0) * scale
         except (TypeError, ValueError):
             ls = 0
-        color = _rgb(c.get("fg"))
-        size = _cell_size(c.get("sz"), scale)
-        align = ALIGNS.get(c.get("al"))
-        p = cell.paragraphs[0]
-        for i, line in enumerate((c.get("t") or "").split("\n")):
-            if i:
-                p = cell.add_paragraph()
-            p.paragraph_format.space_after = Pt(0)
-            if align is not None:
-                p.alignment = align
-            run = p.add_run(line)
-            _font(run, size=size, bold=True if c.get("b") else None)
-            if color:
-                run.font.color.rgb = color
-            if ls and -20 <= ls <= 20:
-                _spacing(run, ls)
-    doc.add_paragraph()
+        if widths and len(widths) == nc:
+            room = sum(widths[c0:c0 + c["cs"]]) * scale
+        else:
+            room = avail / nc * c["cs"]
+        pad = c.get("pd") or t.get("pd") or [5.4, 5.4, 0, 0]
+        try:
+            room -= float(pad[0]) + float(pad[1])
+        except (TypeError, ValueError, IndexError):
+            pass
+        _cell_body(doc, cell, c, scale, ls, max(room, 20), depth)
+    if box is None:
+        doc.add_paragraph()
+
+
+def _cell_body(doc, cell, c: dict, scale: float, ls: float, room: float, depth: int):
+    """칸 글을 문단으로. 칸 안의 표('tb', 글과 맞는 것만)는 그 줄들 대신 칸 안에 표로 (room: 칸 안 너비 pt)"""
+    from .docs import layout
+
+    color = _rgb(c.get("fg"))
+    size = _cell_size(c.get("sz"), scale)
+    align = ALIGNS.get(c.get("al"))
+    lines = (c.get("t") or "").split("\n")
+    inner = {e["at"]: e for e in layout.inner_tables(c)} if depth < MAX_DEPTH else {}
+    first = cell.paragraphs[0]
+    fresh = [first]   # 아직 글을 쓰지 않은 문단 (처음 문단, 표 뒤에 Word 가 붙이는 빈 문단)
+    i = 0
+    while i < len(lines):
+        e = inner.get(i)
+        if e is not None:
+            if fresh and fresh[0] is first and i == 0:   # 칸이 표로 시작: 쓰지 않은 첫 빈 문단은 뺌
+                first._p.getparent().remove(first._p)
+            _table(doc, e["tbl"], box=cell, avail=room, depth=depth + 1)
+            fresh = [cell.paragraphs[-1]]   # 칸 안 표 뒤 빈 문단 (Word 는 칸이 문단으로 끝나야 함) → 다음 줄을 여기에
+            i += len(layout.inner_text(e["tbl"].get("cells") or []).split("\n"))
+            continue
+        p = fresh.pop() if fresh else cell.add_paragraph()
+        p.paragraph_format.space_after = Pt(0)
+        if align is not None:
+            p.alignment = align
+        run = p.add_run(lines[i])
+        _font(run, size=size, bold=True if c.get("b") else None)
+        if color:
+            run.font.color.rgb = color
+        if ls and -20 <= ls <= 20:
+            _spacing(run, ls)
+        i += 1
 
 
 def _body(doc, text):

@@ -321,15 +321,14 @@ def replace_spot(sections: list[dict], key, new: str) -> bool:
     t = layout.decode(line) if ci >= 0 else None
     if ci >= 0 and (t is None or not 0 <= ci < len(t["cells"])):
         return False
-    text = (t["cells"][ci].get("t") or "") if t is not None else line
-    if text[at:at + len(old)] != old:
-        return False
-    text = text[:at] + new + text[at + len(old):]
-    if t is not None:
-        t["cells"][ci]["t"] = text
+    if t is not None:   # 표 칸: 칸 안의 표·부분 모양도 같이 맞춤
+        if not layout.splice_cell(t["cells"][ci], at, old, new):
+            return False
         lines[li] = layout.encode_table(t)
     else:
-        lines[li] = text
+        if line[at:at + len(old)] != old:
+            return False
+        lines[li] = line[:at] + new + line[at + len(old):]
     s["body"] = "\n".join(lines)
     return True
 

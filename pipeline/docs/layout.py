@@ -13,7 +13,8 @@
   "al": 가로 정렬 "c"(가운데)·"r"(오른쪽), "va": 세로 정렬 "c"(가운데)·"b"(아래),
   "bd": [왼, 위, 오른, 아래] 각 [Word 선 이름(single·dotted·dashed·double…), 굵기 pt, 'RRGGBB'] 또는 null(선 없음)
 글자 색·굵기·크기·자간·가로 정렬은 칸에서 글이 있는 첫 문단·첫 글자 기준 (칸 안에서 부분마다 다른 모양은 살리지 않음).
-표 안의 표는 바깥 칸의 글로 풀어 넣음: 안쪽 표의 행마다 한 줄, 칸은 " │ " 로 이음 (inner_text. Word 에서 칸 안에 표를 다시 만들지 않음).
+표 안의 표는 바깥 칸의 글로도 풀어 넣음: 안쪽 표의 행마다 한 줄, 칸은 " │ " 로 이음 (inner_text). 그 표 모양은 칸 키 "tb" 로 따로 두고
+  글과 맞을 때만 Word 에서 칸 안에 표로 그림 (inner_tables).
 
 검색·요구사항 분석에 쓰는 기존 글(Document.text, 표 = '│' 한 줄)과 따로 저장한다 (Document.layout).
 """
@@ -150,5 +151,80 @@ def map_text(line: str, fn) -> str:
     if t is None:
         return fn(line)
     for c in t["cells"]:
-        c["t"] = fn(c.get("t") or "")
+        map_cell(c, fn)
     return encode_table(t)
+
+
+# ---- 칸 안의 표 ('tb') ----
+# 칸 키 "tb": [{"at": 줄 번호, "tbl": 표(nr·nc·cells·w…, decode 한 모양)}]. 칸 글 't' 의 at 번째 줄부터가
+# inner_text(안쪽 표 칸) 과 같을 때만 Word 에서 그 줄들 대신 칸 안에 표를 그림. 글만 아는 코드가 't' 를 바꿔
+# 맞지 않게 되면 안쪽 표는 무시되고 지금처럼 줄 글로 나옴 (그래서 't' 는 늘 검색·이름 바꾸기용 진짜 글)
+
+
+def inner_tables(c: dict) -> list[dict]:
+    """칸의 안쪽 표 중 지금 글('t')과 맞는 것만, 줄 순서대로 (겹치면 앞의 것)"""
+    lines = (c.get("t") or "").split("\n")
+    out, end = [], 0
+    for e in sorted((e for e in c.get("tb") or [] if isinstance(e, dict) and isinstance(e.get("tbl"), dict)
+                     and isinstance(e.get("at"), int)), key=lambda e: e["at"]):
+        want = inner_text(e["tbl"].get("cells") or []).split("\n")
+        if e["at"] >= end and lines[e["at"]:e["at"] + len(want)] == want:
+            out.append(e)
+            end = e["at"] + len(want)
+    return out
+
+
+def _settle(c: dict) -> None:
+    """글과 맞지 않게 된 안쪽 표를 뺌"""
+    if "tb" in c:
+        ok = inner_tables(c)
+        if ok:
+            c["tb"] = ok
+        else:
+            del c["tb"]
+
+
+def map_cell(c: dict, fn) -> None:
+    """칸 글에 fn 적용. 안쪽 표 칸에도 같이 적용해 맞으면 남김"""
+    c["t"] = fn(c.get("t") or "")
+    for e in c.get("tb") or []:
+        for ic in (e.get("tbl") or {}).get("cells") or []:
+            map_cell(ic, fn)
+    _settle(c)
+
+
+def splice_cell(c: dict, at: int, old: str, new: str) -> bool:
+    """칸 글의 at 자리 old 를 new 로 (옛 이름 바꾸기). 안쪽 표 줄에 걸리면 안쪽 표 칸에서 같은 old 를 하나씩 바꿔 보아
+    글이 맞는 것을 씀 (못 맞추면 그 안쪽 표만 빠지고 줄 글로 나옴). 그 자리 글이 다르면 False"""
+    import copy
+
+    text = c.get("t") or ""
+    if text[at:at + len(old)] != old:
+        return False
+    before = [e for e in inner_tables(c)]
+    c["t"] = text[:at] + new + text[at + len(old):]
+    fixed = []
+    for e in before:
+        probe = {"t": c["t"], "tb": [e]}
+        if inner_tables(probe):
+            fixed.append(e)
+            continue
+        done = None
+        for i, ic in enumerate(e["tbl"].get("cells") or []):
+            pos = (ic.get("t") or "").find(old)
+            while pos >= 0 and done is None:
+                trial = copy.deepcopy(e)
+                splice_cell(trial["tbl"]["cells"][i], pos, old, new)
+                if inner_tables({"t": c["t"], "tb": [trial]}):
+                    done = trial
+                pos = (ic.get("t") or "").find(old, pos + 1)
+            if done is not None:
+                break
+        if done is not None:
+            fixed.append(done)
+    if fixed:
+        c["tb"] = fixed
+    else:
+        c.pop("tb", None)
+    _settle(c)
+    return True

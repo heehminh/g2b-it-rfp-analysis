@@ -45,7 +45,8 @@ class Command(BaseCommand):
         out = rfpdoc.TEMPLATE_PATH
         text, left = build_from(src)
         n_tables = text.count(PREFIX)
-        self.stdout.write(f"표 {n_tables}개")
+        n_inner = text.count('\\"tb\\":')   # 장 본문(JSON 글) 안에서 따옴표가 \" 로 적힘
+        self.stdout.write(f"표 {n_tables}개 (칸 안의 표가 있는 칸 {n_inner}개)")
         found = left
         if found:
             raise CommandError(f"원본 기관·담당자·사업 흔적이 남음: {found}")

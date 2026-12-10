@@ -667,6 +667,61 @@ class LayoutTests(SimpleTestCase):
         cell = next(c for c in t["cells"] if (c["r"], c["c"]) == (0, 1))
         self.assertEqual(cell["t"], "첫 줄\n등급 │ 점수\n사업명 :\n업체명 :\n둘째 줄")
         self.assertFalse({"al", "fg", "b", "sz"} & set(cell))   # 안쪽 표 '등급' 칸의 모양이 바깥 칸으로 오지 않음
+        # 안쪽 표 모양은 'tb' 로: 칸 글 2번째 줄(at=1)부터, 2행 2열
+        (e,) = layout.inner_tables(cell)
+        self.assertEqual((e["at"], e["tbl"]["nr"], e["tbl"]["nc"]), (1, 2, 2))
+
+    def _nested_cell(self):
+        inner = {"nr": 2, "nc": 2, "cells": [{"r": 0, "c": 0, "t": "등급"}, {"r": 0, "c": 1, "t": "옛공사 점수"},
+                                             {"r": 1, "c": 0, "t": "S"}, {"r": 1, "c": 1, "t": "90"}]}
+        from .docs import layout
+        return {"r": 0, "c": 0, "rs": 1, "cs": 1,
+                "t": "앞 옛공사\n" + layout.inner_text(inner["cells"]) + "\n뒤", "tb": [{"at": 1, "tbl": inner}]}
+
+    def test_inner_table_follows_text_edits(self):
+        """자리표시 채우기(map_text)·옛 이름 바꾸기(replace_spot)가 칸 안의 표 글도 같이 바꿔 표가 남음.
+        't' 만 바꾼 경우(맞지 않음)에는 표를 버리고 줄 글로"""
+        from .docs import layout
+        line = layout.encode(1, 1, [self._nested_cell()])
+        c = layout.decode(layout.map_text(line, lambda s: s.replace("옛공사", "새공사")))["cells"][0]
+        (e,) = layout.inner_tables(c)
+        self.assertEqual(e["tbl"]["cells"][1]["t"], "새공사 점수")
+        # 옛 이름 바꾸기: 안쪽 표 줄에 있는 자리 하나만
+        secs = [{"title": "보안", "kind": "keep", "body": line}]
+        at = layout.decode(line)["cells"][0]["t"].index("옛공사 점수")
+        self.assertTrue(rfpdoc.replace_spot(secs, [0, 0, 0, at, "옛공사"], "새공사"))
+        c = layout.decode(secs[0]["body"])["cells"][0]
+        self.assertEqual(c["t"].split("\n")[0], "앞 옛공사")             # 다른 자리는 그대로
+        self.assertEqual(layout.inner_tables(c)[0]["tbl"]["cells"][1]["t"], "새공사 점수")
+        # 글만 바뀌어 맞지 않으면 안쪽 표는 무시 (inner_tables 빈 목록, map 하면 키도 빠짐)
+        broken = dict(self._nested_cell(), t="전혀 다른 글")
+        self.assertEqual(layout.inner_tables(broken), [])
+        self.assertNotIn("tb", layout.decode(layout.map_text(layout.encode(1, 1, [broken]), str))["cells"][0])
+
+    def test_docx_inner_table(self):
+        """칸 안의 표 → Word 칸 안에 표 (앞뒤 글은 문단, 표 뒤에 빈 문단을 하나 더 만들지 않음). 맞지 않으면 줄 글"""
+        import datetime
+        from types import SimpleNamespace
+        from docx import Document as Docx
+        from . import docx_export
+        from .docs import layout
+
+        def render(cell):
+            secs = [{"title": "보안", "kind": "common", "body": layout.encode(1, 1, [cell], [300])}]
+            data, _ = docx_export.rfp_docx(SimpleNamespace(title="T", meta={}), [], style.DEFAULT, secs,
+                                           datetime.date(2026, 1, 1))
+            return Docx(io.BytesIO(data)).tables[-1].cell(0, 0)
+
+        cell = render(self._nested_cell())
+        self.assertEqual([x.tag.split("}")[1] for x in cell._tc], ["tcPr", "p", "tbl", "p"])
+        self.assertEqual([p.text for p in cell.paragraphs], ["앞 옛공사", "뒤"])
+        inner = cell.tables[0]
+        self.assertEqual((len(inner.rows), len(inner.columns), inner.cell(1, 1).text), (2, 2, "90"))
+        starts = dict(self._nested_cell(), t=self._nested_cell()["t"].split("\n", 1)[1])   # 칸이 표로 시작
+        starts["tb"][0]["at"] = 0
+        self.assertEqual([x.tag.split("}")[1] for x in render(starts)._tc], ["tcPr", "tbl", "p"])
+        broken = dict(self._nested_cell(), t="전혀 다른 글")
+        self.assertEqual((render(broken).tables, render(broken).text), ([], "전혀 다른 글"))
 
     def test_hwpx_header_rows(self):
         """tc@header="1" + tbl@repeatHeader="1" → 'hd'(위에서부터 머리글 행 수). 반복을 끈 표는 없음"""
