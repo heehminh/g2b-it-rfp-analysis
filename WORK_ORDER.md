@@ -221,3 +221,7 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 - 보안 프로그램이 python-docx 의 `site-packages/docx/templates/default.docx` 를 지운 적이 있다(2026-12-10, `.venv`·시스템 Python 둘 다).
   `docx_export._blank_template` 이 저장소의 백업 `pipeline/rfp_template/default_docx.bak`(python-docx 1.2.0 사본, 확장자만 바꿈)으로
   되살리고, 쓸 수 없으면 백업을 바로 연다. python-docx 버전을 올리면 백업도 새 `default.docx` 로 바꿀 것.
+- 같은 때 보안 프로그램이 프로젝트 안의 `.csv`·`.docx` 도 지웠다. 사람이 관리하는 입력 CSV(`03_RFP수집/RFP_수집목록.csv`,
+  `99_참고자료/IT용어사전.csv`)는 `keepcopy.guard` 가 읽을 때마다 같은 폴더에 `<이름>.bak` 사본을 맞추고, 지워졌으면 되살린다.
+  `RFP_수집목록.csv` 는 2026-12-10 DB 에서 다시 만듦(`타기관/` 12건, 열은 `import_rfps` 설명대로). 결과 CSV(동향 키워드 등)는 명령으로 다시 만든다.
+  새로 사람이 관리하는 파일을 추가하면 읽는 곳에서 `keepcopy.guard(path)` 를 부를 것.

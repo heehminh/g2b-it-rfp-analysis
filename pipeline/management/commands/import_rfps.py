@@ -16,7 +16,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from pipeline import store
+from pipeline import keepcopy, store
 from pipeline.models import Document, Notice, Project, Requirement, Run, Source
 from pipeline.sources import g2b, korail
 
@@ -40,7 +40,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **o):
         index = Path(o["index"])
-        if not index.exists():
+        if not keepcopy.guard(index):   # 사본(RFP_수집목록.csv.bak)과 맞춤, 지워졌으면 되살림
             raise CommandError(f"목록 파일이 없습니다: {index}")
         rows = list(csv.DictReader(open(index, encoding="utf-8-sig")))
         rows.sort(key=lambda r: str(store.to_date(r["일자"]) or ""))  # 이른 공고부터 → 원공고가 기준 문서

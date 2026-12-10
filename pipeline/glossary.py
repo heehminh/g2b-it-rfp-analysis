@@ -41,8 +41,9 @@ def load_terms(base_dir=None):
     """BUILTIN + 사용자 CSV → [(용어, [별칭], 분류)]"""
     terms = {t: (list(a), c) for t, a, c in BUILTIN}
     from django.conf import settings
+    from .keepcopy import guard
     path = Path(base_dir or settings.BASE_DIR) / CSV_PATH
-    if path.exists():
+    if guard(path):   # 사본(IT용어사전.csv.bak)과 맞춤, 지워졌으면 되살림
         with open(path, encoding="utf-8-sig", newline="") as f:
             for row in csv.reader(f):
                 if not row or not row[0].strip() or row[0].lstrip().startswith("#"):
