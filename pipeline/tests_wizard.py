@@ -1183,7 +1183,7 @@ class RebuildLayoutTests(TestCase):
 
     def test_rebuild_missing_only(self):
         out = self.run_cmd()
-        self.assertIn("HWP·HWPX 4건: 갱신 1 · 파일에서 1 · 있음 1 · 원본 없음 1", out)
+        self.assertIn("HWP·HWPX·PDF 5건: 갱신 1 · 파일에서 1 · 있음 1 · 원본 없음 2", out)   # e.pdf 도 원본 없음
         self.has_orig.refresh_from_db()
         self.assertIn("[[표]]", self.has_orig.layout)
         self.assertEqual((self.tmp / "텍스트" / "a.layout").read_text(encoding="utf-8"), self.has_orig.layout)
@@ -1191,7 +1191,7 @@ class RebuildLayoutTests(TestCase):
         self.assertEqual(self.old.layout, "옛 표 모양")
         self.gone_file.refresh_from_db()
         self.assertEqual(self.gone_file.layout, "파일의 표 모양")
-        self.assertIn("HWP·HWPX 4건: 있음 3 · 원본 없음 1", self.run_cmd())   # 두 번째는 할 일 없음
+        self.assertIn("HWP·HWPX·PDF 5건: 있음 3 · 원본 없음 2", self.run_cmd())   # 두 번째는 할 일 없음
 
     def test_force_and_dry_run(self):
         out = self.run_cmd("--force", "--dry-run")
@@ -1212,3 +1212,137 @@ class RebuildLayoutTests(TestCase):
         call_command("extract_text", str(self.tmp / "원본"), str(self.tmp / "out"), stdout=StringIO())
         self.assertTrue((self.tmp / "out" / "a.txt").exists())
         self.assertIn("[[표]]", (self.tmp / "out" / "a.layout").read_text(encoding="utf-8"))
+
+
+def make_pdf(pages: list[list[str]]) -> bytes:
+    """시험용 아주 작은 PDF (A4, Helvetica). pages = 쪽마다 그리기 명령 목록.
+    ('line', x0, y0, x1, y1) 선 / ('text', x, y, 글) 글자. 좌표는 PDF 식(왼쪽 아래가 0)"""
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    kids = []
+    for cmds in pages:
+        ops = []
+        for c in cmds:
+            if c[0] == "line":
+                ops.append(f"0.5 w {c[1]} {c[2]} m {c[3]} {c[4]} l S")
+            else:
+                ops.append(f"BT /F1 10 Tf {c[1]} {c[2]} Td ({c[3]}) Tj ET")
+        stream = "\n".join(ops)
+        objs.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {len(objs)} 0 R "
+                    "/Resources << /Font << /F1 3 0 R >> >> >>")
+        kids.append(len(objs))
+    objs[1] = f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] /Count {len(kids)} >>"
+    out, offs = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += "".join(f"{o:010d} 00000 n \n" for o in offs).encode()
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return out
+
+
+def open_table(top: float, rows: list[tuple[str, str]], x0=100, mid=200, x1=500, h=20) -> list[tuple]:
+    """바깥 왼쪽·오른쪽 선이 없는 표 (가로줄 + 가운데 세로선 하나). top = 맨 윗선 y"""
+    cmds = [("line", x0, top - h * i, x1, top - h * i) for i in range(len(rows) + 1)]
+    cmds.append(("line", mid, top, mid, top - h * len(rows)))
+    for i, (a, b) in enumerate(rows):
+        y = top - h * i - 14
+        cmds += [("text", x0 + 5, y, a), ("text", mid + 5, y, b)]
+    return cmds
+
+
+class PdfLayoutTests(SimpleTestCase):
+    """PDF → 표 모양 글 (docs/pdf_layout.py). 실제 PDF(공공기관 문서)는 저장소에 넣지 않아 작은 PDF 를 만들어 씀"""
+
+    def layout(self, pages) -> list[str]:
+        import tempfile
+        from pathlib import Path
+        from .docs.extract import layout_file
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "a.pdf"
+            f.write_bytes(make_pdf(pages))
+            return layout_file(f).splitlines()
+
+    def cells(self, line) -> list[tuple]:
+        from .docs import layout
+        t = layout.decode(line)
+        return [(c["r"], c["c"], c["rs"], c["cs"], c["t"]) for c in sorted(t["cells"], key=lambda c: (c["r"], c["c"]))]
+
+    def test_grid_merges(self):
+        from .docs.pdf_layout import grid
+        boxes = [(0, 0, 100, 10), (100, 0, 300, 10),              # 1행: 칸 2개
+                 (0, 10, 100, 30), (100, 10, 200, 20), (200, 10, 300, 20),   # 왼쪽 칸이 2행에 걸침
+                 (100, 20, 300, 30)]                               # 3행 오른쪽: 2열에 걸침
+        nr, nc, cells, xs, ys = grid(boxes)
+        self.assertEqual((nr, nc, xs, ys), (3, 3, [0, 100, 200, 300], [0, 10, 20, 30]))
+        got = {(c["r"], c["c"], c["rs"], c["cs"]) for c in cells}
+        self.assertEqual(got, {(0, 0, 1, 1), (0, 1, 1, 2), (1, 0, 2, 1), (1, 1, 1, 1), (1, 2, 1, 1), (2, 1, 1, 2)})
+
+    def test_open_table_order_footer_bold(self):
+        """바깥 세로선 없는 표도 첫 열·끝 열까지 칸으로, 표 앞뒤 글은 제자리, 쪽 번호는 빠짐,
+        굵게 하려고 조금씩 비켜 여러 번 찍은 글자는 하나만"""
+        page = ([("text", 100, 780, "Before table")]
+                + open_table(700, [("Name", "Value"), ("A", "1"), ("B", "2")])
+                + [("text", 100, 600, "After table"), ("text", 290, 30, "- 1 -")]
+                # 입체 제목: 그림자를 0.12pt 씩 12번 비켜 찍고 마지막에 본 글자를 처음 자리에 (실제 한글 PDF.
+                # pdfplumber dedupe_chars 로는 'BBoolldd' 가 남음)
+                + [("text", round(100 + 0.12 * i, 2), round(580 - 0.12 * i, 2), "Bold") for i in range(12)]
+                + [("text", 100, 580, "Bold")])
+        lines = self.layout([page])
+        self.assertEqual(lines[0], "Before table")
+        self.assertTrue(lines[1].startswith("[[표]]"))
+        self.assertEqual(self.cells(lines[1]), [(0, 0, 1, 1, "Name"), (0, 1, 1, 1, "Value"), (1, 0, 1, 1, "A"),
+                                                (1, 1, 1, 1, "1"), (2, 0, 1, 1, "B"), (2, 1, 1, 1, "2")])
+        self.assertEqual(lines[2:], ["After table", "Bold"])
+
+    def test_dedupe_shadow_chain(self):
+        """입체 제목(실제 문서 42 의 좌표): 0.12pt 씩 비켜 찍은 그림자 12개 + 본 글자 → 하나. 떨어진 같은 글자는 남김"""
+        from .docs.pdf_layout import _dedupe
+
+        class Page:
+            def __init__(self, chars):
+                self.chars = chars
+
+            def filter(self, keep):
+                return Page([c for c in self.chars if keep(c)])
+
+        chain = [{"text": "제", "size": 16.0, "x0": 105.0 + 0.12 * i, "top": 585.17 + 0.12 * i} for i in range(12)]
+        chars = chain + [{"text": "제", "size": 16.0, "x0": 105.0, "top": 585.17},
+                         {"text": "제", "size": 16.0, "x0": 140.0, "top": 585.17}]   # 같은 줄의 다른 '제'
+        self.assertEqual([c["x0"] for c in _dedupe(Page(chars)).chars], [105.0, 140.0])
+
+    def test_table_in_cell(self):
+        """칸 안의 표: 글이 한 번만, 칸 글은 표 위 글 + 안쪽 표 줄 + 표 아래 글, 'tb' 로 안쪽 표 모양"""
+        from .docs import layout
+        outer = [("line", 100, 700, 500, 700), ("line", 100, 580, 500, 580),
+                 ("line", 100, 700, 100, 580), ("line", 500, 700, 500, 580), ("line", 200, 700, 200, 580),
+                 ("text", 105, 686, "Left")]
+        inner = [("line", 220, 670, 480, 670), ("line", 220, 650, 480, 650), ("line", 220, 630, 480, 630),
+                 ("line", 220, 670, 220, 630), ("line", 480, 670, 480, 630), ("line", 350, 670, 350, 630),
+                 ("text", 225, 656, "a"), ("text", 355, 656, "b"), ("text", 225, 636, "c"), ("text", 355, 636, "d")]
+        lines = self.layout([outer + inner + [("text", 210, 686, "Intro"), ("text", 210, 595, "Outro")]])
+        tables = [x for x in lines if x.startswith("[[표]]")]
+        self.assertEqual(len(tables), 1)
+        cell = next(c for c in layout.decode(tables[0])["cells"] if c["c"] == 1)
+        self.assertEqual(cell["t"], "Intro\na │ b\nc │ d\nOutro")
+        (e,) = layout.inner_tables(cell)
+        self.assertEqual((e["at"], e["tbl"]["nr"], e["tbl"]["nc"]), (1, 2, 2))
+
+    def test_join_across_pages(self):
+        """앞 쪽 아래까지 온 표와 다음 쪽 위의 같은 열 표: 첫 행이 다르면 이어진 표로 하나, 같으면 따로
+        (요구사항 표가 쪽마다 하나씩이면 첫 행이 같음 → 이으면 둘째 표의 첫 행이 머리글로 빠짐)"""
+        first = open_table(140, [("Name", "Value"), ("A", "1")])
+        go_on = open_table(800, [("B", "2"), ("C", "3")])
+        again = open_table(800, [("Name", "Value"), ("D", "4")])
+        joined = [x for x in self.layout([first, go_on]) if x.startswith("[[표]]")]
+        self.assertEqual(len(joined), 1)
+        self.assertEqual([c[4] for c in self.cells(joined[0])], ["Name", "Value", "A", "1", "B", "2", "C", "3"])
+        apart = [x for x in self.layout([first, again]) if x.startswith("[[표]]")]
+        self.assertEqual(len(apart), 2)
+        self.assertEqual(self.cells(apart[1])[0][4], "Name")
+
+    def test_no_table_keeps_text(self):
+        """표가 없어도 글 줄을 돌려줌 (빈 글이면 마법사가 단계마다 다시 만듦)"""
+        self.assertEqual(self.layout([[("text", 100, 700, "Only text")]]), ["Only text"])

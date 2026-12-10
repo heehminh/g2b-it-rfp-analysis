@@ -1,6 +1,7 @@
 Django>=6.1,<6.2
 olefile>=0.47
 pypdf>=5.0
+pdfplumber==0.11.11   # PDF 표 모양 (docs/pdf_layout.py). 칸 찾기가 버전마다 조금씩 달라 고정
 openpyxl>=3.1
 numpy>=2.0
 python-docx>=1.1

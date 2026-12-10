@@ -1,5 +1,5 @@
 """
-등록된 HWP·HWPX 문서의 표 모양 글(Document.layout, 텍스트/<이름>.layout) 다시 만들기
+등록된 HWP·HWPX·PDF 문서의 표 모양 글(Document.layout, 텍스트/<이름>.layout) 다시 만들기
 
     python manage.py rebuild_layouts             # 표 모양 글이 없는 문서만 (원본이 남은 것)
     python manage.py rebuild_layouts --force     # 이미 있는 것도 원본에서 다시 (서식 추가 전에 만든 것 갱신)
@@ -19,7 +19,7 @@ ORDER = ("갱신", "파일에서", "같음", "있음", "실패", "원본 없음"
 
 
 class Command(BaseCommand):
-    help = "등록된 HWP·HWPX 문서의 표 모양 글을 원본에서 다시 만듦"
+    help = "등록된 HWP·HWPX·PDF 문서의 표 모양 글을 원본에서 다시 만듦"
 
     def add_arguments(self, parser):
         parser.add_argument("--force", action="store_true", help="이미 있는 표 모양 글도 다시 만듦")
@@ -40,4 +40,4 @@ class Command(BaseCommand):
                 self.stdout.write(f"  {r}: [{d.id}] {d.file_name}")
         summary = " · ".join(f"{k} {counts[k]}" for k in ORDER if counts[k])
         self.stdout.write(self.style.SUCCESS(
-            f"{'(저장 안 함) ' if o['dry_run'] else ''}HWP·HWPX {sum(counts.values())}건: {summary or '없음'}"))
+            f"{'(저장 안 함) ' if o['dry_run'] else ''}HWP·HWPX·PDF {sum(counts.values())}건: {summary or '없음'}"))

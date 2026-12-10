@@ -588,12 +588,15 @@ def _ancestors(root, target) -> list:
 
 
 def layout_file(path: Path) -> str:
-    """표 모양을 살린 글. HWP·HWPX 만 (PDF 는 표 구조가 없어 빈 글)"""
+    """표 모양을 살린 글. HWP·HWPX·PDF (PDF 는 선으로 표를 찾음 → pdf_layout)"""
     ext = path.suffix.lower()
-    if ext not in (".hwp", ".hwpx"):
+    if ext not in (".hwp", ".hwpx", ".pdf"):
         return ""
     with open(path, "rb") as f:
         magic = f.read(4)
+    if magic == b"%PDF":
+        from .pdf_layout import pdf_layout
+        return pdf_layout(path)
     if magic[:2] == b"PK":
         return hwpx_layout(path)
     if magic == bytes([0xD0, 0xCF, 0x11, 0xE0]):

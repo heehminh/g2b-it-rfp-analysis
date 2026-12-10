@@ -1,0 +1,300 @@
+"""PDF → 표 모양을 살린 글 (layout.py 형식: 보통 줄 + '[[표]]' 줄). pdfplumber 로 쪽의 선을 읽어 표 칸을 찾음.
+
+- 표 찾기 (find_tables): pdfplumber 는 네 변이 다 선으로 닫힌 칸만 칸으로 봄. 공공기관 문서(한글 → Hancom PDF)는
+  표 바깥 왼쪽·오른쪽 선이 없는 것이 많아(열린 표) 첫 열·끝 열이 빠지거나 표가 조각남 →
+  1차로 찾은 표(와 세로선 없이 양 끝이 같은 가로줄 3개 이상)를 그 표에 닿는 그은 선(가로줄·세로선) 끝까지 넓히고,
+  넓힌 테두리에 세로선(과 선이 없는 위·아래에 가로줄)을 더해 2차로 다시 찾음.
+  칸이 하나뿐인 상자는 pdfplumber 가 표로 보지 않음 → 그 글은 보통 줄 (쪽 테두리 상자가 쪽 전체를 한 칸으로 삼키지 않음).
+- 칸 → 행·열 (grid): 칸 경계 x·y 를 모아 행·열을 정하고 칸마다 몇 행·열을 덮는지(병합)를 셈.
+- 칸 안의 표 (_tables, _nest): 따로 찾은 표든 바깥 표 선에 이어진 칸들이든 그 칸의 'tb' 로 (HWPX 와 같은 형식).
+- 같은 글자를 비켜 여러 번 찍은 굵은·입체 글씨는 하나로 (_dedupe).
+- 표 밖 글: 칸 안 글자를 뺀 나머지를 줄로. 쪽 위·아래 띠에서 여러 쪽에 똑같이 되풀이되는 줄(머리말·꼬리말)과 쪽 번호는 뺌.
+- 쪽을 넘는 표: 앞 쪽 마지막이 표이고 다음 쪽 처음이 같은 열 경계의 표이면 한 표로 이음.
+  첫 행이 같으면 잇지 않음(_continues).
+- 서식: 지금은 구조와 글만 (칸 배경·굵기 등은 넣지 않음 → Word 기본 모양).
+- 확인(2026-12-10, 실제 공공기관 PDF 14건, 저장소에 넣지 않음): 쪽 글자 중 빠진 것 0.09% 이하, 두 번 나온 것 0.06% 이하.
+  보통 쪽당 0.2~0.3초. 그림을 선 조각 수만 개로 그린 쪽은 pdfminer 가 읽는 데만 2~8초 (WORK_ORDER '다음 최우선').
+검색·요구사항 분석용 글(Document.text)은 지금처럼 pypdf 로 따로 만듦 (extract.pdf_to_text).
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from pathlib import Path
+
+from . import layout
+
+SNAP = 2.0            # 같은 경계로 볼 거리 (pt)
+BAND = 0.08           # 쪽 위·아래 이 비율 안의 줄 = 머리말·꼬리말 후보
+MAX_PAGES = 400
+MAX_CELLS = 20000     # docx_export.MAX_TABLE_CELLS 와 같게 (잘못 읽은 거대한 표 막기)
+
+
+def _edge(x: float, top: float, bottom: float) -> dict:
+    return {"x0": x, "x1": x, "top": top, "bottom": bottom, "width": 0, "height": bottom - top,
+            "orientation": "v", "object_type": "line", "doctop": top}
+
+
+def _hedge(y: float, x0: float, x1: float) -> dict:
+    return {"x0": x0, "x1": x1, "top": y, "bottom": y, "width": x1 - x0, "height": 0,
+            "orientation": "h", "object_type": "line", "doctop": y}
+
+
+def find_tables(page) -> list:
+    """쪽의 표 (pdfplumber Table). 바깥 세로선이 없는 열린 표도 (모듈 설명)"""
+    first = page.find_tables()
+    # 넓힐 때는 그은 선만 씀: 칠하기만 한 상자(칸 배경·표지 제목 그림자)의 가장자리를 따라가면 옆 그림자까지 표가 됨
+    drawn = [e for e in page.edges if e.get("stroke", True)]
+    H = [e for e in drawn if e["orientation"] == "h" and e["width"] > 20]
+    V = [e for e in drawn if e["orientation"] == "v" and e["height"] > 5]
+    boxes = [list(t.bbox) for t in first]
+
+    def used(line):
+        return any(b[1] - 2 <= line["top"] <= b[3] + 2 and line["x0"] < b[2] and line["x1"] > b[0] for b in boxes)
+
+    groups: dict = {}   # 세로선 없이 가로줄만 있는 표: 양 끝이 같은 긴 가로줄 3개 이상
+    for line in H:
+        if line["width"] > 150 and not used(line):
+            groups.setdefault((round(line["x0"] / 4), round(line["x1"] / 4)), []).append(line)
+    for lines in groups.values():
+        tops = sorted({round(line["top"]) for line in lines})
+        if len(tops) >= 3:
+            boxes.append([min(line["x0"] for line in lines), tops[0], max(line["x1"] for line in lines), tops[-1]])
+    if not boxes:
+        return []
+    extra, extra_h = [], []
+    for b in boxes:   # 표에 닿는 가로줄·세로선 끝까지 넓힘
+        for _ in range(10):
+            before = list(b)
+            for line in H:
+                if b[1] - 2 <= line["top"] <= b[3] + 2 and line["x0"] <= b[2] + 3 and line["x1"] >= b[0] - 3:
+                    b[0], b[2] = min(b[0], line["x0"]), max(b[2], line["x1"])
+            for line in V:
+                if b[0] - 2 <= line["x0"] <= b[2] + 2 and line["top"] <= b[3] + 3 and line["bottom"] >= b[1] - 3:
+                    b[1], b[3] = min(b[1], line["top"]), max(b[3], line["bottom"])
+            if b == before:
+                break
+        extra += [_edge(b[0], b[1], b[3]), _edge(b[2], b[1], b[3])]
+        # 위·아래에 선이 없으면 닫음: 다음 쪽으로 이어지는 표는 마지막 행 아래 선이 없어 그 행이 칸이 되지 않음.
+        # 선이 있으면 더하지 않음 (그림자 상자에 더하면 상자와 그림자 사이가 칸으로 잘림)
+        for y in (b[1], b[3]):
+            if not any(abs(line["top"] - y) <= 2 and line["x0"] <= b[0] + 3 and line["x1"] >= b[2] - 3 for line in H):
+                extra_h.append(_hedge(y, b[0], b[2]))
+    return page.find_tables({"explicit_vertical_lines": extra, "explicit_horizontal_lines": extra_h})
+
+
+def _dedupe(page):
+    """같은 글자를 조금씩 비켜 여러 번 찍은 것(한글 PDF 의 굵은 글씨·입체 글씨)을 하나만 남긴 쪽.
+    pdfplumber dedupe_chars 는 바로 앞 글자와만 견줘서, 0.12pt 씩 12번 비켜 찍은 입체 제목('Ⅲ 제안서 관련사항')은
+    '제제안안서서'로 남음 → 처음 남긴 글자와 견줌"""
+    kept: dict = {}
+    drop = set()
+    for c in page.chars:
+        key = (c["text"], round(c["size"], 1))
+        bucket = round(c["top"] / 4)
+        if any(abs(c["x0"] - x) <= 1.6 and abs(c["top"] - y) <= 1.6
+               for b in (bucket - 1, bucket, bucket + 1) for x, y in kept.get(key + (b,), ())):
+            drop.add(id(c))
+        else:
+            kept.setdefault(key + (bucket,), []).append((c["x0"], c["top"]))
+    return page.filter(lambda o: id(o) not in drop) if drop else page
+
+
+def _cluster(values: list[float]) -> list[float]:
+    out: list[float] = []
+    for v in sorted(values):
+        if not out or v - out[-1] > SNAP:
+            out.append(v)
+    return out
+
+
+def grid(bboxes: list[tuple]) -> tuple[int, int, list[dict], list[float], list[float]]:
+    """칸 bbox (x0, top, x1, bottom) 목록 → (행 수, 열 수, 칸 [{r, c, rs, cs, i(입력 순서)}], 열 경계 x, 행 경계 y)"""
+    xs = _cluster([b[0] for b in bboxes] + [b[2] for b in bboxes])
+    ys = _cluster([b[1] for b in bboxes] + [b[3] for b in bboxes])
+
+    def at(arr, v):
+        return min(range(len(arr)), key=lambda i: abs(arr[i] - v))
+
+    cells, taken = [], set()
+    for i, b in enumerate(bboxes):
+        r0, r1, c0, c1 = at(ys, b[1]), at(ys, b[3]), at(xs, b[0]), at(xs, b[2])
+        if r1 <= r0 or c1 <= c0 or (r0, c0) in taken:
+            continue   # 너무 얇은 칸(겹선 사이) · 같은 자리 칸
+        taken.add((r0, c0))
+        cells.append({"r": r0, "c": c0, "rs": r1 - r0, "cs": c1 - c0, "i": i})
+    return max(len(ys) - 1, 0), max(len(xs) - 1, 0), cells, xs, ys
+
+
+def _tables(t) -> list[dict]:
+    """pdfplumber Table → [{'nr','nc','cells','xs','ys','bbox','top','bottom'}] (칸 글, 칸 'bb' = 칸 bbox 는 잠시).
+    선이 바깥 표와 이어진 칸 안의 표는 pdfplumber 가 큰 칸과 그 안의 작은 칸을 함께 돌려줌(글이 두 번) →
+    큰 칸 안의 칸들은 따로 표로 떼어 냄 (_nest 가 그 칸의 안쪽 표로 넣음)"""
+    boxes = []
+    for row, words in zip(t.rows, t.extract()):
+        for b, text in zip(row.cells, words):
+            if b is not None:
+                boxes.append((tuple(b), _clean(text or "")))
+    inner = {i for i, (b, _) in enumerate(boxes)
+             if any(j != i and _inside(b, o, 1) and not _inside(o, b, 1) for j, (o, _) in enumerate(boxes))}
+    groups = [[x for i, x in enumerate(boxes) if i not in inner]]
+    for i, (b, _) in enumerate(boxes):   # 칸을 품은 큰 칸마다 그 안의 칸들
+        if i not in inner:
+            sub = [x for j, x in enumerate(boxes) if j in inner and _inside(x[0], b, 1)]
+            if sub:
+                groups.append(sub)
+    out = []
+    for group in groups:
+        nr, nc, cells, xs, ys = grid([b for b, _ in group])
+        if not cells or nr * nc > MAX_CELLS:
+            continue
+        for c in cells:
+            c["bb"], c["t"] = group[c.pop("i")]
+        box = (xs[0], ys[0], xs[-1], ys[-1])
+        out.append({"nr": nr, "nc": nc, "cells": cells, "xs": xs, "ys": ys, "bbox": box, "top": box[1], "bottom": box[3]})
+    return out
+
+
+def _inside(inner, outer, tol: float = 2.0) -> bool:
+    return (inner[0] >= outer[0] - tol and inner[1] >= outer[1] - tol
+            and inner[2] <= outer[2] + tol and inner[3] <= outer[3] + tol)
+
+
+def _center(o) -> tuple[float, float]:
+    return (o["x0"] + o["x1"]) / 2, (o["top"] + o["bottom"]) / 2
+
+
+def _nest(tables: list[dict], chars: list[dict]) -> list[dict]:
+    """칸 안의 표: pdfplumber 는 바깥 표와 따로 돌려주고 바깥 칸 글에도 안쪽 표 글이 들어 있어 글이 두 번 나옴 →
+    안쪽 표를 그 칸의 'tb'(layout.inner_tables) 로 옮기고, 칸 글은 표 위 글 + inner_text + 표 아래 글로 다시 만듦
+    (HWPX 와 같은 방식). 반환: 맨 바깥 표들"""
+    from pdfplumber.utils import extract_text
+
+    area = lambda t: (t["bbox"][2] - t["bbox"][0]) * (t["bbox"][3] - t["bbox"][1])
+    order = sorted(tables, key=area)
+    kids: dict[int, list[dict]] = {}
+    top_level = []
+    for i, t in enumerate(order):
+        parent = next((p for p in order[i + 1:] if _inside(t["bbox"], p["bbox"])), None)
+        if parent is None:
+            top_level.append(t)
+        else:
+            kids.setdefault(id(parent), []).append(t)
+    for t in order:   # 작은 표부터 (안쪽 표 안의 표가 먼저 정리됨)
+        for c in t["cells"]:
+            mine = sorted((k for k in kids.get(id(t), []) if _inside(k["bbox"], c["bb"])), key=lambda k: k["top"])
+            if not mine:
+                continue
+            own = [ch for ch in chars if _inside((ch["x0"], ch["top"], ch["x1"], ch["bottom"]), c["bb"], 1)
+                   and not any(_inside((ch["x0"], ch["top"], ch["x1"], ch["bottom"]), k["bbox"], 1) for k in mine)]
+            parts, tb, start = [], [], float("-inf")
+            for k in mine:
+                parts.append(_clean(extract_text([ch for ch in own if start <= _center(ch)[1] < k["top"]])))
+                sub = layout.decode(_encode(k))
+                at = sum(len(p.split("\n")) for p in parts if p)
+                parts.append(layout.inner_text(sub["cells"]))
+                if parts[-1]:
+                    tb.append({"at": at, "tbl": sub})
+                start = k["bottom"]
+            parts.append(_clean(extract_text([ch for ch in own if _center(ch)[1] >= start])))
+            c["t"] = "\n".join(p for p in parts if p)
+            if tb:
+                c["tb"] = tb
+    return sorted(top_level, key=lambda t: t["top"])
+
+
+def _clean(s: str) -> str:
+    return "\n".join(" ".join(line.split()) for line in s.split("\n")).strip()
+
+
+PAGE_NO = re.compile(r"^[-–—(]?\s*(\d{1,4}|[ivxlcIVXLCⅰ-ⅹⅠ-Ⅹ]{1,6})\s*[-–—)]?$|^\d{1,4}\s*/\s*\d{1,4}$")
+
+
+def _rows(table: dict) -> list[list[str]]:
+    """행마다 [칸 글] (행 시작 칸만, 병합으로 덮인 자리는 빠짐) — 머리글 반복 비교용"""
+    rows: list[list] = [[] for _ in range(table["nr"])]
+    for c in sorted(table["cells"], key=lambda c: (c["r"], c["c"])):
+        rows[c["r"]].append((c["c"], c["cs"], c["rs"], c["t"]))
+    return rows
+
+
+def _same_cols(a: dict, b: dict) -> bool:
+    return len(a["xs"]) == len(b["xs"]) and all(abs(x - y) <= SNAP * 1.5 for x, y in zip(a["xs"], b["xs"]))
+
+
+def _continues(a: dict, b: dict) -> bool:
+    """b(다음 쪽 첫 표)가 a(앞 쪽 마지막 표)의 이어짐인가: a 가 쪽 아래까지, b 가 쪽 위부터, 열 경계가 같고,
+    b 첫 행이 a 첫 행과 다름. 첫 행이 같으면 '머리글 반복'인지 같은 모양의 다른 표(요구사항 표가 쪽마다 하나씩)인지
+    가릴 수 없어 잇지 않음 → 이으면 둘째 표의 첫 행을 머리글로 잘못 빼게 됨 (실제 PDF 에서 25행이 빠졌음)"""
+    rows_a, rows_b = _rows(a), _rows(b)
+    return (a["bottom"] > a["ph"] * (1 - 2 * BAND) and b["top"] < b["ph"] * 2 * BAND and _same_cols(a, b)
+            and bool(rows_a) and bool(rows_b) and rows_a[0] != rows_b[0])
+
+
+def _join(a: dict, b: dict) -> None:
+    """b(다음 쪽에 이어진 표)를 a 아래에 붙임"""
+    for c in b["cells"]:
+        a["cells"].append({**c, "r": c["r"] + a["nr"]})
+    a["ys"] = a["ys"] + [y - b["ys"][0] + a["ys"][-1] for y in b["ys"][1:]]
+    a["nr"] += b["nr"]
+
+
+def _encode(t: dict) -> str:
+    xs, ys = t["xs"], t["ys"]
+    widths = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
+    heights = [ys[i + 1] - ys[i] for i in range(len(ys) - 1)] if len(ys) - 1 == t["nr"] else None
+    nr, nc, cells = layout.grid([{k: v for k, v in c.items() if k != "bb"} for c in t["cells"]], t["nr"], t["nc"])
+    return layout.encode(nr, nc, cells, widths, heights)
+
+
+def pdf_layout(path: Path) -> str:
+    """PDF → 표 모양 글. 표가 없어도 글 줄은 돌려줌: 빈 글이면 store.layout_text 가 부를 때마다 다시 만들어
+    (큰 PDF 는 수십 초) 마법사 단계마다 느려짐. 글자가 없는 PDF(스캔 그림)만 빈 글"""
+    import pdfplumber
+
+    pages = []   # 쪽마다 [(top, 'line'|'table', 값)]
+    with pdfplumber.open(str(path)) as pdf:
+        if len(pdf.pages) > MAX_PAGES:
+            return ""
+        for page in pdf.pages:
+            page = _dedupe(page)
+            tables = _nest([x for t in find_tables(page) for x in _tables(t)], page.chars)
+            for t in tables:
+                t["ph"] = page.height
+            # 칸 안 글자만 표 글. 표 테두리 안이어도 칸을 못 찾은 곳(열 선이 없는 아래쪽 등)의 글은 보통 줄로 남김
+            cells = [(t["bbox"], [c["bb"] for c in t["cells"]]) for t in tables]
+
+            def outside(obj, cells=cells):
+                if obj.get("object_type") != "char":
+                    return True
+                cx, cy = _center(obj)
+                return not any(b[0] - 1 <= cx <= b[2] + 1 and b[1] - 1 <= cy <= b[3] + 1
+                               and any(r[0] - 1 <= cx <= r[2] + 1 and r[1] - 1 <= cy <= r[3] + 1 for r in rs)
+                               for b, rs in cells)
+
+            items = [(line["top"], "line", _clean(line["text"]), line["bottom"])
+                     for line in page.filter(outside).extract_text_lines(return_chars=False)]
+            items += [(t["top"], "table", t, t["bottom"]) for t in tables]
+            items = [x for x in items if x[1] == "table" or x[2]]
+            items.sort(key=lambda x: x[0])
+            pages.append((page.height, items))
+    # 머리말·꼬리말: 위·아래 띠 안의 줄 중 쪽 번호이거나 글이 똑같이 여러 쪽에 되풀이되는 것.
+    # 숫자를 묶어 세지 않음: 서식 쪽 맨 위 '【서식 3】' 같은 진짜 글이 머리말로 빠짐
+    seen = Counter()
+    for height, items in pages:
+        seen.update({x[2] for x in items if x[1] == "line" and _in_band(x, height)})
+    repeat = max(3, len(pages) // 4)
+    out_items: list = []
+    for height, items in pages:
+        kept = [x for x in items if not (x[1] == "line" and _in_band(x, height)
+                                         and (PAGE_NO.match(x[2]) or seen[x[2]] >= repeat))]
+        if kept and kept[0][1] == "table" and out_items and out_items[-1][1] == "table" \
+                and _continues(out_items[-1][2], kept[0][2]):
+            _join(out_items[-1][2], kept[0][2])
+            kept = kept[1:]
+        out_items += kept
+    return "\n".join(_encode(x[2]) if x[1] == "table" else x[2] for x in out_items)
+
+
+def _in_band(item, height: float) -> bool:
+    return item[0] < height * BAND or item[3] > height * (1 - BAND)

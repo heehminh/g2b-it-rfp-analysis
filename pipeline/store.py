@@ -365,8 +365,8 @@ def rebuild_layout(d: Document, force: bool = False, dry_run: bool = False) -> s
     """문서 1건의 표 모양 글을 다시 만듦 → 결과 이름
     갱신: 원본에서 새로 만들어 저장(.layout 파일도) / 같음: 새로 만든 것이 저장된 것과 같음 /
     있음: 이미 있어 건너뜀(force 아님) / 파일에서: 원본은 없고 .layout 파일만 있어 DB 에 넣음 /
-    실패: 원본은 있으나 만들지 못함 / 원본 없음 / 대상 아님(HWP·HWPX 아님)"""
-    if Path(d.file_name).suffix.lower() not in (".hwp", ".hwpx"):
+    실패: 원본은 있으나 만들지 못함 / 원본 없음 / 대상 아님(HWP·HWPX·PDF 아님)"""
+    if Path(d.file_name).suffix.lower() not in (".hwp", ".hwpx", ".pdf"):
         return "대상 아님"
     if d.layout and not force:
         return "있음"
