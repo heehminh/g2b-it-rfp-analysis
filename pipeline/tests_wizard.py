@@ -102,7 +102,7 @@ class WizardTests(StaffMixin, TestCase):
         self.assertEqual((d.biz_type, d.meta["org"], d.meta["period"]), ("고도화", "우리공사", "8개월"))
         self.assertEqual(d.meta["goal"], "모바일 결재\n업무 통합")   # 입력 그대로
         self.assertIsNone(d.template)
-        self.assertEqual([x["kind"] for x in d.sections][:3], ["overview", "requirements", "common"])
+        self.assertEqual([x["kind"] for x in d.sections][:5], ["overview", "common", "common", "common", "requirements"])
         items = list(d.items.all())
         self.assertEqual(len(items), len(picks))
         self.assertEqual(len({i.req_id for i in items}), len(items))
@@ -476,22 +476,47 @@ class TemplateWizardTests(WizardTests):
 
 
 class StandardTemplateTests(SimpleTestCase):
-    def test_standard_has_common_chapters_without_source_org(self):
+    def test_standard_is_main_template_without_source_org(self):
+        """표준 양식 = 기본 양식(main.json, 2026-12-10 ERP 통합운영 컨설팅 제안요청서에서 만듦)"""
         secs = rfpdoc.standard()
-        self.assertEqual([s["kind"] for s in secs][:2], ["overview", "requirements"])
-        self.assertEqual({s["title"] for s in secs if s["kind"] == "common"},
-                         {"보안 준수사항", "입찰 및 제안서 작성 안내", "제안서 작성 요령",
-                          "제안서 평가 및 사업자 선정 방식", "제안서 작성관련 양식"})
-        body = "\n".join(s["body"] for s in secs)
-        for w in ("인터넷진흥원", "KISA", "진흥원", "데이터 금고", "061-"):
-            self.assertNotIn(w, body)
-        self.assertIn("{발주기관}", body)
+        self.assertEqual([(s["title"], s["kind"]) for s in secs],
+                         [("사업 개요", "overview"), ("주요 현황", "common"), ("제안요청 내용", "common"),
+                          ("추진체계 및 일정", "common"), ("상세 요구사항", "requirements"), ("제안서 작성", "common"),
+                          ("안내사항 및 제안서 평가", "common"), ("보안 준수사항", "common"), ("기타 사항", "common"),
+                          ("붙임 및 별지서식", "common")])
+        body = "\n".join(s.get("body", "") for s in secs)
+        from pipeline.rfp_template.build.main_template import leftovers
+        from .docs import layout
+        flat = "\n".join(layout.flat(x) for x in body.split("\n"))
+        self.assertEqual(leftovers(flat), {})
+        import hashlib
+        from unittest import mock
+        with mock.patch("pipeline.rfp_template.build.main_template.PERSON_SHA256",
+                        {hashlib.sha256("홍길동".encode()).hexdigest()}):
+            self.assertEqual(len(leftovers("담당 홍길동차장 02-123-4567 a.b@x.kr")), 3)   # 이름·전화·메일
+        for key in ("{발주기관}", "{사업명}", "{사업기간}", "{사업예산}", "{계약방식}", "{담당부서}", "{담당자}", "{연락처}"):
+            self.assertIn(key, body)
+        self.assertIn("[작성 필요:", secs[1]["body"])             # 주요 현황은 작성 안내만
+        self.assertIn("[확인 필요] 3) 하도급 제한 사항", body)    # 사업마다 다른 조항
+
+    def test_build_reproduces_main_json(self):
+        """원본(로컬 99_참고자료/기본양식_원본)이 있으면 만들기 결과가 저장소의 main.json 과 같아야 함"""
+        from django.conf import settings
+        from pipeline.management.commands.build_main_template import DEFAULT_SRC, build_from
+        src = settings.BASE_DIR / DEFAULT_SRC
+        if not src.exists():
+            self.skipTest(f"원본 없음: {src}")
+        text, left = build_from(src)
+        self.assertEqual({w: n for w, n in left.items() if n}, {})
+        self.assertEqual(text, rfpdoc.TEMPLATE_PATH.read_text(encoding="utf-8"))
 
     def test_fill_placeholders(self):
         from types import SimpleNamespace
         d = SimpleNamespace(title="새 사업", meta={"org": "우리공사", "manager_name": "홍길동"})
         got = rfpdoc.fill("{발주기관} {사업명} {담당자} {연락처}", d)
         self.assertEqual(got, "우리공사 새 사업 홍길동 [작성 필요: 연락처]")
+        d.meta.update(budget="1억 원", contract_method="협상에 의한 계약")
+        self.assertEqual(rfpdoc.fill("{사업예산} / {계약방식}", d), "1억 원 / 협상에 의한 계약")
 
     def test_build_reproduces_standard_json(self):
         """원본(로컬 99_참고자료/표준양식_원본)이 있으면 만들기 스크립트 결과가 저장소의 standard.json 과 같아야 함"""
@@ -503,7 +528,7 @@ class StandardTemplateTests(SimpleTestCase):
             self.skipTest(f"원본 없음: {src} (manage.py build_standard_template 로 내려받음)")
         data, left = template.build(xhtml_layout.convert(source.read_pages(src)))
         self.assertEqual({w: n for w, n in left.items() if n}, {})
-        self.assertEqual(template.dumps(data), rfpdoc.TEMPLATE_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(template.dumps(data), rfpdoc.STANDARD_2022_PATH.read_text(encoding="utf-8"))
 
     def test_viewer_empty_row_kept_in_table_not_in_lines(self):
         """글 없는 행도 표에는 남김: 빼면 그 행에 걸친 행 병합 칸이 아래 칸과 겹쳐 Word·LibreOffice 에서 아래 칸이 사라짐
@@ -862,7 +887,8 @@ class LayoutTests(SimpleTestCase):
         self.assertTrue(any(c["rs"] > 1 or c["cs"] > 1 for t in tables for c in t["cells"]))   # 병합 칸이 있음
         looks = [c for t in tables for c in t["cells"]]
         self.assertTrue(any(c.get("bg") for c in looks))                                         # 원본 칸 배경색
-        self.assertTrue(any(b and b[0] == "dotted" for c in looks for b in c.get("bd") or []))   # 원본 점선
+        self.assertTrue(any(b and b[0] in ("dotted", "dashed") for c in looks for b in c.get("bd") or []))   # 원본 점선
+        self.assertTrue(any(b and b[0] == "double" for c in looks for b in c.get("bd") or []))   # 원본 이중선
 
 
 class RebuildLayoutTests(TestCase):

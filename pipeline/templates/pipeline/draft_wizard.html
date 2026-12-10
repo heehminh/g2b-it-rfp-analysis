@@ -41,7 +41,7 @@
   {% if f2.non_field_errors %}<div class="warn">{{ f2.non_field_errors|join:" " }}</div>{% endif %}
   <fieldset class="wiz-choice"><legend>양식</legend>
     {% for r in f2.source %}<label class="wiz-opt">{{ r.tag }} {{ r.choice_label }}</label>{% endfor %}
-    <p class="muted">표준 양식: 공공기관 SW 용역 제안요청서의 공통 장(보안 준수사항, 입찰 및 제안서 작성 안내, 제안서 작성 요령, 평가 및 사업자 선정, 서식)에서 기관·사업 고유 내용을 지운 것. 사업 개요와 요구사항은 입력한 값으로 채웁니다.</p>
+    <p class="muted">표준 양식: 공공기관 정보화 컨설팅 용역 제안요청서(2026)에서 기관·사업 고유 내용을 지운 것. 사업 개요와 상세 요구사항은 입력한 값으로 채우고, 주요 현황·제안요청 내용·추진체계는 작성 안내만 넣습니다. 제안서 작성·평가·보안·기타·붙임은 공통 문구를 그대로 쓰고, 사업마다 다른 조항에는 '[확인 필요]'를 붙입니다.</p>
   </fieldset>
   <fieldset><legend>쓰던 제안요청서 올리기</legend>
     <input type="file" name="file" accept=".hwp,.hwpx,.pdf" aria-label="제안요청서 파일">

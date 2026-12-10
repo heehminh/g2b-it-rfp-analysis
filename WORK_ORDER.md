@@ -17,7 +17,7 @@
 - DB 구조를 바꾸기 전에는 `db.sqlite3` 를 `db.sqlite3.bak-YYYYMMDD-<이름>` 으로 복사해 둔다.
 - 테스트
   - 전체: `PYTHONIOENCODING=utf-8 .venv/Scripts/python manage.py test pipeline` (약 12분, 371개)
-  - 마법사·양식·표만: `... manage.py test pipeline.tests_wizard` (약 1~2분, 63개)
+  - 마법사·양식·표만: `... manage.py test pipeline.tests_wizard` (약 1~2분, 67개)
   - 셸에서 한글 코드를 돌릴 때는 stdin 대신 `manage.py shell -c "exec(open(r'경로', encoding='utf-8').read())"`.
 
 ---
@@ -49,7 +49,8 @@
 | `pipeline/store.py` | 문서 등록 시 `Document.layout` 저장, `layout_text(d)` (없고 원본이 있으면 그때 만듦) |
 | `pipeline/docx_export.py` | Word 만들기: `rfp_docx`(전체), `requirements_docx`, 표 그리기 `_table`·`_cell_look` |
 | `pipeline/pdf_export.py` | Word → PDF (LibreOffice 또는 MS Word COM, 없으면 안내) |
-| `pipeline/rfp_template/standard.json` | 기본(표준) 양식. 공개 RFP 1건에서 기관·사업 고유 내용을 지우고 공통 장만 남김. 표 40개 |
+| `pipeline/rfp_template/main.json` | 기본(표준) 양식(2026-12-10 부터). 정보화 컨설팅 RFP 1건에서 기관·사업 고유 내용을 지움. 10장, 표 53개. `manage.py build_main_template` 로 만듦 |
+| `pipeline/rfp_template/standard.json` | 옛 표준 양식(2022 기반). 지금은 쓰지 않고 `build_standard_template` 재현 확인용으로만 둠. 표 40개 |
 | `pipeline/tests_wizard.py` | 마법사·양식·표·서식 테스트 |
 | 마이그레이션 0015~0018 | `Draft.biz_type/meta/template/sections/old_names/name_skips`, `Document.layout` |
 
@@ -175,8 +176,9 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 ### P2-2. 장 나누기 정확도 — ✅ 완료 (2026-12-10)
 - 측정: `manage.py check_outlines [--list]` (등록 제안요청서 1,110건, 같은 내용 문서 제외. 저장 안 함).
   완전 = 장 3개 이상 + 개요·요구사항 장 있음, 일부 = 장 3개 이상인데 개요나 요구사항 장 없음, 실패 = 장 3개 미만(표준 양식으로 대신).
-  - 전: 완전 920 (82.9%) · 일부 171 · 실패 19 → 후: **완전 1,007 (90.7%)** · 일부 88 · 실패 15. 완전이던 문서가 나빠진 것 0건
-    (187 은 목차 줄이 장으로 잡혀 3장이던 것이 실제 2장이라 실패로 바뀜 → 표준 양식이 맞음).
+  - 전: 완전 920 (82.9%) · 일부 171 · 실패 19 → 후: **완전 1,005 (90.5%)** · 일부 90 · 실패 15. 완전이던 문서가 나빠진 것 0건
+    (187 은 목차 줄이 장으로 잡혀 3장이던 것이 실제 2장이라 실패로 바뀜 → 표준 양식이 맞음.
+    522·794 는 붙임의 '제N장'이 섞여 완전으로 잡히던 것이 5번 이후 일부로 바뀜 → 실제로 개요 장이 없음).
 - 원인별로 고친 것 (`rfpdoc.py`)
   1. **번호 없는 장 제목**(한글 문단 자동 번호는 추출 글에 번호가 안 나옴. '사업 개요' 다음 줄에 'Ⅰ'만 있기도 함):
      목차(표 칸 한 줄에 'Ⅰ. 사업 개요 1 가. … Ⅱ. …')에서 맨 윗단계 장 제목을 읽고 본문에서 제목만 있는 줄을 차례로 찾음
@@ -189,6 +191,8 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
      전에는 과업범위를 새로 쓰고 요구사항 장을 원문 유지해 옛 요구사항이 새 요구사항과 함께 두 번 나옴(초안 5에서 발견).
      등록 문서 34건의 요구사항 장이 바뀜(모두 '과업범위'·'세부 사업내용' → '요구사항'·'제안요청 내용').
      초안 5의 저장된 장 종류도 고침(백업 `db.sqlite3.bak-20261210-draft5reqs`).
+  5. **'제안요청 내용'과 '상세 요구사항'이 다 있음**: 요구사항 표가 있는 '상세 요구사항'을 새로 씀. 로마 숫자 장과 '제N장' 이
+     둘 다 3개 이상이면 한 체계만 써서 붙임의 계약 특수조건('제1장 총칙')이 장이 되지 않게 함.
 - 해 보고 뺀 것: 제목 뒤 ':' 설명 자르기('3. 사업 개요 및 범위 : 과업지시서 참고') → '1. 사업명 : …' 항목이 장으로 잡혀 완전하던
   문서 여럿이 나빠지고 사전공개 안내문도 장이 잡힘. '사업내용' 낱말 → 개요 안의 '주요 사업내용' 절 묶음이 장으로 잡힘(726·958).
 - 남은 실패 15건: 제안요청서가 아닌 문서 7(의견서·사전공개 안내문·짧은 설계서) · 장이 실제 2개 2(187·888) ·
@@ -203,6 +207,19 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 - 할 일: 못 찾은 문서를 모아 원인별로 분류(제목이 그림/글상자, 번호 체계가 특이함 등)하고 `_heads` 규칙 보강. 실제 문서로 회귀 테스트 추가.
 
 </details>
+
+### P2-4. 표준 양식을 2026 정보화 컨설팅 RFP 로 바꾸기 — ✅ 완료 (2026-12-10)
+- 사용자 요청: 직원이 받은 2026 정보화 컨설팅 제안요청서(HWPX, 10장)를 기본 양식으로. 옛 표준 양식(2022)은 고를 수 없게 함.
+- `manage.py build_main_template [--check]` → `rfp_template/main.json`(표 53개). 원본은 로컬 `99_참고자료/기본양식_원본/2제안요청서.hwpx.src`
+  (담당자 실명·연락처가 있어 저장소에 넣지 않음, SHA-256 은 `build/main_template.py` 의 `SOURCE_SHA256`).
+- 장: Ⅰ 사업 개요(overview) · Ⅱ 주요 현황·Ⅲ 제안요청 내용(장·절 제목만 두고 `[작성 필요: …]`, Ⅲ 사업개요는 `{사업명}`·`{사업기간}`·
+  `{사업예산}`·`{계약방식}`) · Ⅳ 추진체계 및 일정(착수보고 표·예시 안내만, 원 기관 조직도 뺌) · Ⅴ 상세 요구사항(requirements) ·
+  Ⅵ~Ⅹ 공통 문구. 기관명은 `{발주기관}`, 담당부서 블록은 `{담당부서}`·`{담당자}`·`{연락처}`, 원 사업 실적 조건·하도급·소기업 확인서·
+  평가 배점은 `[확인 필요]`. `LEFTOVERS`(기관·사람·주소·예산·시스템 이름) 0건이어야 저장.
+- `fill()` 에 `{사업예산}`(budget)·`{계약방식}`(contract_method) 추가. 원본 HWPX 를 문서 29·32·138 의 원본 폴더에 넣고 `rebuild_layouts`
+  (백업 `db.sqlite3.bak-20261210-mainlayout`).
+- 확인: 마법사로 만든 초안 Word → LibreOffice PDF 124쪽, Ⅲ 사업개요에 입력값이 들어감. 로컬 `05_산출물/확인_20261210/7_새표준양식(ERP컨설팅기반).*`.
+- 남은 일: Word·한글에서 눈으로 확인(P1-2 와 같이). 원본 서식(별지)의 법령 개정 여부 확인.
 
 ### P2-3. HWPX 검증 늘리기
 - 실제 HWPX 는 디스크에 1건뿐이라 그 1건과 테스트용 파일로만 확인했다. 새 HWPX 가 수집되면 칸 서식·병합·너비를 확인하고 이상하면 테스트로 남긴다.
@@ -221,7 +238,8 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 - python-docx 의 `table.cell()` 은 부를 때마다 표 전체를 다시 계산한다 → `_table` 은 칸을 한 번에 받아 둔다. 큰 양식에서 43초 → 2초.
 - Word 는 `w:tcPr` 안 요소 순서(tcW, gridSpan, vMerge, tcBorders, shd…)와 `w:tcBorders` 안 순서(top, left, bottom, right)가 틀리면 파일을 못 연다 → `_tcpr_put` 과 테스트 `test_docx_cell_look` 이 지킨다.
 - HWP 색(COLORREF)은 BGR 순서다(`_bgr`). 선 종류 0 = 선 없음, 1 = 실선, 8 = 이중선.
-- 표준 양식의 법령 개정일 같은 날짜는 그대로 두고, '작성일' 줄의 날짜만 `[작성 필요: 날짜]` 로 바꿨다.
+- 옛 표준 양식(standard.json)의 법령 개정일 같은 날짜는 그대로 두고, '작성일' 줄의 날짜만 `[작성 필요: 날짜]` 로 바꿨다.
+- 보안 프로그램이 `.hwpx` 도 지우므로 표준 양식 원본은 `.hwpx.src` 로 둔다(`build_main_template` 기본 경로).
 - 보안 프로그램이 python-docx 의 `site-packages/docx/templates/default.docx` 를 지운 적이 있다(2026-12-10, `.venv`·시스템 Python 둘 다).
   `docx_export._blank_template` 이 저장소의 백업 `pipeline/rfp_template/default_docx.bak`(python-docx 1.2.0 사본, 확장자만 바꿈)으로
   되살리고, 쓸 수 없으면 백업을 바로 연다. python-docx 버전을 올리면 백업도 새 `default.docx` 로 바꿀 것.

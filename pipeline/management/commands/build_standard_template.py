@@ -1,5 +1,6 @@
 """
-표준 양식(pipeline/rfp_template/standard.json) 다시 만들기
+옛 표준 양식(2022, pipeline/rfp_template/standard.json) 다시 만들기.
+마법사의 '표준 양식'은 2026-12-10 부터 main.json (build_main_template) 이고, 이 파일은 기록용으로 둔다.
 
     python manage.py build_standard_template            # 원본이 없으면 내려받고, 만들어 저장
     python manage.py build_standard_template --check    # 저장하지 않고 지금 파일과 같은지만 확인
@@ -28,7 +29,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **o):
         src = Path(o["src"]) if o["src"] else Path(settings.BASE_DIR) / DEFAULT_SRC
-        out = Path(o["out"]) if o["out"] else rfpdoc.TEMPLATE_PATH
+        out = Path(o["out"]) if o["out"] else rfpdoc.STANDARD_2022_PATH
 
         bad = source.check(src)
         if bad and not o["no_download"]:

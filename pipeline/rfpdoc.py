@@ -29,9 +29,11 @@ OVERVIEW_PARTS = [
 BASIC = [("title", "사업명"), ("period", "사업기간"), ("budget", "사업예산"), ("contract_method", "계약방식"),
          ("org", "발주기관")]
 
-# 표준 양식: 공공기관 SW 용역 제안요청서에서 기관·사업 고유 내용을 지운 공통 양식 (rfp_template/standard.json).
+# 표준 양식(기본 양식): 공공기관 정보화 컨설팅 용역 제안요청서(2026)에서 기관·사업 고유 내용을 지운 양식
+# (rfp_template/main.json, manage.py build_main_template). 옛 표준 양식(2022, standard.json)은 STANDARD_2022_PATH.
 # 개요·요구사항은 초안으로 채우고, 나머지 장(보안·입찰 안내·작성 요령·평가·서식)은 공통 문구에 자리표시({발주기관} 등)를 채움
-TEMPLATE_PATH = Path(__file__).parent / "rfp_template" / "standard.json"
+TEMPLATE_PATH = Path(__file__).parent / "rfp_template" / "main.json"
+STANDARD_2022_PATH = Path(__file__).parent / "rfp_template" / "standard.json"
 
 
 @lru_cache(maxsize=1)
@@ -377,6 +379,7 @@ def fill(text: str, draft) -> str:
     """공통 양식의 자리표시를 초안 값으로. 값이 없으면 '[작성 필요: …]'"""
     meta = draft.meta or {}
     values = {"{발주기관}": meta.get("org"), "{사업명}": draft.title, "{사업기간}": meta.get("period"),
+              "{사업예산}": meta.get("budget"), "{계약방식}": meta.get("contract_method"),
               "{담당부서}": meta.get("manager_dept"), "{담당자}": meta.get("manager_name"),
               "{연락처}": meta.get("manager_contact")}
     def one(t: str) -> str:
