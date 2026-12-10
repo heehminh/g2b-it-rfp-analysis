@@ -206,9 +206,19 @@ HWPX_ALIGN = {"CENTER": "c", "RIGHT": "r"}
 HWPX_VALIGN = {"CENTER": "c", "BOTTOM": "b"}
 
 
-def _size(hwpunit: int) -> dict:
-    """글자 크기(1/100 pt) → layout 'sz'. 이상한 값이면 빈 사전"""
-    return {"sz": hwpunit / 100} if 100 <= hwpunit <= 20000 else {}
+def _size(hwpunit: int, spacing_pct: int = 0) -> dict:
+    """글자 크기(1/100 pt)·자간(글자 크기의 %) → layout 'sz'·'ls'. 이상한 값은 빼고"""
+    if not 100 <= hwpunit <= 20000:
+        return {}
+    out = {"sz": hwpunit / 100}
+    if spacing_pct and -50 <= spacing_pct <= 50:
+        out["ls"] = round(hwpunit / 100 * spacing_pct / 100, 2)
+    return out
+
+
+def _pad(left, right, top, bottom) -> list[float]:
+    """칸 안 여백 HWPUNIT → pt [왼, 오른, 위, 아래]"""
+    return [v / 100 for v in (left, right, top, bottom)]
 
 
 def _look(sides: list, bg: str | None) -> dict:
@@ -255,8 +265,9 @@ def _hwp_styles(ole, compressed) -> tuple[list[dict], list[dict], list[dict]]:
             elif tag == TAG_CHAR_SHAPE and len(p) >= 56:
                 size, attr = struct.unpack_from("<iI", p, 42)
                 color = _bgr(struct.unpack_from("<I", p, 52)[0])
+                spacing = struct.unpack_from("<b", p, 21)[0]   # 언어별 자간 7개 중 한글
                 chars.append({**({"fg": color} if color != "000000" else {}), **({"b": 1} if attr & 2 else {}),
-                              **_size(size)})
+                              **_size(size, spacing)})
             elif tag == TAG_PARA_SHAPE and len(p) >= 4:
                 al = HWP_ALIGN.get((struct.unpack_from("<I", p, 0)[0] >> 2) & 7)
                 paras.append({"al": al} if al else {})
@@ -300,7 +311,8 @@ def hwp_layout(path: Path) -> str:
                 stack[-1]["cur"]["parts"].append(inner)
             elif t["cells"]:
                 nr, nc, cells = layout.grid(t["cells"], t["nr"], t["nc"])
-                lines.append(layout.encode(nr, nc, cells, layout.col_widths(cells, nc), layout.row_heights(cells, nr)))
+                lines.append(layout.encode(nr, nc, cells, layout.col_widths(cells, nc), layout.row_heights(cells, nr),
+                                           t.get("pd")))
 
         for tag, level, payload in records(data):
             while stack and level <= stack[-1]["lvl"]:
@@ -309,6 +321,8 @@ def hwp_layout(path: Path) -> str:
                 stack.append({"lvl": level, "nr": 0, "nc": 0, "cells": [], "cur": None})
             elif stack and level == stack[-1]["lvl"] + 1 and tag == TAG_TABLE and len(payload) >= 8:
                 stack[-1]["nr"], stack[-1]["nc"] = struct.unpack_from("<HH", payload, 4)
+                if len(payload) >= 18:   # 표 안쪽 여백 (칸 기본 여백) 왼·오른·위·아래
+                    stack[-1]["pd"] = _pad(*struct.unpack_from("<HHHH", payload, 10))
             elif stack and level == stack[-1]["lvl"] + 1 and tag == TAG_LIST_HEADER and len(payload) >= 20:
                 col, row, cs, rs, width, height = struct.unpack_from("<HHHHII", payload, 8)
                 # 칸 너비·높이: HWPUNIT(1/7200 인치) → pt
@@ -371,7 +385,10 @@ def hwpx_layout(path: Path) -> str:
                 out.append(text_of(ch, skip_tables))
         return "".join(out)
 
-    def table(tbl) -> tuple[int, int, list[dict]]:
+    def margin(el) -> list[float]:
+        return _pad(*(int(el.get(k, 0) or 0) for k in ("left", "right", "top", "bottom")))
+
+    def table(tbl) -> tuple:
         cells = []
         for tr in (x for x in tbl if _local(x.tag) == "tr"):
             for tc in (x for x in tr if _local(x.tag) == "tc"):
@@ -386,6 +403,7 @@ def hwpx_layout(path: Path) -> str:
                     if first is None and parts[-1].strip():
                         first = p   # 글이 있는 첫 문단 = 칸 가로 정렬
                 sub = next((x for x in tc if _local(x.tag) == "subList"), None)
+                own = next((x for x in tc if _local(x.tag) == "cellMargin"), None) if tc.get("hasMargin") == "1" else None
                 va = HWPX_VALIGN.get(sub.get("vertAlign")) if sub is not None else None
                 for inner in (x for x in tc.iter() if _local(x.tag) == "tbl"):
                     parts.append(layout.flat(layout.encode(*table(inner))))
@@ -400,9 +418,12 @@ def hwpx_layout(path: Path) -> str:
                               **fills.get(tc.get("borderFillIDRef"), {}),
                               **(chars.get(run.get("charPrIDRef"), {}) if run is not None else {}),
                               **(paras.get(first.get("paraPrIDRef"), {}) if first is not None else {}),
-                              **({"va": va} if va else {})})
+                              **({"va": va} if va else {}),
+                              **({"pd": margin(own)} if own is not None else {})})
         nr, nc, cells = layout.grid(cells, int(tbl.get("rowCnt", 0) or 0), int(tbl.get("colCnt", 0) or 0))
-        return nr, nc, cells, layout.col_widths(cells, nc), layout.row_heights(cells, nr)
+        inm = next((x for x in tbl if _local(x.tag) == "inMargin"), None)
+        return (nr, nc, cells, layout.col_widths(cells, nc), layout.row_heights(cells, nr),
+                margin(inm) if inm is not None else None)
 
     lines = []
     with zipfile.ZipFile(path) as z:
@@ -458,8 +479,11 @@ def _hwpx_styles(z) -> tuple[dict, dict, dict]:
             color = _hwpx_color(el.get("textColor"))
             bold = any(_local(x.tag) == "bold" for x in el)
             height = el.get("height") or ""
+            sp = next((x for x in el if _local(x.tag) == "spacing"), None)
+            pct = sp.get("hangul", "0") if sp is not None else "0"
             chars[el.get("id")] = {**({"fg": color} if color and color != "000000" else {}), **({"b": 1} if bold else {}),
-                                   **(_size(int(height)) if height.isdigit() else {})}
+                                   **(_size(int(height), int(pct) if re.fullmatch(r"-?\d+", pct) else 0)
+                                      if height.isdigit() else {})}
         elif name == "paraPr":
             align = next((x for x in el.iter() if _local(x.tag) == "align"), None)
             al = HWPX_ALIGN.get(align.get("horizontal")) if align is not None else None

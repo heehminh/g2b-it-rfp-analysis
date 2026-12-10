@@ -638,6 +638,59 @@ class LayoutTests(SimpleTestCase):
             self.assertEqual((tbl.rows[0].height, tbl.rows[0].height_rule), (Pt(40 * scale), WD_ROW_HEIGHT_RULE.AT_LEAST))
             self.assertIsNone(tbl.rows[1].height)
 
+    def test_hwpx_spacing_and_margins(self):
+        """charPr 자간(글자 크기의 %) → ls(pt), 표 inMargin → 표 pd, hasMargin=1 인 칸만 칸 pd"""
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from .docs import layout
+        from .docs.extract import _size, layout_file
+        self.assertEqual(_size(1200, -5), {"sz": 12.0, "ls": -0.6})
+        self.assertEqual(_size(1200, 0), {"sz": 12.0})
+        header = """<?xml version="1.0" encoding="UTF-8"?>
+<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"><hh:refList><hh:charProperties>
+ <hh:charPr id="5" height="1000"><hh:spacing hangul="-10" latin="0"/></hh:charPr></hh:charProperties></hh:refList></hh:head>"""
+        section = HWPX_SECTION.replace('<hp:tbl rowCnt="2" colCnt="2">',
+                                       '<hp:tbl rowCnt="2" colCnt="2"><hp:inMargin left="141" right="141" top="0" bottom="0"/>', 1)
+        section = section.replace('<hp:tc><hp:subList><hp:p><hp:run><hp:t>구분',
+                                  '<hp:tc hasMargin="1"><hp:subList><hp:p><hp:run charPrIDRef="5"><hp:t>구분', 1)
+        section = section.replace('<hp:cellAddr colAddr="0" rowAddr="0"/>',
+                                  '<hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellMargin left="510" right="510" top="141" bottom="141"/>', 1)
+        section = section.replace('<hp:tc><hp:subList><hp:p><hp:run><hp:t>첫 줄',
+                                  '<hp:tc hasMargin="0"><hp:subList><hp:p><hp:run><hp:t>첫 줄', 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "a.hwpx"
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("Contents/header.xml", header)
+                z.writestr("Contents/section0.xml", section)
+            t = layout.decode(layout_file(f).splitlines()[2])
+        self.assertEqual(t["pd"], [1.41, 1.41, 0.0, 0.0])
+        head = next(c for c in t["cells"] if c["t"] == "구분")
+        self.assertEqual((head["ls"], head["pd"]), (-1.0, [5.1, 5.1, 1.41, 1.41]))
+        plain = next(c for c in t["cells"] if c["t"].startswith("첫 줄"))
+        self.assertFalse({"ls", "pd"} & set(plain))
+
+    def test_docx_spacing_and_margins(self):
+        """ls → w:spacing(1/20pt, rPr 안 sz 앞), 표 pd → w:tblCellMar(tblPr 안 tblLook 앞), 칸 pd → w:tcMar"""
+        import re
+        import zipfile
+        from docx import Document as Docx
+        from . import docx_export
+        from .docs import layout
+        cells = [{"r": 0, "c": 0, "t": "좁게", "ls": -1.2, "fg": "FF0000", "pd": [5.1, 5.1, 1.41, 1.41]}, {"r": 0, "c": 1, "t": "보통"}]
+        doc = Docx()
+        docx_export._table(doc, layout.decode(layout.encode(1, 2, cells, [100, 200], None, [1.41, 1.41, 0, 0])))
+        buf = io.BytesIO()
+        doc.save(buf)
+        x = zipfile.ZipFile(buf).read("word/document.xml").decode()
+        self.assertRegex(x, r'<w:color w:val="FF0000"/><w:spacing w:val="-24"/>.*?<w:sz ')
+        self.assertEqual(x.count("<w:spacing w:val="), 1)   # 자간 없는 칸은 기본 (문단 간격 w:spacing 은 w:after 등)
+        mar = re.search(r"<w:tblCellMar>(.*?)</w:tblCellMar>", x).group(1)
+        self.assertEqual(re.findall(r'<w:(\w+) w:w="(\d+)"', mar), [("top", "0"), ("left", "28"), ("bottom", "0"), ("right", "28")])
+        self.assertRegex(x, r"</w:tblCellMar><w:tblLook ")
+        self.assertRegex(x, r'<w:tcMar><w:top w:w="28" w:type="dxa"/><w:left w:w="102" w:type="dxa"/>')
+        Docx(io.BytesIO(buf.getvalue()))   # 다시 열림
+
     def test_hwp_colors(self):
         from .docs.extract import _bgr, _look
         self.assertEqual(_bgr(0x00EFCDC0), "C0CDEF")   # COLORREF 는 BGR 순서

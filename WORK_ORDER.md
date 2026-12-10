@@ -144,7 +144,7 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 
 </details>
 
-### P2-1. 표 서식 더 살리기 — 🟡 정렬·글자 크기·행 높이 완료, 나머지 남음 (2026-12-10)
+### P2-1. 표 서식 더 살리기 — 🟡 정렬·글자 크기·행 높이·자간·칸 여백 완료, 부분 서식·표 안의 표 남음 (2026-12-10)
 - 결과: 칸 키 `al`(가로 c·r)·`va`(세로 c·b)·`sz`(글자 pt), 표 키 `h`(행 최소 높이 pt, 모르는 행 0) 추가.
   원본에 있을 때만 넣고 왼쪽·양쪽·위 정렬은 Word 기본이라 넣지 않음. 출처: HWP 문단 모양(PARA_SHAPE bit 2~4)·칸 리스트 헤더
   속성 bit 21~22·CHAR_SHAPE 크기·칸 높이, HWPX `paraPr/align`·`subList@vertAlign`·`charPr@height`·`cellSz@height`,
@@ -152,7 +152,13 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 - `standard.json` 다시 만듦, 등록 문서 11건 `rebuild_layouts --force` (백업 `db.sqlite3.bak-20261210-layoutstyle`).
 - 확인: LibreOffice 로 초안 3종 다시 비교 — 칸 3,221개 가로 정렬까지 모두 같음, PDF 로 세로 정렬·행 높이·글자 크기 눈으로 확인.
   원본 크기를 따라 쪽 수가 늘어남(표준 44→52쪽, HWP 14→17, HWPX 14→18).
-- 남은 것: 칸 안 여백, 칸 안에서 부분마다 다른 색·굵기, 표 안의 표, 자간(원본은 좁은 자간이라 좁은 칸에서 글이 한 줄 더 넘어감).
+- 추가(같은 날): 칸 키 `ls`(자간 pt), 표 키 `pd`(칸 안 여백 [왼, 오른, 위, 아래] pt), 칸 키 `pd`(그 칸만 다른 여백).
+  HWP: CHAR_SHAPE 한글 자간(%, 오프셋 21)·표 레코드 안쪽 여백(오프셋 10). 칸 LIST_HEADER 의 여백은 언제 쓰는지 표시를 확인 못 해 쓰지 않음.
+  HWPX: `charPr/spacing@hangul`·`tbl/inMargin`, `tc@hasMargin="1"` 인 칸만 `cellMargin`. 표준 양식: `span letter-spacing`
+  (td 여백은 일부 칸에만 있어 넣지 않음). Word: `w:rPr/w:spacing`, `w:tblCellMar`, `w:tcMar` (요소 순서 테스트).
+  원본 칸 여백(좌우 1.41pt)이 Word 기본(5.4pt)보다 좁고 자간도 좁아서, 좁은 칸에서 글이 넘어가던 것이 원본처럼 한 줄에 들어감.
+  `standard.json`·등록 문서 11건 다시 만듦 (백업 `db.sqlite3.bak-20261210-spacing`), LibreOffice 칸 비교 모두 같음.
+- 남은 것: 칸 안에서 부분마다 다른 색·굵기, 표 안의 표 (둘 다 칸 글 형식을 바꿔야 함 → 옛 이름 바꾸기·자리표시 채우기도 같이).
   원본에 크기가 없는 칸(뷰어 기본값)은 9pt.
 
 <details><summary>원래 지시</summary>

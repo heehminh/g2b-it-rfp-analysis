@@ -1,15 +1,17 @@
 """표 모양을 살린 글 (양식 문서를 Word 로 다시 만들 때 씀).
 
 글은 보통 줄 그대로이고, 표 하나는 한 줄로 '[[표]]' + JSON:
-  {"nr": 행 수, "nc": 열 수, "w": [열 너비(pt)…], "h": [행 높이(pt)…],
+  {"nr": 행 수, "nc": 열 수, "w": [열 너비(pt)…], "h": [행 높이(pt)…], "pd": [왼, 오른, 위, 아래 칸 안 여백(pt)],
    "cells": [{"r": 행, "c": 열, "rs": 행 병합, "cs": 열 병합, "t": 글(줄바꿈 포함)}]}
 'w'(열 너비)는 원본 칸 너비에서 구함. 없으면 Word 가 알아서 정함.
 'h'(행 높이)는 원본 칸 높이에서 구한 최소 높이. 모르는 행은 0 (Word 가 글에 맞춤). 아는 행이 없으면 키 없음.
-칸 모양(원본에 있을 때만, 없으면 Word 기본: 표 선·검은 글·왼쪽 위 정렬·9pt):
+표 'pd'(칸 안 여백)는 원본에 있을 때만 (없으면 Word 기본: 좌우 5.4pt, 위아래 0).
+칸 모양(원본에 있을 때만, 없으면 Word 기본: 표 선·검은 글·왼쪽 위 정렬·9pt·기본 자간):
   "bg": 배경 'RRGGBB', "fg": 글자 색 'RRGGBB', "b": 1 = 굵게, "sz": 글자 크기 pt,
+  "ls": 자간 pt(음수 = 좁게), "pd": 이 칸만 다른 안 여백 [왼, 오른, 위, 아래] pt,
   "al": 가로 정렬 "c"(가운데)·"r"(오른쪽), "va": 세로 정렬 "c"(가운데)·"b"(아래),
   "bd": [왼, 위, 오른, 아래] 각 [Word 선 이름(single·dotted·dashed·double…), 굵기 pt, 'RRGGBB'] 또는 null(선 없음)
-글자 색·굵기·크기·가로 정렬은 칸에서 글이 있는 첫 문단·첫 글자 기준 (칸 안에서 부분마다 다른 모양은 살리지 않음).
+글자 색·굵기·크기·자간·가로 정렬은 칸에서 글이 있는 첫 문단·첫 글자 기준 (칸 안에서 부분마다 다른 모양은 살리지 않음).
 표 안의 표는 바깥 칸의 글로 풀어 넣음 (Word 에서 칸 안에 표를 다시 만들지 않음).
 
 검색·요구사항 분석에 쓰는 기존 글(Document.text, 표 = '│' 한 줄)과 따로 저장한다 (Document.layout).
@@ -23,18 +25,20 @@ TEMP_KEYS = ("w", "hh")   # 칸마다 원본 너비·높이 (열 너비·행 높
 
 
 def encode(nr: int, nc: int, cells: list[dict], widths: list[float] | None = None,
-           heights: list[float] | None = None) -> str:
+           heights: list[float] | None = None, pad: list[float] | None = None) -> str:
     t = {"nr": nr, "nc": nc, "cells": [{k: v for k, v in c.items() if k not in TEMP_KEYS} for c in cells]}
     if widths and len(widths) == nc and all(w > 0 for w in widths):
         t["w"] = [round(w, 1) for w in widths]
     if heights and len(heights) == nr and any(h > 0 for h in heights):
         t["h"] = [round(max(h, 0), 1) for h in heights]
+    if pad and len(pad) == 4 and all(0 <= x <= 200 for x in pad):
+        t["pd"] = [round(x, 2) for x in pad]
     return PREFIX + json.dumps(t, ensure_ascii=False, separators=(",", ":"))
 
 
 def encode_table(t: dict) -> str:
     """decode 한 표(글만 바꾼 것 등)를 다시 한 줄로"""
-    return encode(t["nr"], t["nc"], t["cells"], t.get("w"), t.get("h"))
+    return encode(t["nr"], t["nc"], t["cells"], t.get("w"), t.get("h"), t.get("pd"))
 
 
 def row_heights(cells: list[dict], nr: int) -> list[float] | None:

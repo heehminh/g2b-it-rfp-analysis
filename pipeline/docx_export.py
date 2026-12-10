@@ -225,6 +225,40 @@ MIN_CELL_PT = 7        # 표를 쪽에 맞춰 줄여도 이보다 작게는 안 
 MAX_ROW_PT = 600       # 행 최소 높이 상한 (값이 어긋난 문서 대비)
 
 
+def _margins(tag: str, pad) -> object | None:
+    """[왼, 오른, 위, 아래] pt → Word 여백 요소(w:tblCellMar·w:tcMar). 값이 이상하면 None"""
+    if not (isinstance(pad, list) and len(pad) == 4):
+        return None
+    try:
+        left, right, top, bottom = (max(0.0, min(200.0, float(x))) for x in pad)
+    except (TypeError, ValueError):
+        return None
+    el = OxmlElement(tag)
+    for side, v in (("top", top), ("left", left), ("bottom", bottom), ("right", right)):   # 스키마 순서
+        e = OxmlElement(f"w:{side}")
+        e.set(qn("w:w"), str(round(v * 20)))   # 1/20 pt
+        e.set(qn("w:type"), "dxa")
+        el.append(e)
+    return el
+
+
+def _spacing(run, pt: float):
+    """자간(pt, 음수 = 좁게) → w:rPr/w:spacing (1/20 pt). rPr 안 순서를 지키려고 뒤에 올 요소 앞에 넣음"""
+    rpr = run._r.get_or_add_rPr()
+    old = rpr.find(qn("w:spacing"))
+    if old is not None:
+        rpr.remove(old)
+    e = OxmlElement("w:spacing")
+    e.set(qn("w:val"), str(round(pt * 20)))
+    rpr.insert_element_before(e, *RPR_AFTER_SPACING)
+
+
+# w:rPr 안에서 w:spacing 뒤에 와야 하는 요소들 (스키마 순서)
+RPR_AFTER_SPACING = ("w:w", "w:kern", "w:position", "w:sz", "w:szCs", "w:highlight", "w:u", "w:effect", "w:bdr",
+                     "w:shd", "w:fitText", "w:vertAlign", "w:rtl", "w:cs", "w:em", "w:lang", "w:eastAsianLayout",
+                     "w:specVanish", "w:oMath")
+
+
 def _cell_size(sz, scale: float) -> float:
     """칸 글자 크기: 원본 크기('sz')를 표 줄인 비율만큼 줄이고 0.5pt 단위로. 모르면 9pt"""
     try:
@@ -261,6 +295,13 @@ def _table(doc, t: dict):
             table.columns[i].width = width
             for row in grid_cells:
                 row[i].width = width
+    mar = _margins("w:tblCellMar", t.get("pd"))
+    if mar is not None:   # 표 전체 칸 안 여백 (원본 표 안쪽 여백)
+        tblpr = table._tbl.tblPr
+        old = tblpr.find(qn("w:tblCellMar"))
+        if old is not None:
+            tblpr.remove(old)
+        tblpr.insert_element_before(mar, "w:tblLook", "w:tblCaption", "w:tblDescription", "w:tblPrChange")
     heights = t.get("h")
     if heights and len(heights) == nr:
         # 원본 행 높이를 최소 높이로 (글이 더 많으면 Word 가 늘림). 표를 줄였으면 같은 비율로
@@ -285,6 +326,13 @@ def _table(doc, t: dict):
         _cell_look([grid_cells[r][c0]._tc for r in range(r0, r0 + c["rs"])], c)
         if c.get("va") in VALIGNS:
             cell.vertical_alignment = VALIGNS[c["va"]]
+        own = _margins("w:tcMar", c.get("pd"))
+        if own is not None:
+            _tcpr_put(cell._tc.get_or_add_tcPr(), own)
+        try:
+            ls = float(c.get("ls") or 0) * scale
+        except (TypeError, ValueError):
+            ls = 0
         color = _rgb(c.get("fg"))
         size = _cell_size(c.get("sz"), scale)
         align = ALIGNS.get(c.get("al"))
@@ -299,6 +347,8 @@ def _table(doc, t: dict):
             _font(run, size=size, bold=True if c.get("b") else None)
             if color:
                 run.font.color.rgb = color
+            if ls and -20 <= ls <= 20:
+                _spacing(run, ls)
     doc.add_paragraph()
 
 

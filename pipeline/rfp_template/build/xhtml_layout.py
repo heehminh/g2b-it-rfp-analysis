@@ -2,7 +2,7 @@
 
 표는 행마다 '│ … │' 한 줄로 줄 목록에 들어가고(tid 로 어느 표인지 표시), 표 모양은 tables[tid] 에 따로 둔다.
 칸 서식은 td/p/span 스타일에서: bg 배경, bd 선 [왼, 위, 오른, 아래], va 세로 정렬,
-fg 글자 색·b 굵게·sz 글자 크기(칸의 첫 글자 기준), al 가로 정렬(글이 있는 첫 문단 기준). 행 높이는 tr 스타일에서.
+fg 글자 색·b 굵게·sz 글자 크기·ls 자간(칸의 첫 글자 기준), al 가로 정렬(글이 있는 첫 문단 기준). 행 높이는 tr 스타일에서.
 """
 import re
 from html.parser import HTMLParser
@@ -110,7 +110,7 @@ class _Page(HTMLParser):
                     for j in range(cell["cs"]):
                         occ.add((r + i, c + j))
                 cells.append({"r": r, "c": c, "rs": cell["rs"], "cs": cell["cs"], "w": cell["w"], "t": self.ctext(cell),
-                              **{k: cell[k] for k in ("bg", "bd", "fg", "b", "sz", "al", "va") if k in cell}})
+                              **{k: cell[k] for k in ("bg", "bd", "fg", "b", "sz", "ls", "al", "va") if k in cell}})
                 c += cell["cs"]
                 nc = max(nc, c)
         nr = max([r + 1 for r, _ in occ] or [0])
@@ -137,6 +137,9 @@ class _Page(HTMLParser):
             m = re.search(r"font-size:\s*([\d.]+)pt", st) or re.search(r"font-size:\s*([\d.]+)pt", self.pstyle)
             if m and 1 <= float(m.group(1)) <= 200:
                 self.cell["sz"] = float(m.group(1))
+            m = re.search(r"letter-spacing:\s*(-?[\d.]+)pt", st)
+            if m and float(m.group(1)) and abs(float(m.group(1))) <= 20:
+                self.cell["ls"] = float(m.group(1))
             m = re.search(r"text-align:\s*(\w+)", self.pstyle)
             if m and m.group(1) in ALIGN:
                 self.cell["al"] = ALIGN[m.group(1)]
