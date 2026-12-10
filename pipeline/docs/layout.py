@@ -6,6 +6,7 @@
 'w'(열 너비)는 원본 칸 너비에서 구함. 없으면 Word 가 알아서 정함.
 'h'(행 높이)는 원본 칸 높이에서 구한 최소 높이. 모르는 행은 0 (Word 가 글에 맞춤). 아는 행이 없으면 키 없음.
 표 'pd'(칸 안 여백)는 원본에 있을 때만 (없으면 Word 기본: 좌우 5.4pt, 위아래 0).
+표 'hd'(머리글 행 수): 위에서부터 이 수만큼의 행을 쪽이 넘어갈 때마다 다시 보여 줌 (원본이 머리글 행 반복일 때만, 1 이상 nr 미만).
 칸 모양(원본에 있을 때만, 없으면 Word 기본: 표 선·검은 글·왼쪽 위 정렬·9pt·기본 자간):
   "bg": 배경 'RRGGBB', "fg": 글자 색 'RRGGBB', "b": 1 = 굵게, "sz": 글자 크기 pt,
   "ls": 자간 pt(음수 = 좁게), "pd": 이 칸만 다른 안 여백 [왼, 오른, 위, 아래] pt,
@@ -25,7 +26,7 @@ TEMP_KEYS = ("w", "hh")   # 칸마다 원본 너비·높이 (열 너비·행 높
 
 
 def encode(nr: int, nc: int, cells: list[dict], widths: list[float] | None = None,
-           heights: list[float] | None = None, pad: list[float] | None = None) -> str:
+           heights: list[float] | None = None, pad: list[float] | None = None, head: int = 0) -> str:
     t = {"nr": nr, "nc": nc, "cells": [{k: v for k, v in c.items() if k not in TEMP_KEYS} for c in cells]}
     if widths and len(widths) == nc and all(w > 0 for w in widths):
         t["w"] = [round(w, 1) for w in widths]
@@ -33,12 +34,29 @@ def encode(nr: int, nc: int, cells: list[dict], widths: list[float] | None = Non
         t["h"] = [round(max(h, 0), 1) for h in heights]
     if pad and len(pad) == 4 and all(0 <= x <= 200 for x in pad):
         t["pd"] = [round(x, 2) for x in pad]
+    if isinstance(head, int) and 0 < head < nr:
+        t["hd"] = head
     return PREFIX + json.dumps(t, ensure_ascii=False, separators=(",", ":"))
 
 
 def encode_table(t: dict) -> str:
     """decode 한 표(글만 바꾼 것 등)를 다시 한 줄로"""
-    return encode(t["nr"], t["nc"], t["cells"], t.get("w"), t.get("h"), t.get("pd"))
+    return encode(t["nr"], t["nc"], t["cells"], t.get("w"), t.get("h"), t.get("pd"), t.get("hd") or 0)
+
+
+def head_rows(cells: list[dict], rows: set[int]) -> int:
+    """머리글로 표시된 행(rows) → 위에서부터 이어진 머리글 행 수. 머리글 행에서 시작해 그 아래 행까지 병합된 칸이 있으면
+    그 칸 위까지만 (Word 는 머리글 행과 본문 행에 걸친 병합을 머리글로 반복하지 못함)"""
+    n = 0
+    while n in rows:
+        n += 1
+    changed = True
+    while changed and n:
+        changed = False
+        for c in cells:
+            if c["r"] < n < c["r"] + c.get("rs", 1):
+                n, changed = c["r"], True
+    return n
 
 
 def row_heights(cells: list[dict], nr: int) -> list[float] | None:

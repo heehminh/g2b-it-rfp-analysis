@@ -388,7 +388,7 @@ def hwpx_layout(path: Path) -> str:
         return _pad(*(int(el.get(k, 0) or 0) for k in ("left", "right", "top", "bottom")))
 
     def table(tbl) -> tuple:
-        cells = []
+        cells, heads = [], set()
         for tr in (x for x in tbl if _local(x.tag) == "tr"):
             for tc in (x for x in tr if _local(x.tag) == "tc"):
                 addr = next((x for x in tc if _local(x.tag) == "cellAddr"), None)
@@ -410,6 +410,9 @@ def hwpx_layout(path: Path) -> str:
                 sub = next((x for x in tc if _local(x.tag) == "subList"), None)
                 own = next((x for x in tc if _local(x.tag) == "cellMargin"), None) if tc.get("hasMargin") == "1" else None
                 va = HWPX_VALIGN.get(sub.get("vertAlign")) if sub is not None else None
+                if tc.get("header") == "1":   # 머리글 칸 (표가 '머리글 행 반복'일 때 쪽마다 다시 나옴)
+                    heads.update(range(int(addr.get("rowAddr", 0)),
+                                       int(addr.get("rowAddr", 0)) + (int(span.get("rowSpan", 1)) if span is not None else 1)))
                 cells.append({"r": int(addr.get("rowAddr", 0)), "c": int(addr.get("colAddr", 0)),
                               "rs": int(span.get("rowSpan", 1)) if span is not None else 1,
                               "cs": int(span.get("colSpan", 1)) if span is not None else 1,
@@ -424,7 +427,8 @@ def hwpx_layout(path: Path) -> str:
         nr, nc, cells = layout.grid(cells, int(tbl.get("rowCnt", 0) or 0), int(tbl.get("colCnt", 0) or 0))
         inm = next((x for x in tbl if _local(x.tag) == "inMargin"), None)
         return (nr, nc, cells, layout.col_widths(cells, nc), layout.row_heights(cells, nr),
-                margin(inm) if inm is not None else None)
+                margin(inm) if inm is not None else None,
+                layout.head_rows(cells, heads) if tbl.get("repeatHeader") == "1" else 0)
 
     lines = []
     with zipfile.ZipFile(path) as z:

@@ -244,8 +244,16 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
   백업 `db.sqlite3.bak-20261210-hwpxnested`. 저장된 초안(1·2·3·5)에는 중복 없음.
 - 확인: 기본 양식으로 Word 를 만들고 LibreOffice PDF 로 바꿔 봄(69쪽). 표지 칸은 문단 4개이고 PDF 에 한 번만 나옴. 이의신청서 열 너비, 일정표 캡션 확인.
 - 테스트(모두 고치기 전에는 실패): `test_col_widths_fewest_unknown_first`, `test_hwpx_nested_table_once`, `test_hwpx_caption_kept`.
+- 추가(같은 날): **머리글 행 반복**. HWPX `tbl@repeatHeader="1"` 이고 `tc@header="1"` 인 행이 맨 위부터 이어지면 표 키 `hd`(행 수)
+  (`layout.head_rows`). 머리글 행에서 아래로 걸친 병합 칸이 있으면 그 위까지만 씀(Word 는 걸친 병합을 반복하지 못함). 모든 행이 머리글이면 넣지 않음.
+  Word: 그 행들의 `w:trPr` 에 `w:tblHeader` 를 `w:trHeight` 뒤에 넣음.
+  3종에서 머리글로 표시된 표 23개 모두 `hd` 가 붙음(1행 19개, 2행 4개). 머리글은 '작성목차 │ 작성방법', '평가구분 │ 평가부문 …' 같은 열 제목.
+  기본 양식에는 9개가 들어감. LibreOffice PDF 로 확인: 제안서 작성목차 표가 넘어간 11~13쪽과 평가표 18쪽이 머리글 행으로 시작함.
+  `main.json` 다시 만듦(`hd` 9개 말고는 같음), 문서 29·32·138 `rebuild_layouts --force`(백업 `db.sqlite3.bak-20261210-headerrows`).
+  원본이 없는 문서는 다시 만들 수 없어 반복하지 않음. HWP 는 디스크에 원본이 없어 확인할 수 없어 하지 않음.
+  XHTML 옛 표준 양식도 하지 않음.
+  테스트 `test_hwpx_header_rows`, `test_docx_header_rows_repeat`.
 - 남은 것(잘못 나오는 것은 아니고 더 살릴 수 있는 것)
-  - `tc@header="1"` + `tbl@repeatHeader="1"`: 쪽이 넘어갈 때 머리글 행 반복. 3종에서 표 23개. Word `w:tblHeader` 로 옮길 수 있음.
   - `tbl/cellzoneList`: 칸 범위에 덮어 쓰는 칸 모양. 3종에서 일정표 1개(흰 배경)라 지금은 차이가 거의 없음.
   - 같은 문단 안에서 안쪽 표 뒤에 글이 더 있으면 그 글이 안쪽 표보다 앞에 나옴(기본 양식 1곳).
   - 검사는 `Contents/section0.xml` 만 봄. 3종 모두 구역이 하나뿐이었음.

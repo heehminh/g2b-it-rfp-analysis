@@ -335,6 +335,18 @@ def _table(doc, t: dict):
             if h and h > 0:
                 row.height = Pt(min(h * scale, MAX_ROW_PT))
                 row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
+    head = t.get("hd")
+    if isinstance(head, int) and 0 < head < nr:
+        # 머리글 행 반복: 쪽이 넘어가면 위 head 개 행을 다시 보여 줌 (w:trPr 안 순서: … trHeight, tblHeader, …)
+        for row in table.rows[:head]:
+            trpr = row._tr.get_or_add_trPr()
+            if trpr.find(qn("w:tblHeader")) is None:
+                el = OxmlElement("w:tblHeader")
+                later = [x for x in trpr if x.tag.split("}")[1] in ("tblCellSpacing", "jc", "hidden", "ins", "del", "trPrChange")]
+                if later:
+                    later[0].addprevious(el)
+                else:
+                    trpr.append(el)
     taken = set()
     for c in sorted(cells, key=lambda c: (c["r"], c["c"])):
         r0, c0 = c["r"], c["c"]

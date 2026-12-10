@@ -668,6 +668,40 @@ class LayoutTests(SimpleTestCase):
         self.assertEqual(cell["t"], "첫 줄\n등급 │ 점수\n사업명 :\n업체명 :\n둘째 줄")
         self.assertFalse({"al", "fg", "b", "sz"} & set(cell))   # 안쪽 표 '등급' 칸의 모양이 바깥 칸으로 오지 않음
 
+    def test_hwpx_header_rows(self):
+        """tc@header="1" + tbl@repeatHeader="1" → 'hd'(위에서부터 머리글 행 수). 반복을 끈 표는 없음"""
+        from .docs import layout
+        marked = HWPX_SECTION.replace('<hp:tbl rowCnt="2" colCnt="2">', '<hp:tbl rowCnt="2" colCnt="2" repeatHeader="1">') \
+            .replace("<hp:tc><hp:subList><hp:p><hp:run><hp:t>첫 줄", '<hp:tc header="1"><hp:subList><hp:p><hp:run><hp:t>첫 줄') \
+            .replace('<hp:cellSpan colSpan="1" rowSpan="2"/>', '<hp:cellSpan colSpan="1" rowSpan="1"/>')   # 첫 행에 병합 없게
+        self.assertEqual(layout.decode(self._hwpx_lines(marked)[2]).get("hd"), 1)
+        off = marked.replace('repeatHeader="1"', 'repeatHeader="0"')
+        self.assertNotIn("hd", layout.decode(self._hwpx_lines(off)[2]))
+        # 첫 행 '구분' 칸이 2행까지 병합 → 1행만 머리글로 하면 병합이 걸침 → 머리글 없음 (Word 가 반복하지 못함)
+        cells = [{"r": 0, "c": 0, "rs": 2}, {"r": 0, "c": 1}, {"r": 1, "c": 1}, {"r": 2, "c": 0}, {"r": 2, "c": 1}]
+        self.assertEqual(layout.head_rows(cells, {0}), 0)
+        self.assertEqual(layout.head_rows(cells, {0, 1}), 2)
+        self.assertEqual(layout.head_rows(cells, {1}), 0)   # 맨 위 행부터가 아니면 반복 안 함
+
+    def test_docx_header_rows_repeat(self):
+        """'hd' → 위 행들의 w:trPr 에 w:tblHeader (w:trHeight 뒤: 순서가 틀리면 Word 가 못 엶)"""
+        import datetime
+        from types import SimpleNamespace
+        from docx import Document as Docx
+        from docx.oxml.ns import qn
+        from . import docx_export
+        from .docs import layout
+        cells = [{"r": r, "c": c, "rs": 1, "cs": 1, "t": f"{r}{c}"} for r in range(4) for c in range(2)]
+        tbl = layout.encode(4, 2, cells, [100, 100], [20, 20, 20, 20], None, 2)
+        draft = SimpleNamespace(title="T", meta={})
+        secs = [{"title": "보안", "kind": "common", "body": tbl}]
+        data, _ = docx_export.rfp_docx(draft, [], style.DEFAULT, secs, datetime.date(2026, 1, 1))
+        t = Docx(io.BytesIO(data)).tables[-1]
+        trprs = [row._tr.trPr for row in t.rows]
+        self.assertEqual([p.find(qn("w:tblHeader")) is not None for p in trprs], [True, True, False, False])
+        self.assertEqual([x.tag.split("}")[1] for x in trprs[0]], ["trHeight", "tblHeader"])
+        self.assertNotIn("hd", layout.decode(layout.encode(2, 1, cells[:2], head=2)))   # 모든 행이 머리글이면 넣지 않음
+
     def test_hwpx_caption_kept(self):
         """표 캡션('< 추 진 일 정 >')이 사라지지 않음: 위쪽 캡션은 표 앞 줄, 아래쪽은 표 뒤 줄"""
         cap = lambda side: (f'<hp:caption side="{side}"><hp:subList><hp:p><hp:run><hp:t>&lt; 추 진 일 정 &gt;</hp:t>'
