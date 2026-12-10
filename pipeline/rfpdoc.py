@@ -55,18 +55,22 @@ _REQ_WORDS = ("제안요청내용", "제안요청내역", "제안요청사항", 
               "제안요건", "제안요청범위", "사업세부", "세부사업", "과업세부", "사업수행세부", "사업추진내용")
 
 
-_REQ_MAIN = re.compile(r"제안요청(?:내용|내역|사항|세부내용)|^(?:제안|과업|상세)?요구사항")   # 요구사항 장 그 자체
+_REQ_TITLE = re.compile(r"^(?:제안|과업|상세)?요구사항")              # '요구사항'·'상세 요구사항' 장
+_REQ_MAIN = re.compile(r"제안요청(?:내용|내역|사항|세부내용)")           # '제안요청 내용' 장
 
 
 def _req_rank(title: str) -> int:
-    """요구사항 장 후보끼리 고를 때의 순위 (작을수록 먼저): 0 '요구사항'·'제안요청 내용' / 1 '과업내용'·'보안 요구사항' 등 /
-    2 '과업범위'·'제안요건'처럼 범위만 말하는 제목"""
+    """요구사항 장 후보끼리 고를 때의 순위 (작을수록 먼저): 0 '요구사항'·'상세 요구사항' / 1 '제안요청 내용' /
+    2 '과업내용'·'보안 요구사항' 등 / 3 '과업범위'·'제안요건'처럼 범위만 말하는 제목.
+    '제안요청 내용'과 '상세 요구사항'이 둘 다 장이면 요구사항 표(총괄표·상세)는 '상세 요구사항' 쪽에 있음"""
     t = re.sub(r"\s+", "", title)
-    if _REQ_MAIN.search(t):
+    if _REQ_TITLE.search(t):
         return 0
-    if any(w in t for w in ("요구사항", "과업내용", "과업지시")):
+    if _REQ_MAIN.search(t):
         return 1
-    return 2
+    if any(w in t for w in ("요구사항", "과업내용", "과업지시")):
+        return 2
+    return 3
 
 
 def kind_of(title: str) -> str:
@@ -98,13 +102,20 @@ def _heads(lines: list[str]) -> list[tuple[int, str]]:
     """장 제목 줄 [(줄 번호, 제목)]. 로마 숫자·'제N장' 제목을 먼저 보고, 3개가 안 되면 아라비아 숫자 장 번호
     (1, 2, 3 … 으로 이어지는 것만. '1. 사업명'·'4. 사업 목적' 같은 절 번호가 끼지 않게)"""
     lines = [layout.flat(x) for x in lines]   # 표 줄('[[표]]…')은 '│ 칸 │' 글로 보고 찾음 (제목을 표 칸에 넣는 문서가 많음)
-    heads = []
+    # 로마 숫자 장과 '제N장'은 따로 모아 한 체계만 씀 (본문은 로마 숫자, 붙임의 계약 특수조건은 '제1장 총칙'인 문서가 있음)
+    systems = ([], [])
     for i, line in enumerate(lines):
-        m = _ROMAN_HEAD.match(line) or _CHAPTER_HEAD.match(line)
-        if m:
-            title = _PAGE_NO.sub("", m.group(m.lastindex)).strip()
-            if _title_ok(title):
-                heads.append((i, title))
+        for heads, pat in zip(systems, (_ROMAN_HEAD, _CHAPTER_HEAD)):
+            m = pat.match(line)
+            if m:
+                title = _PAGE_NO.sub("", m.group(m.lastindex)).strip()
+                if _title_ok(title):
+                    heads.append((i, title))
+                break
+    ok = [h for h in systems if len(h) >= 3]
+    # 둘 다 3개 이상이면 개요·요구사항을 더 담은 쪽, 같으면 로마 숫자 (둘 다 모자라면 예전처럼 합쳐서 봄)
+    heads = (max(ok, key=lambda h: _score(t for _, t in h)[0]) if ok
+             else sorted(systems[0] + systems[1]))
     if len(heads) >= 3 and _score(t for _, t in heads)[0] == 2:
         return heads
     cands = []

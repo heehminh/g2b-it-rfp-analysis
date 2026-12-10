@@ -261,6 +261,19 @@ class OutlineTests(SimpleTestCase):
         secs = rfpdoc.outline("Ⅰ. 사업개요\n가\nⅡ. 과업내용\n나\nⅢ. 보안 요구사항\n다")
         self.assertEqual([s["kind"] for s in secs], ["overview", "requirements", "keep"])
 
+    def test_detail_requirements_chapter_and_appendix_chapters(self):
+        """'Ⅲ 제안요청 내용'(과업 설명)과 'Ⅴ 상세 요구사항'(총괄표·상세)이 다 있으면 상세 요구사항을 새로 씀.
+        붙임에 딸린 계약 특수조건의 '제1장 총칙'은 장으로 보지 않음 (ERP 통합운영 컨설팅 제안요청서 모양)"""
+        text = ("│ Ⅰ │ │ 사업 개요\n개요\n│ Ⅱ │ │ 주요 현황\n현황\n│ Ⅲ │ │ 제안요청 내용\n가. 사업개요\n"
+                "│ Ⅳ │ │ 추진체계 및 일정\n일정\n│ Ⅴ │ │ 상세 요구사항\n가. 요구사항 총괄표\n│ Ⅵ │ │ 제안서 작성\n작성\n"
+                "│ Ⅶ │ │ 붙임 및 별지서식\n【별첨 1】\n제1장 총칙\n제1조\n제2장 산업안전보건\n제5조\n제3장 철도안전\n제9조")
+        secs = rfpdoc.outline(text)
+        self.assertEqual([(s["title"], s["kind"]) for s in secs],
+                         [("사업 개요", "overview"), ("주요 현황", "keep"), ("제안요청 내용", "keep"),
+                          ("추진체계 및 일정", "keep"), ("상세 요구사항", "requirements"), ("제안서 작성", "keep"),
+                          ("붙임 및 별지서식", "keep")])
+        self.assertIn("제3장 철도안전", secs[-1]["body"])
+
     def test_kind_of_more_titles(self):
         for t in ("사업 개관", "사업 소개", "일반사항", "배경"):
             self.assertEqual(rfpdoc.kind_of(t), "overview", t)
