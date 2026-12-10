@@ -214,6 +214,47 @@ class OutlineTests(SimpleTestCase):
         secs = rfpdoc.outline(text)
         self.assertEqual([s["title"] for s in secs], ["사업 개요", "현황", "제안요청 내용", "제안서 작성 요령"])
 
+    # 아래 세 가지는 등록 문서에서 장을 못 찾던 모양 그대로 (기관명·연락처만 지움). P2-2
+    def test_auto_numbered_heads_found_from_toc(self):
+        """한글 문단 자동 번호라 본문 제목에 번호가 없음. 목차는 표 칸 한 줄에 '번호. 제목 쪽' 이 이어짐 (문서 578·587·193)"""
+        text = ("제 안 요 청 서\n│ 사 업 명 │ ○○ 정보시스템 구축 │ 주관기관 │ ○○청\n목 차\n"
+                "│ Ⅰ. 사업 개요 1 가. 개요 1 나. 추진배경 및 필요성 2 Ⅱ. 현황 및 개선방향 10 가. 일반 현황 10 "
+                "Ⅲ. 제안요청 내용 20 가. 개요 20 Ⅳ. 제안 안내사항 30 Ⅴ. 제안서 작성요령 40\n"
+                "사업 개요\nⅠ\n가. 개요\nㅇ 사업기간 180일\n현황 및 개선방향\nⅡ\n가. 일반 현황\nㅇ 조직\n"
+                "│ 제안요청 내용\n가. 개요\n□ 요구사항 총괄표\n제안 안내사항\nㅇ 입찰 방법\n제안서 작성요령\nㅇ 50쪽 이내")
+        secs = rfpdoc.outline(text)
+        self.assertEqual([(s["title"], s["kind"]) for s in secs],
+                         [("사업 개요", "overview"), ("현황 및 개선방향", "keep"), ("제안요청 내용", "requirements"),
+                          ("제안 안내사항", "keep"), ("제안서 작성요령", "keep")])
+        self.assertIn("50쪽", secs[4]["body"])
+        self.assertFalse(rfpdoc.from_document(text)[1]["fallback"])
+
+    def test_toc_roman_chapters_with_arabic_sections(self):
+        """목차는 로마 숫자 장 + 아라비아 숫자 절(탭으로 쪽 번호). 본문 장 제목엔 번호가 없고 절만 '2. 전환대상' (문서 701)"""
+        text = ("목 차\n│ Ⅰ. 사업 개요\t3 1. 추진배경 및 필요성\t3 2. 전환대상\t3 Ⅱ. 사업 추진방안\t5 1. 추진목표\t5 "
+                "Ⅲ. 제안요청 개요\t8 Ⅳ. 제안서 작성 안내\t12\n│\n사업 개요\n추진배경 및 필요성\n2. 전환대상\n"
+                "3. 사업범위\n사업 추진방안\n1. 추진목표\n제안요청 개요\n요구사항\n제안서 작성 안내\n작성")
+        self.assertEqual([s["title"] for s in rfpdoc.outline(text)],
+                         ["사업 개요", "사업 추진방안", "제안요청 개요", "제안서 작성 안내"])
+
+    def test_toc_with_sections_dropped(self):
+        """목차에 절까지 점선·쪽 번호로 실려 목차 쪽 장 본문이 200자를 넘어도 목차로 보고 버림 (문서 321)"""
+        toc = "".join(f"{n}. 항목 이름 {n}{'·' * 30} {n}\n" for n in range(1, 9))
+        text = ("목   차\nⅠ. 사업개요\n" + toc + "Ⅱ. 입찰안내\n" + toc + "Ⅲ. 제안서 작성안내\n" + toc +
+                "Ⅰ. 사업개요\n본문\nⅡ. 입찰안내\n본문\nⅢ. 제안서 작성안내\n본문")
+        self.assertEqual([(s["title"], s["body"]) for s in rfpdoc.outline(text)],
+                         [("사업개요", "본문"), ("입찰안내", "본문"), ("제안서 작성안내", "본문")])
+
+    def test_kind_of_more_titles(self):
+        for t in ("사업 개관", "사업 소개", "일반사항", "배경"):
+            self.assertEqual(rfpdoc.kind_of(t), "overview", t)
+        for t in ("제안 요건", "제안요청 범위", "사업 세부 내용", "세부 사업내용", "과업 세부내용", "사업수행 세부내역",
+                  "사업 추진내용"):
+            self.assertEqual(rfpdoc.kind_of(t), "requirements", t)
+        # '제안 일반사항'·'주요 사업내용'(개요 안의 절)은 그대로 원문 유지
+        for t in ("제안 일반사항", "주요 사업내용", "입찰 안내"):
+            self.assertEqual(rfpdoc.kind_of(t), "keep", t)
+
     def test_from_document_keeps_old_names(self):
         secs, note = rfpdoc.from_document(OLD_RFP)
         self.assertIn("옛공사 보안 지침", secs[2]["body"])   # 바로 바꾸지 않음 (초안 화면에서 한 곳씩)

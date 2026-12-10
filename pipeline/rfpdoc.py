@@ -49,15 +49,17 @@ _ROMAN_HEAD = re.compile(r"^\s*(?:│\s*)*(?:([" + ROMAN + r"])\s*[.．]?|([IVX]
 _CHAPTER_HEAD = re.compile(r"^\s*(?:│\s*)*제\s*(\d{1,2})\s*장\s*(?:│\s*)*([^\s│].{0,40}?)\s*(?:│\s*)*$")
 _PAGE_NO = re.compile(r"[\s.·…]*\d{1,3}$")   # 목차 줄 끝의 쪽 번호
 
-_OVERVIEW_WORDS = ("개요", "사업안내", "추진배경", "사업일반")
-_REQ_WORDS = ("제안요청내용", "제안요청내역", "제안요청사항", "요구사항", "과업내용", "과업범위", "과업지시", "제안요청세부내용")
+_OVERVIEW_WORDS = ("개요", "사업안내", "추진배경", "사업일반", "개관", "사업소개")
+_OVERVIEW_TITLES = ("일반사항", "배경", "목적")   # 장 제목 전체가 이것일 때만 ('제안 일반사항'은 개요가 아님)
+_REQ_WORDS = ("제안요청내용", "제안요청내역", "제안요청사항", "요구사항", "과업내용", "과업범위", "과업지시", "제안요청세부내용",
+              "제안요건", "제안요청범위", "사업세부", "세부사업", "과업세부", "사업수행세부", "사업추진내용")
 
 
 def kind_of(title: str) -> str:
     t = re.sub(r"\s+", "", title)
     if any(w in t for w in _REQ_WORDS):
         return "requirements"
-    if any(w in t for w in _OVERVIEW_WORDS):
+    if any(w in t for w in _OVERVIEW_WORDS) or t in _OVERVIEW_TITLES:
         return "overview"
     return "keep"
 
@@ -114,8 +116,63 @@ def _heads(lines: list[str]) -> list[tuple[int, str]]:
     # 로마 숫자 제목이 3개 이상이고 아라비아 숫자 장보다 못하지 않으면 로마 숫자 (별지 표의 'Ⅰ. 자격의 적정성' 같은 것만
     # 잡혔으면 아라비아 숫자 장이 개요·요구사항을 더 많이 담음)
     if len(heads) >= 3 and _score(t for _, t in heads) >= best_score[:1] + (0,):
-        return heads
-    return [(i, t) for i, _, t in best] or heads
+        found = heads
+    else:
+        found = [(i, t) for i, _, t in best] or heads
+    # 장 번호가 글에 없는 문서(한글 문단 자동 번호)는 목차의 장 제목을 본문에서 찾음. 번호로 찾은 것보다 나을 때만
+    toc = _toc_heads(lines)
+    if len(toc) >= 3 and (len(found) < 3 or _score(t for _, t in toc)[0] > _score(t for _, t in found)[0]):
+        return toc
+    return found
+
+
+# 목차 항목: 'Ⅰ. 사업 개요 1', '1. 사업 개요\t4' (제목 뒤 쪽 번호가 있는 것만. 한 줄(표 칸)에 여러 항목이 이어진 목차가 많음)
+_TOC_ENTRY = re.compile(r"(?:^|(?<=[\s│]))([" + ROMAN + r"]|\d{1,2})\s*[.．]\s*([^\d\s│][^\t│]*?)\s*[·….\s]*\d{1,3}(?=[\s│]|$)")
+_TOC_WORD = re.compile(r"^\s*(?:│\s*)*목\s*차\s*(?:│\s*)*$")
+_LEAD_NO = re.compile(r"^(?:[" + ROMAN + r"]|[IVX]{1,4}|\d{1,2}|제\d{1,2}장)[.．]?")
+
+
+def _key(s: str) -> str:
+    return _LEAD_NO.sub("", re.sub(r"[\s│]+", "", s))
+
+
+def _toc_heads(lines: list[str]) -> list[tuple[int, str]]:
+    """목차에서 장 제목(맨 윗단계 번호: 로마 숫자가 3개 이상이면 로마 숫자, 아니면 1, 2, 3 …)을 읽고, 목차 뒤 본문에서
+    번호 없이 제목만 있는 줄('사업 개요', '│ 사업 개요', '│ │ 1. │ │ 사업개요')을 차례로 찾음"""
+    at = next((i for i, x in enumerate(lines[:300]) if _TOC_WORD.match(x)), None)
+    if at is None:
+        return []
+    entries, last = [], at
+    for i in range(max(0, at - 2), min(len(lines), at + 40)):
+        got = [(m.group(1), m.group(2).strip()) for m in _TOC_ENTRY.finditer(lines[i])]
+        if got:
+            entries += got
+            last = i
+    roman = [(ROMAN.index(n) + 1, t) for n, t in entries if n in ROMAN]
+    arabic = [(int(n), t) for n, t in entries if n.isdigit()]
+    chain = []
+    for n, t in (roman if len(roman) >= 3 else arabic):
+        if n == len(chain) + 1 and _title_ok(t):
+            chain.append(t)
+    if len(chain) < 3:
+        return []
+    heads, k = [], last + 1
+    for title in chain:
+        want = _key(title)
+        hit = next((i for i in range(k, len(lines)) if _key(lines[i]) == want), None)
+        if hit is not None:
+            heads.append((hit, title))
+            k = hit + 1
+    return heads if len(heads) >= 3 else []
+
+
+_TOC_LINE = re.compile(r"[·…]{3}|\.{4}|[\t ]\d{1,3}\s*$")
+
+
+def _toc_like(body: str) -> bool:
+    """본문 줄의 반 이상이 목차 줄('1. 사업명········· 3')이면 목차 (목차에 절까지 실려 200자가 넘는 경우)"""
+    rows = [x for x in body.splitlines() if x.strip()]
+    return bool(rows) and sum(bool(_TOC_LINE.search(x)) for x in rows) * 2 >= len(rows)
 
 
 def outline(text: str) -> list[dict]:
@@ -131,7 +188,7 @@ def outline(text: str) -> list[dict]:
     for i, c in enumerate(chapters):
         key = re.sub(r"\s+", "", c["title"])
         later = any(re.sub(r"\s+", "", d["title"]) == key for d in chapters[i + 1:])
-        if later and len(c["body"]) < 200:
+        if later and (len(c["body"]) < 200 or _toc_like(c["body"])):
             continue   # 목차에 실린 제목
         out.append({"title": c["title"], "kind": kind_of(c["title"]), "body": c["body"]})
     # 개요·요구사항 장이 여러 개로 잡히면 (예: 'Ⅱ. 제안요청 개요'와 'Ⅰ. 사업개요') 첫 것만 새로 쓰고 나머지는 원문
