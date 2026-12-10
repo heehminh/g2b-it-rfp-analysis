@@ -109,7 +109,7 @@ def _reference_clusters(rows):
 class FastClusterTests(SimpleTestCase):
     """빠른 묶기(색인 사용)가 예전 방식과 똑같은 묶음을 만드는지"""
 
-    def rows(self, n=3000, seed=7):
+    def rows(self, n=1000, seed=7):
         import random
         rnd = random.Random(seed)
         words = ["통합", "검색", "전자", "결재", "모바일", "접근", "게시판", "일정", "관리", "예산", "편성", "SSO", "연계",
@@ -130,7 +130,7 @@ class FastClusterTests(SimpleTestCase):
         return out
 
     def test_same_clusters_as_reference(self):
-        for seed in (1, 7, 42):
+        for seed in (1, 7, 42, 99, 123):   # 예전 방식이 행 수의 제곱만큼 느려 행을 줄이고 경우를 늘림
             rows = self.rows(seed=seed)
             want, got = _reference_clusters(rows), gaps.cluster_rows(rows)
             self.assertEqual(len(got), len(want), seed)

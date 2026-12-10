@@ -138,7 +138,9 @@ class MemberListTests(MemberBase):
 
     def test_no_passwords_shown(self):
         h = self.ac.get("/members/").content.decode()
-        self.assertNotIn("pbkdf2", h)
+        for u in User.objects.all():   # 저장된 해시(알고리즘과 관계없이)가 화면에 없어야 함
+            self.assertNotIn(u.password.split("$")[-1], h)
+            self.assertNotIn(u.password.split("$")[0] + "$", h)
 
 
 class EmployeeNumberTests(MemberBase):

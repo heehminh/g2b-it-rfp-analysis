@@ -16,8 +16,8 @@
   허용 목록에 넣었는지 `git status` 로 꼭 확인한다. (`pipeline/rfp_template/standard.json` 이 이 때문에 빠질 뻔했다.)
 - DB 구조를 바꾸기 전에는 `db.sqlite3` 를 `db.sqlite3.bak-YYYYMMDD-<이름>` 으로 복사해 둔다.
 - 테스트
-  - 전체: `PYTHONIOENCODING=utf-8 .venv/Scripts/python manage.py test pipeline` (약 12분, 371개)
-  - 마법사·양식·표만: `... manage.py test pipeline.tests_wizard` (약 1~2분, 67개)
+  - 전체: `PYTHONIOENCODING=utf-8 .venv/Scripts/python manage.py test pipeline` (약 50초, 402개. 테스트 중에는 빠른 비밀번호 해시를 씀 → P3-2)
+  - 마법사·양식·표만: `... manage.py test pipeline.tests_wizard` (약 40초, 72개)
   - 셸에서 한글 코드를 돌릴 때는 stdin 대신 `manage.py shell -c "exec(open(r'경로', encoding='utf-8').read())"`.
 
 ---
@@ -261,8 +261,18 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 ### P3-1. PDF 양식
 - PDF 는 표 구조를 읽지 않아 표 모양 글이 없다. 필요하면 pdfplumber 등의 표 추출로 `[[표]]` 를 만드는 방안 검토(정확도가 낮으면 하지 않음).
 
-### P3-2. 테스트 시간
-- 전체 테스트가 약 12분. 느린 테스트를 찾아 줄이거나 표시를 붙여 나눠 돌릴 수 있게.
+### P3-2. 테스트 시간 — ✅ 완료 (2026-12-10)
+- 측정(`manage.py test pipeline --durations 60`): 전체 402개 605초. 가장 느린 60개 중 50개 남짓이 계정·회원·공유·로그인 테스트(각 4~7초).
+  원인은 비밀번호 해시. Django 기본 PBKDF2(150만 번 반복)는 한 번에 약 0.3초이고, `setUp` 에서 계정을 여럿 만들고 로그인함.
+- 고친 것
+  1. `config/settings.py`: `manage.py test` 로 돌릴 때만 `PASSWORD_HASHERS = [MD5PasswordHasher]`. 실제 서버는 기본 PBKDF2 그대로.
+     해시 알고리즘을 보는 테스트는 'pbkdf2' 낱말이 화면에 없는지 보던 `test_no_passwords_shown` 하나뿐이었음.
+     해시가 바뀌면 그냥 통과해 버리므로, 저장된 해시 값과 알고리즘 머리가 화면에 없는지 보도록 바꿈.
+  2. `tests_gaps.FastClusterTests`: 비교 기준인 예전 묶기 방식이 행 수의 제곱만큼 느림. 3,000행 × 3가지 → 1,000행 × 5가지 (9.1초 → 1.3초).
+- 결과: **605초 → 약 50초**. 나눠 돌릴 필요가 없어져 표시는 붙이지 않음.
+- 남은 것: 가장 느린 것은 기본 양식 전체(표 53개)를 Word 로 만드는 마법사 테스트 6개(각 약 5초, 합 약 30초).
+  Word 만들기에서는 python-docx 의 칸 병합(`cell.merge`, 279번에 약 0.7초)과 글꼴 설정(`_font`, 약 0.5초)이 가장 큼.
+  병합을 XML(gridSpan·vMerge)로 직접 쓰면 앱의 Word 내려받기도 빨라지지만 Word 요소 순서 확인이 다시 필요해 하지 않음.
 
 ---
 

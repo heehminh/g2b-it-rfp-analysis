@@ -136,6 +136,10 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
+# 테스트 중에만 빠른 비밀번호 해시 (기본 PBKDF2 는 한 번에 약 0.3초 → 계정을 만들고 로그인하는 테스트마다 수 초).
+# 실제 서버는 Django 기본(PBKDF2)을 그대로 씀
+if "test" in sys.argv[1:2]:
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
 LANGUAGE_CODE = "ko-kr"
 TIME_ZONE = "Asia/Seoul"
