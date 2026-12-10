@@ -612,6 +612,72 @@ class LayoutTests(SimpleTestCase):
         self.assertEqual(layout.col_widths(cells, 3), [30, 70, 50])
         self.assertIsNone(layout.col_widths([{"r": 0, "c": 0, "cs": 1}], 1))   # 너비 정보 없음
 
+    def test_col_widths_fewest_unknown_first(self):
+        """행 전체 병합 칸(모르는 열 2개)이 먼저 나와도 똑같이 나누지 않고, 한 열만 모르는 칸으로 정확히 정함.
+        실제 HWPX 별지 서식(이의신청서): 전에는 [8.5, 230.1, 230.1, 11.3] → 315.2 칸이 238.6 으로 그려짐"""
+        from .docs import layout
+        cells = [{"r": 0, "c": 0, "cs": 4, "w": 480.1},
+                 {"r": 1, "c": 0, "cs": 2, "w": 315.2}, {"r": 1, "c": 2, "cs": 2, "w": 164.8},
+                 {"r": 2, "c": 0, "cs": 1, "w": 8.5}, {"r": 2, "c": 1, "cs": 2, "w": 460.2}, {"r": 2, "c": 3, "cs": 1, "w": 11.3}]
+        got = layout.col_widths(cells, 4)
+        for w, want in zip(got, [8.5, 306.7, 153.5, 11.3]):
+            self.assertAlmostEqual(w, want, delta=0.2)   # 원본 칸 너비의 반올림 차이
+
+    def _hwpx_lines(self, section: str) -> list[str]:
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from .docs.extract import layout_file
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "a.hwpx"
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("Contents/section0.xml", section)
+            return layout_file(f).splitlines()
+
+    def test_hwpx_nested_table_once(self):
+        """칸 안의 표: 글이 한 번만(전에는 안쪽 표 문단 + '│' 줄로 두 번), 놓인 자리에 행마다 한 줄.
+        칸 가로 정렬·글자 모양은 바깥 칸 문단에서 (안쪽 표 문단에서 가져오지 않음)"""
+        from .docs import layout
+        inner = ('<hp:tbl rowCnt="2" colCnt="2">'
+                 '<hp:tr><hp:tc><hp:subList><hp:p paraPrIDRef="9"><hp:run charPrIDRef="9"><hp:t>등급</hp:t></hp:run></hp:p></hp:subList>'
+                 '<hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/></hp:tc>'
+                 '<hp:tc><hp:subList><hp:p><hp:run><hp:t>점수</hp:t></hp:run></hp:p></hp:subList>'
+                 '<hp:cellAddr colAddr="1" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/></hp:tc></hp:tr>'
+                 '<hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:t>사업명 :</hp:t></hp:run></hp:p>'
+                 '<hp:p><hp:run><hp:t>업체명 :</hp:t></hp:run></hp:p></hp:subList>'
+                 '<hp:cellAddr colAddr="0" rowAddr="1"/><hp:cellSpan colSpan="2" rowSpan="1"/></hp:tc></hp:tr></hp:tbl>')
+        section = HWPX_SECTION.replace(
+            "<hp:p><hp:run><hp:t>첫 줄</hp:t></hp:run></hp:p>",
+            f"<hp:p><hp:run><hp:t>첫 줄</hp:t>{inner}</hp:run></hp:p>")
+        header = ('<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"><hh:refList>'
+                  '<hh:charProperties><hh:charPr id="9" height="2000" textColor="#FF0000"><hh:bold/></hh:charPr></hh:charProperties>'
+                  '<hh:paraProperties><hh:paraPr id="9"><hh:align horizontal="CENTER"/></hh:paraPr></hh:paraProperties>'
+                  '</hh:refList></hh:head>')
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from .docs.extract import layout_file
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "a.hwpx"
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("Contents/header.xml", header)
+                z.writestr("Contents/section0.xml", section)
+            lines = layout_file(f).splitlines()
+        t = layout.decode(lines[2])
+        cell = next(c for c in t["cells"] if (c["r"], c["c"]) == (0, 1))
+        self.assertEqual(cell["t"], "첫 줄\n등급 │ 점수\n사업명 :\n업체명 :\n둘째 줄")
+        self.assertFalse({"al", "fg", "b", "sz"} & set(cell))   # 안쪽 표 '등급' 칸의 모양이 바깥 칸으로 오지 않음
+
+    def test_hwpx_caption_kept(self):
+        """표 캡션('< 추 진 일 정 >')이 사라지지 않음: 위쪽 캡션은 표 앞 줄, 아래쪽은 표 뒤 줄"""
+        cap = lambda side: (f'<hp:caption side="{side}"><hp:subList><hp:p><hp:run><hp:t>&lt; 추 진 일 정 &gt;</hp:t>'
+                            '</hp:run></hp:p></hp:subList></hp:caption>')
+        for side, want in (("TOP", ["표 앞 문단", "< 추 진 일 정 >", "[[표]]", "표 뒤 문단"]),
+                           ("BOTTOM", ["표 앞 문단", "[[표]]", "< 추 진 일 정 >", "표 뒤 문단"])):
+            lines = self._hwpx_lines(HWPX_SECTION.replace('<hp:tbl rowCnt="2" colCnt="2">',
+                                                          '<hp:tbl rowCnt="2" colCnt="2">' + cap(side)))
+            self.assertEqual([x[:5] if x.startswith("[[표]]") else x for x in lines[1:]], want, side)
+
     def test_docx_merged_table(self):
         import datetime
         from types import SimpleNamespace

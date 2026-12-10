@@ -12,7 +12,7 @@
   "al": 가로 정렬 "c"(가운데)·"r"(오른쪽), "va": 세로 정렬 "c"(가운데)·"b"(아래),
   "bd": [왼, 위, 오른, 아래] 각 [Word 선 이름(single·dotted·dashed·double…), 굵기 pt, 'RRGGBB'] 또는 null(선 없음)
 글자 색·굵기·크기·자간·가로 정렬은 칸에서 글이 있는 첫 문단·첫 글자 기준 (칸 안에서 부분마다 다른 모양은 살리지 않음).
-표 안의 표는 바깥 칸의 글로 풀어 넣음 (Word 에서 칸 안에 표를 다시 만들지 않음).
+표 안의 표는 바깥 칸의 글로 풀어 넣음: 안쪽 표의 행마다 한 줄, 칸은 " │ " 로 이음 (inner_text. Word 에서 칸 안에 표를 다시 만들지 않음).
 
 검색·요구사항 분석에 쓰는 기존 글(Document.text, 표 = '│' 한 줄)과 따로 저장한다 (Document.layout).
 """
@@ -58,19 +58,21 @@ def col_widths(cells: list[dict], nc: int) -> list[float] | None:
         if c.get("cs", 1) == 1 and c.get("w"):
             known.setdefault(c["c"], []).append(c["w"])
     cols = {k: sorted(v)[len(v) // 2] for k, v in known.items()}   # 같은 열의 칸 너비가 조금씩 다르면 가운데 값
-    for _ in range(nc):
-        changed = False
+    # 모르는 열이 가장 적은 병합 칸부터 (하나만 모르면 정확히 정해짐). 여러 열을 모르는 칸(행 전체 병합 등)을 먼저 쓰면
+    # 똑같이 나눈 값으로 정해 버려, 뒤에서 한 열만 모르는 칸이 있어도 바로잡지 못함
+    while len(cols) < nc:
+        best = None
         for c in cells:
             span = range(c["c"], c["c"] + c.get("cs", 1))
             unknown = [k for k in span if k not in cols]
-            if c.get("w") and unknown:
+            if c.get("w") and unknown and (best is None or len(unknown) < len(best[0])):
                 rest = c["w"] - sum(cols[k] for k in span if k in cols)
                 if rest > 0:
-                    for k in unknown:
-                        cols[k] = rest / len(unknown)
-                    changed = True
-        if not changed:
+                    best = (unknown, rest)
+        if best is None:
             break
+        for k in best[0]:
+            cols[k] = best[1] / len(best[0])
     if len(cols) < nc or any(cols[k] <= 0 for k in range(nc)):
         return None
     return [cols[k] for k in range(nc)]
@@ -93,6 +95,18 @@ def flat(line: str) -> str:
         return line
     cells = sorted(t["cells"], key=lambda c: (c.get("r", 0), c.get("c", 0)))
     return "│ " + " │ ".join(" ".join((c.get("t") or "").split()) for c in cells) + " │"
+
+
+def inner_text(cells: list[dict]) -> str:
+    """표 안의 표 → 바깥 칸에 넣을 글. 행마다 한 줄, 칸은 ' │ ' 로 이음. 글 있는 칸이 하나뿐인 행은 그 칸 글 그대로(줄바꿈 유지):
+    표지처럼 안쪽 표로 글 자리만 잡은 경우('기 술 제 안 서' / '사업명 :' / '업체명 :')가 원본처럼 줄마다 나옴"""
+    rows: dict[int, list[str]] = {}
+    for c in sorted(cells, key=lambda c: (c.get("r", 0), c.get("c", 0))):
+        t = (c.get("t") or "").strip()
+        if t:
+            rows.setdefault(c.get("r", 0), []).append(t)
+    return "\n".join(ts[0] if len(ts) == 1 else " │ ".join(" ".join(t.split()) for t in ts)
+                     for _, ts in sorted(rows.items()))
 
 
 def grid(cells: list[dict], nr: int = 0, nc: int = 0) -> tuple[int, int, list[dict]]:

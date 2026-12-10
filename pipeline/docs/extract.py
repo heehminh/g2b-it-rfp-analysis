@@ -307,8 +307,7 @@ def hwp_layout(path: Path) -> str:
                 for k in ("_text", "_char", "_para"):
                     c.pop(k, None)
             if stack and stack[-1]["cur"] is not None:   # 표 안의 표 → 바깥 칸의 글로
-                inner = layout.flat(layout.encode(t["nr"], t["nc"], t["cells"]))
-                stack[-1]["cur"]["parts"].append(inner)
+                stack[-1]["cur"]["parts"].append(layout.inner_text(t["cells"]))
             elif t["cells"]:
                 nr, nc, cells = layout.grid(t["cells"], t["nr"], t["nc"])
                 lines.append(layout.encode(nr, nc, cells, layout.col_widths(cells, nc), layout.row_heights(cells, nr),
@@ -397,18 +396,20 @@ def hwpx_layout(path: Path) -> str:
                 size = next((x for x in tc if _local(x.tag) == "cellSz"), None)
                 if addr is None:
                     continue
-                parts, first = [], None
-                for p in (x for x in tc.iter() if _local(x.tag) == "p"):
+                # 칸의 문단만 차례로 (안쪽 표의 문단은 빼고, 안쪽 표는 그 문단 뒤에 행마다 한 줄로 = layout.inner_text).
+                # tc.iter() 로 모으면 안쪽 표의 글이 문단으로 한 번, 안쪽 표로 한 번 더 들어감
+                parts, first, run = [], None, None
+                for p in _own(tc, "p"):
                     parts.append(text_of(p))
                     if first is None and parts[-1].strip():
                         first = p   # 글이 있는 첫 문단 = 칸 가로 정렬
+                        run = next((r for r in _own(p, "run")
+                                    if any((t.text or "").strip() for t in r if _local(t.tag) == "t")), None)
+                    for inner in _own(p, "tbl"):
+                        parts.append(layout.inner_text(table(inner)[2]))
                 sub = next((x for x in tc if _local(x.tag) == "subList"), None)
                 own = next((x for x in tc if _local(x.tag) == "cellMargin"), None) if tc.get("hasMargin") == "1" else None
                 va = HWPX_VALIGN.get(sub.get("vertAlign")) if sub is not None else None
-                for inner in (x for x in tc.iter() if _local(x.tag) == "tbl"):
-                    parts.append(layout.flat(layout.encode(*table(inner))))
-                run = next((r for r in tc.iter() if _local(r.tag) == "run"
-                            and any((t.text or "").strip() for t in r if _local(t.tag) == "t")), None)
                 cells.append({"r": int(addr.get("rowAddr", 0)), "c": int(addr.get("colAddr", 0)),
                               "rs": int(span.get("rowSpan", 1)) if span is not None else 1,
                               "cs": int(span.get("colSpan", 1)) if span is not None else 1,
@@ -441,8 +442,22 @@ def hwpx_layout(path: Path) -> str:
                 for tbl in (x for x in p.iter() if _local(x.tag) == "tbl"):
                     if any(_local(a.tag) == "tbl" for a in _ancestors(p, tbl)):
                         continue   # 표 안의 표는 바깥 표가 처리
-                    lines.append(layout.encode(*table(tbl)))
+                    # 표 캡션('< 추 진 일 정 >')은 표 밖 글 한 줄로: 위쪽 캡션은 표 앞, 나머지는 표 뒤
+                    cap = next((x for x in tbl if _local(x.tag) == "caption"), None)
+                    words = [w for w in (" ".join(text_of(x).split()) for x in _own(cap, "p")) if w] if cap is not None else []
+                    top = cap is not None and cap.get("side", "BOTTOM") == "TOP"
+                    lines += (words if top else []) + [layout.encode(*table(tbl))] + ([] if top else words)
     return "\n".join(lines)
+
+
+def _own(el, name: str):
+    """el 아래의 name 요소 (문서 순서). 찾은 요소 안과 표(tbl) 안으로는 내려가지 않음 → 안쪽 표의 문단·글자는 빠짐"""
+    for ch in el:
+        tag = _local(ch.tag)
+        if tag == name:
+            yield ch
+        elif tag != "tbl":
+            yield from _own(ch, name)
 
 
 def _hwpx_color(v: str | None) -> str | None:

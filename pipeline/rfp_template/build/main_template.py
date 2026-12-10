@@ -106,11 +106,12 @@ def _proposal(lines: list[str]) -> list[str]:
 
 def _schedule(lines: list[str]) -> list[str]:
     """Ⅳ 추진체계 및 일정: 조직도(옛 사업 부서)는 빼고 안내, 일정표(계약~결과확정)는 예시로 남김"""
-    table = next(x for x in lines if x.startswith(PREFIX) and "착수보고" in layout.flat(x))
+    i = next(i for i, x in enumerate(lines) if x.startswith(PREFIX) and "착수보고" in layout.flat(x))
+    caption = [lines[i - 1]] if i and re.fullmatch(r"<.*>", lines[i - 1]) else []   # 표 캡션 '< 추 진 일 정 >'
     note = next(x for x in lines if x.startswith("※ 상기 일정은 예시"))
     return ["가. 추진체계",
             "[작성 필요: 발주기관(사업총괄·사업관리 부서)과 사업자(사업관리자·수행팀)의 추진 조직과 역할]",
-            "나. 추진일정", "◦ 사업 진행 : {사업기간}", table, note]
+            "나. 추진일정", "◦ 사업 진행 : {사업기간}", *caption, lines[i], note]
 
 
 def build(text: str) -> tuple[dict, dict[str, int]]:
