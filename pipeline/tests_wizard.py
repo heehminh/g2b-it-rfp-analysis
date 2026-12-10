@@ -570,6 +570,74 @@ class LayoutTests(SimpleTestCase):
         plain = next(c for c in t["cells"] if c["t"].startswith("첫 줄"))
         self.assertFalse({"bg", "bd", "fg", "b"} & set(plain))   # 보통 가는 검은 선·검은 글 → 따로 적지 않음
 
+    def test_hwpx_align_size_height(self):
+        """문단 정렬(paraPr)·칸 세로 정렬(subList)·글자 크기(charPr height)·칸 높이(cellSz) → al·va·sz·h"""
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from .docs import layout
+        from .docs.extract import layout_file
+        header = """<?xml version="1.0" encoding="UTF-8"?>
+<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"><hh:refList>
+ <hh:charProperties><hh:charPr id="5" height="1200"/></hh:charProperties>
+ <hh:paraProperties><hh:paraPr id="2"><hh:align horizontal="CENTER" vertical="BASELINE"/></hh:paraPr>
+  <hh:paraPr id="3"><hh:align horizontal="JUSTIFY" vertical="BASELINE"/></hh:paraPr></hh:paraProperties>
+</hh:refList></hh:head>"""
+        section = HWPX_SECTION.replace('<hp:tc><hp:subList><hp:p><hp:run><hp:t>구분',
+                                       '<hp:tc><hp:subList vertAlign="CENTER"><hp:p paraPrIDRef="2"><hp:run charPrIDRef="5"><hp:t>구분', 1)
+        section = section.replace('<hp:tc><hp:subList><hp:p><hp:run><hp:t>첫 줄',
+                                  '<hp:tc><hp:subList vertAlign="TOP"><hp:p paraPrIDRef="3"><hp:run><hp:t>첫 줄', 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "a.hwpx"
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("Contents/header.xml", header)
+                z.writestr("Contents/section0.xml", section)
+            t = layout.decode(layout_file(f).splitlines()[2])
+        head = next(c for c in t["cells"] if c["t"] == "구분")
+        self.assertEqual((head["al"], head["va"], head["sz"]), ("c", "c", 12.0))
+        plain = next(c for c in t["cells"] if c["t"].startswith("첫 줄"))
+        self.assertFalse({"al", "va", "sz", "hh"} & set(plain))   # 양쪽·위 정렬은 Word 기본, 임시 키는 버림
+        self.assertEqual(t["h"], [10.0, 0])   # 병합 안 한 칸 높이(1000 HWPUNIT)만, 모르는 행은 0
+
+    def test_viewer_align_size_height(self):
+        from pipeline.rfp_template.build.xhtml_layout import convert
+        html = ('<table><tr style="height:30.5pt"><td style="vertical-align:middle">'
+                '<p style="text-align:center; font-size:12pt"><span style="font-size:11pt">가</span></p></td>'
+                '<td style="vertical-align:top"><p style="text-align:justify"><span>나</span></p></td></tr></table>')
+        t = convert([html])["tables"][0]
+        self.assertEqual(t["h"], [30.5])
+        a, b = t["cells"]
+        self.assertEqual((a["va"], a["al"], a["sz"]), ("c", "c", 11.0))   # 글자 크기는 span 이 먼저
+        self.assertFalse({"va", "al", "sz"} & set(b))
+
+    def test_docx_align_size_height(self):
+        """al·va·sz·h → Word 문단 정렬·칸 세로 정렬·글자 크기·행 최소 높이. 쪽보다 넓은 표는 글자·높이도 같은 비율로"""
+        from docx import Document as Docx
+        from docx.enum.table import WD_ALIGN_VERTICAL, WD_ROW_HEIGHT_RULE
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.shared import Pt
+        from . import docx_export
+        from .docs import layout
+        cells = [{"r": 0, "c": 0, "t": "가운데", "al": "c", "va": "c", "sz": 12}, {"r": 0, "c": 1, "t": "오른쪽", "al": "r", "va": "b"},
+                 {"r": 1, "c": 0, "t": "보통"}, {"r": 1, "c": 1, "t": "작게", "sz": 6}]
+        for widths, scale in (([100, 200], 1.0), ([482, 482], 0.5)):   # 쪽 너비(482pt)의 두 배 → 절반으로
+            doc = Docx()
+            docx_export._table(doc, layout.decode(layout.encode(2, 2, cells, widths, [40, 0])))
+            buf = io.BytesIO()
+            doc.save(buf)
+            tbl = Docx(io.BytesIO(buf.getvalue())).tables[0]
+            mid, right = tbl.cell(0, 0), tbl.cell(0, 1)
+            self.assertEqual(mid.paragraphs[0].alignment, WD_ALIGN_PARAGRAPH.CENTER)
+            self.assertEqual(mid.vertical_alignment, WD_ALIGN_VERTICAL.CENTER)
+            self.assertEqual(right.paragraphs[0].alignment, WD_ALIGN_PARAGRAPH.RIGHT)
+            self.assertEqual(right.vertical_alignment, WD_ALIGN_VERTICAL.BOTTOM)
+            self.assertIsNone(tbl.cell(1, 0).paragraphs[0].alignment)
+            self.assertEqual(mid.paragraphs[0].runs[0].font.size, Pt(max(7, 12 * scale)))
+            self.assertEqual(tbl.cell(1, 0).paragraphs[0].runs[0].font.size, Pt(9))   # 모르면 9pt
+            self.assertEqual(tbl.cell(1, 1).paragraphs[0].runs[0].font.size, Pt(7))   # 7pt 아래로는 안 줄임
+            self.assertEqual((tbl.rows[0].height, tbl.rows[0].height_rule), (Pt(40 * scale), WD_ROW_HEIGHT_RULE.AT_LEAST))
+            self.assertIsNone(tbl.rows[1].height)
+
     def test_hwp_colors(self):
         from .docs.extract import _bgr, _look
         self.assertEqual(_bgr(0x00EFCDC0), "C0CDEF")   # COLORREF 는 BGR 순서

@@ -5,7 +5,8 @@
 import io
 
 from docx import Document
-from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_ROW_HEIGHT_RULE, WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
@@ -217,6 +218,22 @@ def _tcpr_put(tcpr, el):
     tcpr.append(el)
 
 
+ALIGNS = {"c": WD_ALIGN_PARAGRAPH.CENTER, "r": WD_ALIGN_PARAGRAPH.RIGHT}
+VALIGNS = {"c": WD_ALIGN_VERTICAL.CENTER, "b": WD_ALIGN_VERTICAL.BOTTOM}
+CELL_PT = 9            # 원본 글자 크기를 모를 때
+MIN_CELL_PT = 7        # 표를 쪽에 맞춰 줄여도 이보다 작게는 안 함
+MAX_ROW_PT = 600       # 행 최소 높이 상한 (값이 어긋난 문서 대비)
+
+
+def _cell_size(sz, scale: float) -> float:
+    """칸 글자 크기: 원본 크기('sz')를 표 줄인 비율만큼 줄이고 0.5pt 단위로. 모르면 9pt"""
+    try:
+        v = float(sz) * scale
+    except (TypeError, ValueError):
+        return CELL_PT
+    return max(MIN_CELL_PT, min(72, round(v * 2) / 2))
+
+
 def _table(doc, t: dict):
     """'[[표]]' 줄 → Word 표 (칸 병합 포함). 병합이 겹치는 등 문서 값이 어긋나면 그 병합만 건너뜀"""
     from .docs import layout
@@ -234,6 +251,7 @@ def _table(doc, t: dict):
     # (병합 영역끼리 겹치지 않으므로 아직 병합하지 않은 칸의 참조는 그대로 쓸 수 있음)
     grid_cells = [list(row.cells) for row in table.rows]
     widths = t.get("w")
+    scale = 1.0
     if widths and len(widths) == nc:
         # 원본 열 너비(pt) 비율 그대로. 쪽 너비(여백 뺀 17cm)보다 넓으면 같은 비율로 줄임. 병합하면 칸 너비가 더해짐
         scale = min(1.0, PAGE_WIDTH_PT / sum(widths))
@@ -243,6 +261,13 @@ def _table(doc, t: dict):
             table.columns[i].width = width
             for row in grid_cells:
                 row[i].width = width
+    heights = t.get("h")
+    if heights and len(heights) == nr:
+        # 원본 행 높이를 최소 높이로 (글이 더 많으면 Word 가 늘림). 표를 줄였으면 같은 비율로
+        for row, h in zip(table.rows, heights):
+            if h and h > 0:
+                row.height = Pt(min(h * scale, MAX_ROW_PT))
+                row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
     taken = set()
     for c in sorted(cells, key=lambda c: (c["r"], c["c"])):
         r0, c0 = c["r"], c["c"]
@@ -258,14 +283,20 @@ def _table(doc, t: dict):
                 pass
         # 병합해도 행마다 칸(tc)이 남음(세로 병합) → 배경·선은 그 칸들 모두에
         _cell_look([grid_cells[r][c0]._tc for r in range(r0, r0 + c["rs"])], c)
+        if c.get("va") in VALIGNS:
+            cell.vertical_alignment = VALIGNS[c["va"]]
         color = _rgb(c.get("fg"))
+        size = _cell_size(c.get("sz"), scale)
+        align = ALIGNS.get(c.get("al"))
         p = cell.paragraphs[0]
         for i, line in enumerate((c.get("t") or "").split("\n")):
             if i:
                 p = cell.add_paragraph()
             p.paragraph_format.space_after = Pt(0)
+            if align is not None:
+                p.alignment = align
             run = p.add_run(line)
-            _font(run, size=9, bold=True if c.get("b") else None)
+            _font(run, size=size, bold=True if c.get("b") else None)
             if color:
                 run.font.color.rgb = color
     doc.add_paragraph()

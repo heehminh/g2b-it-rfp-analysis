@@ -70,7 +70,6 @@ def hwp_to_text(path: Path) -> str:
     sections = sorted(
         (e for e in ole.listdir() if e[0] == "BodyText"),
         key=lambda e: int(re.sub(r"\D", "", e[1]) or 0))
-    fills, chars = _hwp_styles(ole, compressed)
     lines = []
     for entry in sections:
         raw = ole.openstream(entry).read()
@@ -187,7 +186,8 @@ def extract_file(path: Path) -> str | None:
 
 TAG_TABLE = TAG_BEGIN + 61
 TAG_BORDER_FILL = TAG_BEGIN + 4    # DocInfo: 칸 테두리·배경
-TAG_CHAR_SHAPE = TAG_BEGIN + 5     # DocInfo: 글자 모양 (색·굵기)
+TAG_CHAR_SHAPE = TAG_BEGIN + 5     # DocInfo: 글자 모양 (색·굵기·크기)
+TAG_PARA_SHAPE = TAG_BEGIN + 9     # DocInfo: 문단 모양 (정렬)
 TAG_PARA_CHAR_SHAPE = TAG_BEGIN + 52
 
 # 선 종류 → Word 선 이름 (HWP 숫자 / HWPX 이름). None = 선 없음
@@ -199,6 +199,16 @@ HWPX_STROKES = {"NONE": None, "SOLID": "single", "DASH": "dashed", "DOT": "dotte
                 "DOUBLE_WAVE": "doubleWave"}
 HWP_WIDTH_MM = [0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0]
 THIN = ["single", 0.5, "000000"]   # 보통 표 선 → 따로 적지 않음 (Word 기본 선)
+# 정렬 → layout 'al'·'va'. 왼쪽·양쪽·배분 정렬과 위 정렬은 Word 기본(왼쪽 위)이라 적지 않음
+HWP_ALIGN = {2: "r", 3: "c"}            # 문단 모양 속성 bit 2~4: 0 양쪽, 1 왼쪽, 2 오른쪽, 3 가운데, 4 배분, 5 나눔
+HWP_VALIGN = {1: "c", 2: "b"}           # 칸 리스트 헤더 속성 bit 21~22: 0 위, 1 가운데, 2 아래
+HWPX_ALIGN = {"CENTER": "c", "RIGHT": "r"}
+HWPX_VALIGN = {"CENTER": "c", "BOTTOM": "b"}
+
+
+def _size(hwpunit: int) -> dict:
+    """글자 크기(1/100 pt) → layout 'sz'. 이상한 값이면 빈 사전"""
+    return {"sz": hwpunit / 100} if 100 <= hwpunit <= 20000 else {}
 
 
 def _look(sides: list, bg: str | None) -> dict:
@@ -224,9 +234,9 @@ def _bgr(v: int) -> str:
     return "%02X%02X%02X" % (v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF)
 
 
-def _hwp_styles(ole, compressed) -> tuple[list[dict], list[dict]]:
-    """DocInfo → (칸 모양 목록[id-1], 글자 모양 목록[id]). 읽지 못하면 빈 목록 (선·색 없이 표만)"""
-    fills, chars = [], []
+def _hwp_styles(ole, compressed) -> tuple[list[dict], list[dict], list[dict]]:
+    """DocInfo → (칸 모양 목록[id-1], 글자 모양 목록[id], 문단 모양 목록[id]). 읽지 못하면 빈 목록 (선·색 없이 표만)"""
+    fills, chars, paras = [], [], []
     try:
         raw = ole.openstream("DocInfo").read()
         data = zlib.decompress(raw, -15) if compressed else raw
@@ -243,12 +253,16 @@ def _hwp_styles(ole, compressed) -> tuple[list[dict], list[dict]]:
                     bg = None if v >> 24 else _bgr(v)   # 0xFFFFFFFF = 색 없음
                 fills.append(_look(sides, bg))
             elif tag == TAG_CHAR_SHAPE and len(p) >= 56:
-                attr = struct.unpack_from("<I", p, 46)[0]
+                size, attr = struct.unpack_from("<iI", p, 42)
                 color = _bgr(struct.unpack_from("<I", p, 52)[0])
-                chars.append({**({"fg": color} if color != "000000" else {}), **({"b": 1} if attr & 2 else {})})
+                chars.append({**({"fg": color} if color != "000000" else {}), **({"b": 1} if attr & 2 else {}),
+                              **_size(size)})
+            elif tag == TAG_PARA_SHAPE and len(p) >= 4:
+                al = HWP_ALIGN.get((struct.unpack_from("<I", p, 0)[0] >> 2) & 7)
+                paras.append({"al": al} if al else {})
     except (OSError, zlib.error, struct.error):
-        return [], []
-    return fills, chars
+        return [], [], []
+    return fills, chars, paras
 TBL_ID = b" lbt"   # 컨트롤 ID 'tbl ' (리틀 엔디언)
 
 
@@ -268,7 +282,7 @@ def hwp_layout(path: Path) -> str:
     compressed = props & 1
     sections = sorted((e for e in ole.listdir() if e[0] == "BodyText"),
                       key=lambda e: int(re.sub(r"\D", "", e[1]) or 0))
-    fills, chars = _hwp_styles(ole, compressed)
+    fills, chars, paras = _hwp_styles(ole, compressed)
     lines = []
     for entry in sections:
         raw = ole.openstream(entry).read()
@@ -279,14 +293,14 @@ def hwp_layout(path: Path) -> str:
             t = stack.pop()
             for c in t["cells"]:
                 c["t"] = _cell_text(c.pop("parts"))
-                c.pop("_text", None)
-                c.pop("_char", None)
+                for k in ("_text", "_char", "_para"):
+                    c.pop(k, None)
             if stack and stack[-1]["cur"] is not None:   # 표 안의 표 → 바깥 칸의 글로
                 inner = layout.flat(layout.encode(t["nr"], t["nc"], t["cells"]))
                 stack[-1]["cur"]["parts"].append(inner)
             elif t["cells"]:
                 nr, nc, cells = layout.grid(t["cells"], t["nr"], t["nc"])
-                lines.append(layout.encode(nr, nc, cells, layout.col_widths(cells, nc)))
+                lines.append(layout.encode(nr, nc, cells, layout.col_widths(cells, nc), layout.row_heights(cells, nr)))
 
         for tag, level, payload in records(data):
             while stack and level <= stack[-1]["lvl"]:
@@ -296,9 +310,13 @@ def hwp_layout(path: Path) -> str:
             elif stack and level == stack[-1]["lvl"] + 1 and tag == TAG_TABLE and len(payload) >= 8:
                 stack[-1]["nr"], stack[-1]["nc"] = struct.unpack_from("<HH", payload, 4)
             elif stack and level == stack[-1]["lvl"] + 1 and tag == TAG_LIST_HEADER and len(payload) >= 20:
-                col, row, cs, rs, width = struct.unpack_from("<HHHHI", payload, 8)
-                # 칸 너비: HWPUNIT(1/7200 인치) → pt
-                cell = {"r": row, "c": col, "rs": rs or 1, "cs": cs or 1, "w": width / 100, "parts": []}
+                col, row, cs, rs, width, height = struct.unpack_from("<HHHHII", payload, 8)
+                # 칸 너비·높이: HWPUNIT(1/7200 인치) → pt
+                cell = {"r": row, "c": col, "rs": rs or 1, "cs": cs or 1, "w": width / 100, "hh": height / 100,
+                        "parts": []}
+                va = HWP_VALIGN.get((struct.unpack_from("<I", payload, 2)[0] >> 21) & 3)
+                if va:
+                    cell["va"] = va
                 if len(payload) >= 34:   # 칸 모양 번호 (1부터)
                     bf = struct.unpack_from("<H", payload, 32)[0]
                     if 0 < bf <= len(fills):
@@ -307,12 +325,17 @@ def hwp_layout(path: Path) -> str:
                 stack[-1]["cur"] = cell
             elif (tag == TAG_PARA_CHAR_SHAPE and stack and stack[-1]["cur"] is not None
                   and stack[-1]["cur"].pop("_text", False) and len(payload) >= 8):
-                # 칸에서 글이 있는 첫 문단의 첫 글자 모양 = 칸 글자 색·굵기
+                # 칸에서 글이 있는 첫 문단의 첫 글자 모양 = 칸 글자 색·굵기·크기, 그 문단 모양 = 칸 가로 정렬
                 cur = stack[-1]["cur"]
                 cs_id = struct.unpack_from("<I", payload, 4)[0]
-                if "_char" not in cur and cs_id < len(chars):
-                    cur.update(chars[cs_id])
+                if "_char" not in cur:
+                    if cs_id < len(chars):
+                        cur.update(chars[cs_id])
+                    if cur.get("_para") is not None and cur["_para"] < len(paras):
+                        cur.update(paras[cur["_para"]])
                 cur["_char"] = 1
+            elif tag == TAG_PARA_HEADER and stack and stack[-1]["cur"] is not None and len(payload) >= 10:
+                stack[-1]["cur"]["_para"] = struct.unpack_from("<H", payload, 8)[0]
             elif tag == TAG_PARA_TEXT:
                 t = para_text(payload).replace("\n", " ").strip()
                 if stack and stack[-1]["cur"] is not None:
@@ -357,9 +380,13 @@ def hwpx_layout(path: Path) -> str:
                 size = next((x for x in tc if _local(x.tag) == "cellSz"), None)
                 if addr is None:
                     continue
-                parts = []
+                parts, first = [], None
                 for p in (x for x in tc.iter() if _local(x.tag) == "p"):
                     parts.append(text_of(p))
+                    if first is None and parts[-1].strip():
+                        first = p   # 글이 있는 첫 문단 = 칸 가로 정렬
+                sub = next((x for x in tc if _local(x.tag) == "subList"), None)
+                va = HWPX_VALIGN.get(sub.get("vertAlign")) if sub is not None else None
                 for inner in (x for x in tc.iter() if _local(x.tag) == "tbl"):
                     parts.append(layout.flat(layout.encode(*table(inner))))
                 run = next((r for r in tc.iter() if _local(r.tag) == "run"
@@ -368,17 +395,20 @@ def hwpx_layout(path: Path) -> str:
                               "rs": int(span.get("rowSpan", 1)) if span is not None else 1,
                               "cs": int(span.get("colSpan", 1)) if span is not None else 1,
                               "w": int(size.get("width", 0) or 0) / 100 if size is not None else 0,   # HWPUNIT → pt
+                              "hh": int(size.get("height", 0) or 0) / 100 if size is not None else 0,
                               "t": _cell_text(parts),
                               **fills.get(tc.get("borderFillIDRef"), {}),
-                              **(chars.get(run.get("charPrIDRef"), {}) if run is not None else {})})
+                              **(chars.get(run.get("charPrIDRef"), {}) if run is not None else {}),
+                              **(paras.get(first.get("paraPrIDRef"), {}) if first is not None else {}),
+                              **({"va": va} if va else {})})
         nr, nc, cells = layout.grid(cells, int(tbl.get("rowCnt", 0) or 0), int(tbl.get("colCnt", 0) or 0))
-        return nr, nc, cells, layout.col_widths(cells, nc)
+        return nr, nc, cells, layout.col_widths(cells, nc), layout.row_heights(cells, nr)
 
     lines = []
     with zipfile.ZipFile(path) as z:
         if sum(i.file_size for i in z.infolist()) > HWPX_MAX_UNCOMPRESSED:
             return ""
-        fills, chars = _hwpx_styles(z)
+        fills, chars, paras = _hwpx_styles(z)
         names = sorted((n for n in z.namelist() if re.match(r"Contents/section\d+\.xml", n)),
                        key=lambda n: int(re.sub(r"\D", "", n) or 0))
         for n in names:
@@ -399,15 +429,16 @@ def _hwpx_color(v: str | None) -> str | None:
     return v if re.fullmatch(r"[0-9A-F]{6}", v) else None   # 'none' 등 = 색 없음
 
 
-def _hwpx_styles(z) -> tuple[dict, dict]:
-    """Contents/header.xml → ({borderFill id: 칸 키}, {charPr id: 글자 키}). 없거나 읽지 못하면 빈 사전"""
+def _hwpx_styles(z) -> tuple[dict, dict, dict]:
+    """Contents/header.xml → ({borderFill id: 칸 키}, {charPr id: 글자 키}, {paraPr id: 정렬 키}).
+    없거나 읽지 못하면 빈 사전"""
     import xml.etree.ElementTree as ET
 
-    fills, chars = {}, {}
+    fills, chars, paras = {}, {}, {}
     try:
         root = ET.fromstring(z.read("Contents/header.xml"))
     except (KeyError, ET.ParseError):
-        return fills, chars
+        return fills, chars, paras
     for el in root.iter():
         name = _local(el.tag)
         if name == "borderFill":
@@ -426,8 +457,14 @@ def _hwpx_styles(z) -> tuple[dict, dict]:
         elif name == "charPr":
             color = _hwpx_color(el.get("textColor"))
             bold = any(_local(x.tag) == "bold" for x in el)
-            chars[el.get("id")] = {**({"fg": color} if color and color != "000000" else {}), **({"b": 1} if bold else {})}
-    return fills, chars
+            height = el.get("height") or ""
+            chars[el.get("id")] = {**({"fg": color} if color and color != "000000" else {}), **({"b": 1} if bold else {}),
+                                   **(_size(int(height)) if height.isdigit() else {})}
+        elif name == "paraPr":
+            align = next((x for x in el.iter() if _local(x.tag) == "align"), None)
+            al = HWPX_ALIGN.get(align.get("horizontal")) if align is not None else None
+            paras[el.get("id")] = {"al": al} if al else {}
+    return fills, chars, paras
 
 
 def _ancestors(root, target) -> list:

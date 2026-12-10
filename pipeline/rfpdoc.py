@@ -238,7 +238,7 @@ def replace_spot(sections: list[dict], key, new: str) -> bool:
     text = text[:at] + new + text[at + len(old):]
     if t is not None:
         t["cells"][ci]["t"] = text
-        lines[li] = layout.encode(t["nr"], t["nc"], t["cells"], t.get("w"))
+        lines[li] = layout.encode_table(t)
     else:
         lines[li] = text
     s["body"] = "\n".join(lines)

@@ -71,7 +71,8 @@ def build(src: dict) -> tuple[dict, dict[str, int]]:
                 t = TABLES[tid]
                 cells = [{**c, "t": "\n".join(norm(x) for x in c["t"].split("\n"))} for c in t["cells"]]
                 w = {"w": [round(x, 1) for x in t["w"]]} if t.get("w") else {}
-                res.append((i, PREFIX + json.dumps({"nr": t["nr"], "nc": t["nc"], **w, "cells": cells},
+                h = {"h": [round(x, 1) for x in t["h"]]} if t.get("h") else {}
+                res.append((i, PREFIX + json.dumps({"nr": t["nr"], "nc": t["nc"], **w, **h, "cells": cells},
                                                    ensure_ascii=False, separators=(",", ":"))))
         return res
 
