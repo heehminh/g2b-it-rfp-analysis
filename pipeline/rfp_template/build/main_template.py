@@ -8,13 +8,13 @@
   Ⅲ 의 사업명·기간·사업비·계약방법은 자리표시({사업명} 등)로 초안 값을 채움
 - Ⅵ~Ⅹ: 원문 그대로. 기관명·담당자는 자리표시, 사업마다 다른 조항('본 사업은 …')은 '[확인 필요]'
 """
-import hashlib
 import json
 import re
 
 from pipeline import rfpdoc
 from pipeline.docs import layout
 from pipeline.docs.layout import PREFIX
+from pipeline.rfp_template.build import people
 
 SOURCE_SHA256 = "e815e160c1fa1c35ad2e524881fab34e26a0a2c9932ca6ed9da6293db872766b"
 
@@ -33,11 +33,8 @@ PERSON_SHA256 = {
 def leftovers(body: str) -> dict:
     """→ {흔적: 개수} (남은 것만). 이름은 한글 3자 조각·영숫자 낱말마다 SHA-256 을 맞춰 봄"""
     found = {w: n for w in LEFTOVERS if (n := len(re.findall(w, body)))}
-    words = re.findall(r"[A-Za-z0-9._]+", body)
-    words += [run[i:i + 3] for run in re.findall(r"[가-힣]{3,}", body) for i in range(len(run) - 2)]
-    people = sum(hashlib.sha256(w.encode()).hexdigest() in PERSON_SHA256 for w in words)
-    if people:
-        found["담당자 이름"] = people
+    if n := people.hits(body, PERSON_SHA256):
+        found["담당자 이름"] = n
     return found
 
 CHECK = "[확인 필요] "

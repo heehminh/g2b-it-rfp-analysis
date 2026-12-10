@@ -7,9 +7,15 @@ import json
 import re
 
 from pipeline.docs.layout import PREFIX
+from pipeline.rfp_template.build import people
 
 # 원본 기관·사업·담당자 흔적. 하나라도 남으면 build() 가 실패로 알림
-LEFTOVERS = ("인터넷진흥원", "KISA", "kisa", "진흥원", "데이터 금고", "이현철", "김유나", "061-", "2022", "나주")
+LEFTOVERS = ("인터넷진흥원", "KISA", "kisa", "진흥원", "데이터 금고", "061-", "2022", "나주")
+# 원본 담당자 이름은 저장소에 글로 두지 않고 SHA-256 만 둔다 (people.hits)
+PERSON_SHA256 = {
+    "4155098258b583be011f0210f8d2e5308a6a28de19adf7649ddc4e25edc53bfc",
+    "72fd4a9b2ff4b42e389e19a0bcca4237956aceb662f74ce4594e7af887479579",
+}
 
 GLYPH = {"": "○", "□": "□", "❍": "❍"}
 CHECK = "[확인 필요] "
@@ -134,7 +140,7 @@ def build(src: dict) -> tuple[dict, dict[str, int]]:
         ],
     }
     body = "\n".join(c.get("body", "") for c in data["chapters"])
-    return data, {w: body.count(w) for w in LEFTOVERS}
+    return data, {**{w: body.count(w) for w in LEFTOVERS}, "담당자 이름": people.hits(body, PERSON_SHA256)}
 
 
 def dumps(data: dict) -> str:
