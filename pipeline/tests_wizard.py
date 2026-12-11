@@ -1324,20 +1324,24 @@ class RebuildLayoutTests(TestCase):
 
 def make_pdf(pages: list[list[str]]) -> bytes:
     """시험용 아주 작은 PDF (A4, Helvetica). pages = 쪽마다 그리기 명령 목록.
-    ('line', x0, y0, x1, y1) 선 / ('text', x, y, 글) 글자. 좌표는 PDF 식(왼쪽 아래가 0)"""
-    objs = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    ('line', x0, y0, x1, y1) 선 / ('text', x, y, 글) 글자 / ('bold', x, y, 글) 굵은 글자(Helvetica-Bold) /
+    ('fill', x0, y0, x1, y1, 회색 0~1) 칠한 사각형. 좌표는 PDF 식(왼쪽 아래가 0)"""
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"]
     kids = []
     for cmds in pages:
         ops = []
         for c in cmds:
             if c[0] == "line":
                 ops.append(f"0.5 w {c[1]} {c[2]} m {c[3]} {c[4]} l S")
+            elif c[0] == "fill":
+                ops.append(f"{c[5]} g {c[1]} {c[2]} {c[3] - c[1]} {c[4] - c[2]} re f 0 g")
             else:
-                ops.append(f"BT /F1 10 Tf {c[1]} {c[2]} Td ({c[3]}) Tj ET")
+                ops.append(f"BT /{'F2' if c[0] == 'bold' else 'F1'} 10 Tf {c[1]} {c[2]} Td ({c[3]}) Tj ET")
         stream = "\n".join(ops)
         objs.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
         objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {len(objs)} 0 R "
-                    "/Resources << /Font << /F1 3 0 R >> >> >>")
+                    "/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>")
         kids.append(len(objs))
     objs[1] = f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] /Count {len(kids)} >>"
     out, offs = b"%PDF-1.4\n", []
@@ -1351,13 +1355,16 @@ def make_pdf(pages: list[list[str]]) -> bytes:
     return out
 
 
-def open_table(top: float, rows: list[tuple[str, str]], x0=100, mid=200, x1=500, h=20) -> list[tuple]:
-    """바깥 왼쪽·오른쪽 선이 없는 표 (가로줄 + 가운데 세로선 하나). top = 맨 윗선 y"""
-    cmds = [("line", x0, top - h * i, x1, top - h * i) for i in range(len(rows) + 1)]
+def open_table(top: float, rows: list[tuple[str, str]], x0=100, mid=200, x1=500, h=20, head=None) -> list[tuple]:
+    """바깥 왼쪽·오른쪽 선이 없는 표 (가로줄 + 가운데 세로선 하나). top = 맨 윗선 y.
+    head = 회색이면 첫 행을 그 색으로 칠하고 굵은 글자로 (머리글 모양)"""
+    cmds = [("fill", x0, top - h, x1, top, head)] if head is not None else []
+    cmds += [("line", x0, top - h * i, x1, top - h * i) for i in range(len(rows) + 1)]
     cmds.append(("line", mid, top, mid, top - h * len(rows)))
     for i, (a, b) in enumerate(rows):
         y = top - h * i - 14
-        cmds += [("text", x0 + 5, y, a), ("text", mid + 5, y, b)]
+        kind = "bold" if head is not None and i == 0 else "text"
+        cmds += [(kind, x0 + 5, y, a), (kind, mid + 5, y, b)]
     return cmds
 
 
@@ -1481,6 +1488,36 @@ class PdfLayoutTests(SimpleTestCase):
         apart = [x for x in self.layout([first, again]) if x.startswith("[[표]]")]
         self.assertEqual(len(apart), 2)
         self.assertEqual(self.cells(apart[1])[0][4], "Name")
+
+    def test_cell_style(self):
+        """칸 서식: 칠한 사각형 → 'bg', 굵은 글꼴·겹쳐 찍은 굵은 글씨 → 'b', 칸 가운데·오른쪽 글 → 'al', 글자 크기 'sz'"""
+        page = open_table(700, [("Name", "Value"), ("A", "1"), ("Sum", "9")], head=0.75)
+        # 셋째 행: 오른쪽 칸 '9'를 오른쪽 끝에, 왼쪽 칸 'Sum'을 가운데에 다시 놓고, 'Sum'은 겹쳐 찍어 굵게 (한글 PDF 방식)
+        page = [c for c in page if c[-1] not in ("Sum", "9")]
+        page += [("text", 141, 646, "Sum"), ("text", 141.3, 646, "Sum"), ("text", 492, 646, "9")]   # Sum 너비 약 18pt
+        lines = self.layout([page])
+        from .docs import layout
+        cells = {c["t"]: c for c in layout.decode(lines[0])["cells"]}
+        self.assertEqual({k: cells["Name"].get(k) for k in ("bg", "b", "sz")}, {"bg": "BFBFBF", "b": 1, "sz": 10.0})
+        self.assertEqual({k: cells["A"].get(k) for k in ("bg", "b", "al")}, {"bg": None, "b": None, "al": None})
+        self.assertEqual((cells["Sum"].get("b"), cells["Sum"].get("al")), (1, "c"))
+        self.assertEqual(cells["9"].get("al"), "r")
+
+    def test_join_repeated_head_row(self):
+        """쪽을 넘는 표의 첫 행이 같아도 머리글 모양(모든 칸 배경 또는 굵게)이면 잇고 'hd', 다음 쪽 머리글 행은 뺌.
+        머리글 모양이 아니면 전처럼 따로 (test_join_across_pages)"""
+        first = open_table(140, [("Name", "Value"), ("A", "1")], head=0.75)
+        again = open_table(800, [("Name", "Value"), ("B", "2")], head=0.75)
+        tables = [x for x in self.layout([first, again]) if x.startswith("[[표]]")]
+        self.assertEqual(len(tables), 1)
+        from .docs import layout
+        self.assertEqual(layout.decode(tables[0]).get("hd"), 1)
+        self.assertEqual([c[4] for c in self.cells(tables[0])], ["Name", "Value", "A", "1", "B", "2"])
+        # 요구사항 표가 쪽마다 하나씩 (첫 행도 칠하고, 본문의 항목 이름 칸 'Kind' 도 칠해 되풀이): 이으면 둘째 요구사항이 사라짐
+        req = lambda top, v: (open_table(top, [("ID", "SFR-1"), ("Kind", v)], head=0.75)
+                              + [("fill", 100, top - 40, 200, top - 20, 0.9)])
+        tables = [x for x in self.layout([req(140, "a"), req(800, "b")]) if x.startswith("[[표]]")]
+        self.assertEqual(len(tables), 2)
 
     def test_no_table_keeps_text(self):
         """표가 없어도 글 줄을 돌려줌 (빈 글이면 마법사가 단계마다 다시 만듦)"""

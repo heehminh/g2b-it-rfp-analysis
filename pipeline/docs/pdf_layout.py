@@ -11,7 +11,9 @@
 - 표 밖 글: 칸 안 글자를 뺀 나머지를 줄로. 쪽 위·아래 띠에서 여러 쪽에 똑같이 되풀이되는 줄(머리말·꼬리말)과 쪽 번호는 뺌.
 - 쪽을 넘는 표: 앞 쪽 마지막이 표이고 다음 쪽 처음이 같은 열 경계의 표이면 한 표로 이음.
   첫 행이 같으면 잇지 않음(_continues).
-- 서식: 지금은 구조와 글만 (칸 배경·굵기 등은 넣지 않음 → Word 기본 모양).
+- 서식 (_style): 칸 배경 'bg'(칸을 덮는 칠한 사각형·도형 중 위에 그린 것, 흰색은 빼고), 칸 글자의 대표 모양
+  'b'(굵은 글꼴 이름이거나 겹쳐 찍은 굵은 글씨가 반 넘게)·'fg'(검정이 아닌 색)·'sz'(크기), 가로 정렬 'al'(줄마다 칸 가운데·오른쪽).
+  쪽을 넘는 표의 첫 행이 같아도 그 행이 머리글 모양(모든 칸이 배경 또는 굵게)이면 잇고 'hd'(머리글 반복) (_continues).
 - 확인(2026-12-10, 실제 공공기관 PDF 14건, 저장소에 넣지 않음): 쪽 글자 중 빠진 것 0.09% 이하, 두 번 나온 것 0.06% 이하.
   보통 쪽당 0.2~0.3초.
 - 무거운 쪽·시간 상한 (_fast_lines): 그림이나 윤곽선 글자를 아주 작은 선 조각 수만 개로 그린 쪽은 pdfminer 가 읽는 데만
@@ -99,11 +101,13 @@ def _dedupe(page):
     for c in page.chars:
         key = (c["text"], round(c["size"], 1))
         bucket = round(c["top"] / 4)
-        if any(abs(c["x0"] - x) <= 1.6 and abs(c["top"] - y) <= 1.6
-               for b in (bucket - 1, bucket, bucket + 1) for x, y in kept.get(key + (b,), ())):
+        first = next((k for b in (bucket - 1, bucket, bucket + 1) for k in kept.get(key + (b,), ())
+                      if abs(c["x0"] - k["x0"]) <= 1.6 and abs(c["top"] - k["top"]) <= 1.6), None)
+        if first is not None:
             drop.add(id(c))
+            first["dup"] = True   # 겹쳐 찍은 굵은 글씨 (_style 의 'b')
         else:
-            kept.setdefault(key + (bucket,), []).append((c["x0"], c["top"]))
+            kept.setdefault(key + (bucket,), []).append(c)
     return page.filter(lambda o: id(o) not in drop) if drop else page
 
 
@@ -160,6 +164,107 @@ def _tables(t) -> list[dict]:
         box = (xs[0], ys[0], xs[-1], ys[-1])
         out.append({"nr": nr, "nc": nc, "cells": cells, "xs": xs, "ys": ys, "bbox": box, "top": box[1], "bottom": box[3]})
     return out
+
+
+BOLD_FONT = re.compile(r"bold|black|heavy|extrabold|demibold|semibold", re.I)
+FONT_SIZES = (4.0, 40.0)
+
+
+def _hex(color) -> str | None:
+    """pdfplumber 색 (회색 (g,)·RGB·CMYK 튜플, 또는 숫자) → 'RRGGBB'. 무늬(이름) 등 모르는 것은 None"""
+    if isinstance(color, (int, float)):
+        color = (color,)
+    if not isinstance(color, (tuple, list)) or not all(isinstance(v, (int, float)) for v in color):
+        return None
+    if len(color) == 1:
+        rgb = (color[0],) * 3
+    elif len(color) == 3:
+        rgb = tuple(color)
+    elif len(color) == 4:
+        c, m, y, k = color
+        rgb = ((1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k))
+    else:
+        return None
+    return "".join(f"{max(0, min(255, round(v * 255))):02X}" for v in rgb)
+
+
+def _fills(page) -> list[tuple]:
+    """칠한 사각형·도형 [(bbox, 'RRGGBB')] (그린 차례 = 뒤가 위)"""
+    out = []
+    for o in page.rects + page.curves:
+        if o.get("fill"):
+            color = _hex(o.get("non_stroking_color"))
+            if color:
+                out.append(((o["x0"], o["top"], o["x1"], o["bottom"]), color))
+    return out
+
+
+def _style(table: dict, chars: list[dict], fills: list[tuple], skip: list[tuple]) -> None:
+    """표 칸마다 'bg'·'b'·'fg'·'sz'·'al' (모듈 설명 '서식'). skip = 표 안의 다른(안쪽) 표 bbox: 그 글자는 셈하지 않음.
+    글자는 가운데 점이 든 칸에 한 번만 나눔 (칸마다 쪽 글자를 다 훑으면 큰 표가 많은 PDF 가 3~4배 느려짐)"""
+    from bisect import bisect_right
+    box, xs, ys = table["bbox"], table["xs"], table["ys"]
+    at = {}
+    for c in table["cells"]:
+        for r in range(c["r"], c["r"] + c["rs"]):
+            for k in range(c["c"], c["c"] + c["cs"]):
+                at[(r, k)] = c
+    own: dict[int, list] = {}
+    for ch in chars:
+        cx, cy = _center(ch)
+        if not (box[0] - 1 <= cx <= box[2] + 1 and box[1] - 1 <= cy <= box[3] + 1) or not ch["text"].strip():
+            continue
+        if any(k[0] - 1 <= cx <= k[2] + 1 and k[1] - 1 <= cy <= k[3] + 1 for k in skip):
+            continue
+        c = at.get((min(max(bisect_right(ys, cy) - 1, 0), table["nr"] - 1), min(max(bisect_right(xs, cx) - 1, 0), table["nc"] - 1)))
+        if c is not None:
+            own.setdefault(id(c), []).append(ch)
+    # 표보다 크게 벗어나지 않는 칠만 (쪽 전체 배경 상자는 빼고)
+    near = [(b, col) for b, col in fills
+            if b[0] >= box[0] - 6 and b[1] >= box[1] - 6 and b[2] <= box[2] + 6 and b[3] <= box[3] + 6]
+    for c in table["cells"]:
+        bb = c["bb"]
+        cx, cy = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
+        bg = next((col for b, col in reversed(near) if b[0] - 1 <= cx <= b[2] + 1 and b[1] - 1 <= cy <= b[3] + 1), None)
+        if bg and bg != "FFFFFF":
+            c["bg"] = bg
+        mine = own.get(id(c))
+        if not mine:
+            continue
+        n = len(mine)
+        if sum(1 for ch in mine if ch.get("dup") or BOLD_FONT.search(ch.get("fontname") or "")) * 2 > n:
+            c["b"] = 1
+        fg, k = Counter(_hex(ch.get("non_stroking_color")) for ch in mine).most_common(1)[0]
+        if fg and fg != "000000" and k * 2 > n:
+            c["fg"] = fg
+        sz = Counter(round(ch["size"] * 2) / 2 for ch in mine).most_common(1)[0][0]
+        if FONT_SIZES[0] <= sz <= FONT_SIZES[1]:
+            c["sz"] = sz
+        al = _align(mine, bb)
+        if al:
+            c["al"] = al
+
+
+def _align(chars: list[dict], bb: tuple) -> str | None:
+    """칸 글의 가로 정렬: 줄마다 왼쪽·오른쪽 빈 곳을 봄. 모든 줄이 가운데면 'c', 모두 오른쪽에 붙고 왼쪽이 비면 'r'.
+    줄이 칸을 거의 채우면 판단하지 않음 (왼쪽 정렬·양쪽 정렬은 Word 기본)"""
+    rows: dict = {}
+    for ch in chars:
+        rows.setdefault(round((ch["top"] + ch["bottom"]) / 2 / 3), []).append(ch)
+    width = bb[2] - bb[0]
+    kinds = set()
+    for row in rows.values():
+        left, right = min(ch["x0"] for ch in row) - bb[0], bb[2] - max(ch["x1"] for ch in row)
+        if left + right < max(6.0, width * 0.08):
+            kinds.add("full")
+        elif abs(left - right) <= max(3.0, width * 0.06):
+            kinds.add("c")
+        elif right <= 6 and left > right + 6:
+            kinds.add("r")
+        else:
+            kinds.add("l")
+    kinds.discard("full")
+    return kinds.pop() if len(kinds) == 1 and kinds <= {"c", "r"} else None
 
 
 def _inside(inner, outer, tol: float = 2.0) -> bool:
@@ -235,15 +340,34 @@ def _continues(a: dict, b: dict) -> bool:
     가릴 수 없어 잇지 않음 → 이으면 둘째 표의 첫 행을 머리글로 잘못 빼게 됨 (실제 PDF 에서 25행이 빠졌음)"""
     rows_a, rows_b = _rows(a), _rows(b)
     return (a["bottom"] > a["ph"] * (1 - 2 * BAND) and b["top"] < b["ph"] * 2 * BAND and _same_cols(a, b)
-            and bool(rows_a) and bool(rows_b) and rows_a[0] != rows_b[0])
+            and bool(rows_a) and bool(rows_b) and (rows_a[0] != rows_b[0] or _repeat_head(a, b)))
+
+
+def _repeat_head(a: dict, b: dict) -> bool:
+    """b 첫 행이 a 의 머리글 반복인가: 첫 행이 같고, 칸이 둘 이상이며 행 병합·빈칸 없이 모든 칸이 머리글 모양(배경 또는 굵게).
+    요구사항 표(쪽마다 하나씩, 첫 행 '요구사항 번호 │ SFR-002' 도 칠함)는 항목 이름 칸('요구사항 명'·'요구사항 분류' …)을
+    칠해 두고 본문 행마다 되풀이함 → b 본문에 a 본문과 같은 칠한 칸이 있으면 새 표(새 요구사항)로 보고 잇지 않음.
+    (실제 PDF 791·860·902 에서 서로 다른 요구사항 둘이 한 표로 붙고 둘째 요구사항의 번호 행이 빠졌었음)"""
+    head = [c for c in a["cells"] if c["r"] == 0]
+    if not (len(head) >= 2 and all(c.get("rs", 1) == 1 and c["t"] and (c.get("bg") or c.get("b")) for c in head)):
+        return False
+
+    def labels(t):
+        return {c["t"] for c in t["cells"] if c["r"] > 0 and c["t"] and (c.get("bg") or c.get("b"))}
+    return not (labels(a) & labels(b))
 
 
 def _join(a: dict, b: dict) -> None:
-    """b(다음 쪽에 이어진 표)를 a 아래에 붙임"""
+    """b(다음 쪽에 이어진 표)를 a 아래에 붙임. b 첫 행이 머리글 반복이면 빼고 a 에 'hd' (Word 가 쪽마다 다시 보여 줌)"""
+    skip = 1 if _rows(a)[0] == _rows(b)[0] else 0
+    if skip:
+        a["hd"] = 1
     for c in b["cells"]:
-        a["cells"].append({**c, "r": c["r"] + a["nr"]})
-    a["ys"] = a["ys"] + [y - b["ys"][0] + a["ys"][-1] for y in b["ys"][1:]]
-    a["nr"] += b["nr"]
+        if c["r"] >= skip:
+            a["cells"].append({**c, "r": c["r"] - skip + a["nr"]})
+    ys = b["ys"][skip:]
+    a["ys"] = a["ys"] + [y - ys[0] + a["ys"][-1] for y in ys[1:]]
+    a["nr"] += b["nr"] - skip
 
 
 def _encode(t: dict) -> str:
@@ -251,7 +375,7 @@ def _encode(t: dict) -> str:
     widths = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
     heights = [ys[i + 1] - ys[i] for i in range(len(ys) - 1)] if len(ys) - 1 == t["nr"] else None
     nr, nc, cells = layout.grid([{k: v for k, v in c.items() if k != "bb"} for c in t["cells"]], t["nr"], t["nc"])
-    return layout.encode(nr, nc, cells, widths, heights)
+    return layout.encode(nr, nc, cells, widths, heights, head=layout.head_rows(cells, set(range(t.get("hd", 0)))))
 
 
 def pdf_layout(path: Path) -> str:
@@ -272,7 +396,11 @@ def pdf_layout(path: Path) -> str:
                 pages.append((page.height, _fast_lines(reader.pages[i], page.height)))
                 continue
             page = _dedupe(page)
-            tables = _nest([x for t in find_tables(page) for x in _tables(t)], page.chars)
+            raw = [x for t in find_tables(page) for x in _tables(t)]
+            fills = _fills(page)
+            for t in raw:   # 서식은 안쪽 표로 옮기기 전에 (안쪽 표는 _nest 가 그때 글로 바꿈)
+                _style(t, page.chars, fills, [o["bbox"] for o in raw if o is not t and _inside(o["bbox"], t["bbox"])])
+            tables = _nest(raw, page.chars)
             for t in tables:
                 t["ph"] = page.height
             # 칸 안 글자만 표 글. 표 테두리 안이어도 칸을 못 찾은 곳(열 선이 없는 아래쪽 등)의 글은 보통 줄로 남김
