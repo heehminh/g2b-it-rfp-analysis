@@ -7,7 +7,7 @@
   {% for n, label in wiz_labels %}<li class="{% if n == step %}now{% elif n < step %}done{% endif %}"{% if n == step %} aria-current="step"{% endif %}><span>{{ n }}</span>{{ label }}</li>{% endfor %}
 </ol>
 
-<form method="post" class="page wiz" enctype="multipart/form-data" data-wizard>{% csrf_token %}
+<form method="post" class="page wiz" enctype="multipart/form-data" data-wizard data-busy>{% csrf_token %}
 {# 지금 보이지 않는 단계의 값은 숨은 칸으로 들고 다님 #}
 {% if step != 1 and "1" in seen %}{% for f in f1 %}{{ f.as_hidden }}{% endfor %}<input type="hidden" name="seen1" value="1">{% endif %}
 {% if step != 2 and "2" in seen %}{{ f2.source.as_hidden }}{{ f2.doc.as_hidden }}<input type="hidden" name="seen2" value="1">{% endif %}
