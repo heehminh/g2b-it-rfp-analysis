@@ -16,7 +16,7 @@
   허용 목록에 넣었는지 `git status` 로 꼭 확인한다. (`pipeline/rfp_template/standard.json` 이 이 때문에 빠질 뻔했다.)
 - DB 구조를 바꾸기 전에는 `db.sqlite3` 를 `db.sqlite3.bak-YYYYMMDD-<이름>` 으로 복사해 둔다.
 - 테스트
-  - 전체: `PYTHONIOENCODING=utf-8 .venv/Scripts/python manage.py test pipeline` (약 60초, 426개. 테스트 중에는 빠른 비밀번호 해시를 씀 → P3-2)
+  - 전체: `PYTHONIOENCODING=utf-8 .venv/Scripts/python manage.py test pipeline` (약 50초, 426개. 테스트 중에는 빠른 비밀번호 해시를 씀 → P3-2)
   - 마법사·양식·표만: `... manage.py test pipeline.tests_wizard` (약 40초, 72개)
   - 셸에서 한글 코드를 돌릴 때는 stdin 대신 `manage.py shell -c "exec(open(r'경로', encoding='utf-8').read())"`.
 
@@ -403,9 +403,15 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
      해시가 바뀌면 그냥 통과해 버리므로, 저장된 해시 값과 알고리즘 머리가 화면에 없는지 보도록 바꿈.
   2. `tests_gaps.FastClusterTests`: 비교 기준인 예전 묶기 방식이 행 수의 제곱만큼 느림. 3,000행 × 3가지 → 1,000행 × 5가지 (9.1초 → 1.3초).
 - 결과: **605초 → 약 50초**. 나눠 돌릴 필요가 없어져 표시는 붙이지 않음.
-- 남은 것: 가장 느린 것은 기본 양식 전체(표 53개)를 Word 로 만드는 마법사 테스트 6개(각 약 5초, 합 약 30초).
-  Word 만들기에서는 python-docx 의 칸 병합(`cell.merge`, 279번에 약 0.7초)과 글꼴 설정(`_font`, 약 0.5초)이 가장 큼.
-  병합을 XML(gridSpan·vMerge)로 직접 쓰면 앱의 Word 내려받기도 빨라지지만 Word 요소 순서 확인이 다시 필요해 하지 않음.
+- Word 만들기 속도 — ✅ 완료 (2026-12-11)
+  - 칸 병합: python-docx `cell.merge`(병합마다 표 전체를 다시 셈) 대신 `docx_export._merge` 가 XML 을 바로 씀
+    (행마다 첫 칸 gridSpan, 위 칸 vMerge=restart·아래 칸 continue, 가로로 합친 tc 삭제, tcW 합). tcPr 순서는 python-docx 속성이 맞춤.
+  - `_font`: `font.name` 을 거치지 않고 w:rFonts·sz·b 를 rPr 에 바로 씀.
+  - 확인: 기본 양식 + 표 모양이 있는 문서 21개의 document.xml 이 고치기 전과 바이트까지 같음.
+  - 결과: 기본 양식 전체(표 53개) 1.15초 → 0.8초 (새 프로세스 첫 실행, 번갈아 4번씩).
+  - 측정 주의: 이 PC 는 몇 초 계속 돌면 CPU 가 약 3배 느려짐(순수 파이썬 반복문도 같음). 같은 프로세스에서 여러 번 돌리면
+    뒤로 갈수록 느려 보이지만 코드 탓이 아님 → 새 프로세스에서 번갈아 재야 함.
+  - 남은 시간은 python-docx 가 요소를 스키마 순서 자리에 넣는 비용에 고루 퍼져 있음. 더 줄이려면 XML 문자열을 직접 만들어야 해서 하지 않음.
 
 ---
 

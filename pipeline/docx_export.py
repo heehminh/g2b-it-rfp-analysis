@@ -10,7 +10,8 @@ from docx.enum.table import WD_ALIGN_VERTICAL, WD_ROW_HEIGHT_RULE, WD_TABLE_ALIG
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt, RGBColor
+from docx.oxml.simpletypes import ST_Merge
+from docx.shared import Cm, Length, Pt, RGBColor
 
 FONT = "맑은 고딕"
 LABEL_FILL = "F2F2F2"
@@ -20,20 +21,19 @@ META_LABELS = [("org", "발주기관"), ("period", "사업기간"), ("budget", "
                ("manager_dept", "담당 부서"), ("manager_name", "담당자"), ("manager_contact", "연락처")]
 
 
+FONT_ATTRS = tuple(qn(a) for a in ("w:ascii", "w:hAnsi", "w:eastAsia"))
+
+
 def _font(run_or_style, size=None, bold=None):
-    f = run_or_style.font
-    f.name = FONT
-    if size:
-        f.size = Pt(size)
-    if bold is not None:
-        f.bold = bold
+    # 글꼴 이름은 w:rFonts 에 바로 씀 (python-docx 의 font.name 은 같은 일을 더 느리게 함. 글자 수천 개라 차이가 큼)
     rpr = run_or_style._element.get_or_add_rPr()
-    fonts = rpr.find(qn("w:rFonts"))
-    if fonts is None:
-        fonts = OxmlElement("w:rFonts")
-        rpr.append(fonts)
-    for attr in ("w:ascii", "w:hAnsi", "w:eastAsia"):
-        fonts.set(qn(attr), FONT)
+    fonts = rpr.get_or_add_rFonts()   # rPr 안 순서에 맞는 자리 (맨 앞)
+    for attr in FONT_ATTRS:
+        fonts.set(attr, FONT)
+    if size:
+        rpr.sz_val = Pt(size)
+    if bold is not None:
+        rpr._set_bool_val("b", bold)
 
 
 def _shade(cell, fill=LABEL_FILL):
@@ -361,11 +361,8 @@ def _table(doc, t: dict, box=None, avail: float = 0, depth: int = 0):
             continue
         taken |= span
         cell = grid_cells[r0][c0]
-        if len(span) > 1:
-            try:
-                cell = cell.merge(grid_cells[r0 + c["rs"] - 1][c0 + c["cs"] - 1])
-            except Exception:
-                pass
+        if len(span) > 1 and r0 + c["rs"] <= nr and c0 + c["cs"] <= nc:
+            _merge(grid_cells, r0, c0, c["rs"], c["cs"])
         # 병합해도 행마다 칸(tc)이 남음(세로 병합) → 배경·선은 그 칸들 모두에
         _cell_look([grid_cells[r][c0]._tc for r in range(r0, r0 + c["rs"])], c)
         if c.get("va") in VALIGNS:
@@ -389,6 +386,23 @@ def _table(doc, t: dict, box=None, avail: float = 0, depth: int = 0):
         _cell_body(doc, cell, c, scale, ls, max(room, 20), depth)
     if box is None:
         doc.add_paragraph()
+
+
+def _merge(grid_cells, r0: int, c0: int, rs: int, cs: int):
+    """칸 병합을 XML 로 바로: 행마다 첫 칸에 gridSpan(가로), 위 칸 vMerge=restart·아래 칸 vMerge=continue(세로),
+    가로로 합쳐진 칸(tc)은 지움. python-docx 의 cell.merge 와 같은 결과지만 칸마다 표 전체를 다시 세지 않음.
+    병합할 칸은 아직 아무것도 쓰지 않은 새 칸이라 옮길 내용이 없음. tcPr 안 순서는 python-docx 속성이 맞춰 줌"""
+    for r in range(r0, r0 + rs):
+        tc = grid_cells[r][c0]._tc
+        for k in range(c0 + 1, c0 + cs):
+            nxt = grid_cells[r][k]._tc
+            if tc.width and nxt.width:
+                tc.width = Length(tc.width + nxt.width)
+            nxt.getparent().remove(nxt)
+        if cs > 1:
+            tc.grid_span = cs
+        if rs > 1:
+            tc.vMerge = ST_Merge.RESTART if r == r0 else ST_Merge.CONTINUE
 
 
 def _slant(run, st: dict):
