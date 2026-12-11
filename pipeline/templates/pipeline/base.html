@@ -15,7 +15,7 @@
 {% elif cur == 'trends' %}{% with sec='업계 동향 용어' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
 {% elif cur == 'report' %}{% with sec='동향 리포트' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
 {% elif cur == 'upload' %}{% with sec='제안요청서 등록' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
-{% elif cur == 'members' or cur == 'member_approvals' or cur == 'member_detail' or cur == 'tags_review' or cur == 'runs' or cur == 'hot_terms_review' %}{% with sec='ADMIN' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
+{% elif cur == 'members' or cur == 'member_approvals' or cur == 'member_detail' or cur == 'tags_review' or cur == 'runs' or cur == 'hot_terms_review' or cur == 'std_reqs' or cur == 'std_req_edit' %}{% with sec='ADMIN' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
 {% elif cur == 'mypage' or cur == 'mypage_password' %}{% with sec='마이페이지' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
 {% elif cur|slice:":5" == 'draft' or cur|slice:":4" == 'item' or cur == 'autofill' %}{% with sec='초안 작성' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}
 {% elif cur == 'home' %}{% with sec='홈' %}{% include 'pipeline/_shell_open.html' %}{% endwith %}

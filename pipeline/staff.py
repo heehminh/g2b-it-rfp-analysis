@@ -13,6 +13,7 @@ Django 관리자 화면(/admin/)은 쓰지 않는다. 수정은 모두 POST 이�
 - 승인 전 신청 말고는 계정을 지우지 않는다 (작성자를 지우면 그 사람의 초안과 공유까지 같이 사라진다). 대신 정지한다
 """
 import re
+from urllib.parse import quote
 
 from django.contrib import messages
 from django.contrib.auth import get_user_model
@@ -22,12 +23,13 @@ from django.db.models import Q
 from django.http import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from . import gaps, listing
+from . import gaps, listing, stdreq
 from .forms import MemberEditForm, ProjectEditForm, RequirementEditForm
 from . import collab
-from .models import Draft, DraftMember, HotTerm, Project, Requirement, Run, Source, Tag
+from .models import Draft, DraftMember, HotTerm, Project, Requirement, Run, Source, StdRequirement, Tag
 from .views import MEMBER_STATUS, PENDING, _status_of, mark_approved, staff_required
 
 
@@ -341,3 +343,74 @@ def requirement_delete(request, pk):
     gaps.bump_version()
     messages.info(request, f"{label} 요구사항을 삭제했습니다.")
     return redirect("pipeline:project_detail", pk=project_id)
+
+
+@staff_required
+def std_reqs(request):
+    """표준 요구사항 사전 목록: 기관 수 많은 순 상위 stdreq.REVIEW_TOP 개와 동향 요구사항이 '검토 대상' (진행률 표시)"""
+    field = request.GET.get("field", "")
+    status = request.GET.get("status") if request.GET.get("status") in StdRequirement.Status.values else ""
+    q = (request.GET.get("q") or "").strip()[:100]
+    only = request.GET.get("only") == "target"
+    targets = stdreq.review_targets()
+    qs = StdRequirement.objects.all().order_by("-n_orgs", "name")
+    if field:
+        qs = qs.filter(field=field)
+    if status:
+        qs = qs.filter(status=status)
+    if q:
+        qs = qs.filter(Q(name__icontains=q) | Q(key__icontains=q))
+    if only:
+        qs = qs.filter(pk__in=targets)
+    done = StdRequirement.objects.filter(pk__in=targets).exclude(status=StdRequirement.Status.AUTO).count()
+    page = listing.paginate(request, qs, listing.per_page(request, 50))
+    fields = list(StdRequirement.objects.values_list("field", flat=True).distinct().order_by("field"))
+    return render(request, "pipeline/std_reqs.html", {
+        "page": page, "field": field, "fields": fields, "status": status, "statuses": StdRequirement.Status.choices,
+        "q": q, "only": only, "targets": targets, "n_targets": len(targets), "n_done": done, "tab": "std",
+        "back": request.GET.urlencode()})
+
+
+@staff_required
+def std_req_edit(request, pk):
+    """표준 요구사항 하나 검토: 이름·정의·산출물·공통/선택 항목을 고치고 '검토 완료'(다시 만들어도 글을 바꾸지 않음)·
+    '쓰지 않음'(마법사·자동 완성에 안 나옴)·'자동으로 되돌리기'(다음 build_std_reqs 때 다시 만듦)"""
+    e = get_object_or_404(StdRequirement, pk=pk)
+    back = request.POST.get("back") if request.method == "POST" else request.GET.get("back", "")
+    if request.method == "POST":
+        action = request.POST.get("action")
+        go_next = action == "review_next"
+        action = "review" if go_next else action
+        name = (request.POST.get("name") or "").strip()
+        if action == "reset":
+            e.status, e.reviewed_by, e.reviewed_at = StdRequirement.Status.AUTO, None, None
+            e.save()
+            messages.info(request, f"'{e.name}' 을(를) 자동 생성으로 되돌렸습니다. 다음 사전 만들기 때 글이 다시 만들어집니다.")
+        elif action in ("review", "hide") and (not name or len(name) > 200):
+            messages.error(request, "요구사항 명칭은 1~200자로 적어 주세요.")
+            return redirect(request.path + (f"?back={quote(back)}" if back else ""))
+        elif action in ("review", "hide"):
+            items = stdreq.parse_items(request.POST.get("common", ""), request.POST.get("optional", ""), e.items)
+            if action == "review" and not items:
+                messages.error(request, "세부 항목이 하나도 없습니다. 쓰지 않을 요구사항이면 '쓰지 않음'을 누르세요.")
+                return redirect(request.path + (f"?back={quote(back)}" if back else ""))
+            e.name, e.items = name, items
+            e.definition = (request.POST.get("definition") or "").strip()[:500]
+            e.outputs = [o.strip() for o in (request.POST.get("outputs") or "").split(",") if o.strip()][:20]
+            e.status = StdRequirement.Status.REVIEWED if action == "review" else StdRequirement.Status.HIDDEN
+            e.reviewed_by, e.reviewed_at = request.user, timezone.now()
+            e.save()
+            messages.info(request, f"'{e.name}' 을(를) {e.get_status_display()}(으)로 저장했습니다.")
+        else:
+            messages.error(request, "알 수 없는 동작입니다.")
+            return redirect(request.path)
+        if go_next:   # 다음 검토 대상으로 (기관 수 많은 순, 아직 자동 생성인 것)
+            nxt = (StdRequirement.objects.filter(pk__in=stdreq.review_targets(), status=StdRequirement.Status.AUTO)
+                   .order_by("-n_orgs", "name").first())
+            if nxt and go_next:
+                return redirect(reverse("pipeline:std_req_edit", args=[nxt.pk]) + (f"?back={quote(back)}" if back else ""))
+        return redirect(reverse("pipeline:std_reqs") + (f"?{back}" if back else ""))
+    return render(request, "pipeline/std_req_edit.html", {
+        "e": e, "tab": "std", "back": back, "target": e.pk in stdreq.review_targets(),
+        "common_text": stdreq.items_text(e, True), "optional_text": stdreq.items_text(e, False),
+        "trend": [(stdreq.label(h), round(v * 100)) for h, v in (e.trend or {}).items()]})

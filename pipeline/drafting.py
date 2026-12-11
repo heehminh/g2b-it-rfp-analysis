@@ -606,11 +606,14 @@ AUTO_ITEMS = 10  # 이름만 넣었을 때 첫 후보에서 미리 넣는 항목
 
 
 def autofill(category: str, name: str, actions: str = "", integrations: str = "", constraints: str = "",
-             profile: "style.Profile | None" = None) -> dict:
+             profile: "style.Profile | None" = None, field: str = "") -> dict:
     """필수값(분류·이름)과 입력한 내용으로 정의·산출정보·세부내용을 채움.
-    세부내용: '하고 싶은 것'·제약·연계가 있으면 그 변환 문장, 없으면 이름이 비슷한 실제 요구사항(DB 전체)의 세부내용.
-    candidates: 비슷한 요구사항과 그 세부내용 항목 목록 (화면에서 체크해 넣음)"""
+    세부내용: '하고 싶은 것'·제약·연계가 있으면 그 변환 문장, 없으면 표준 요구사항 사전(field 분야)의 공통 항목,
+    사전에 없으면 이름이 비슷한 실제 요구사항(DB 전체)의 세부내용.
+    candidates: 사전의 공통·선택 항목과 비슷한 요구사항의 세부내용 항목 목록 (화면에서 체크해 넣음, 사전이 앞)"""
     from types import SimpleNamespace
+
+    from . import stdreq
 
     profile = profile or style.DEFAULT
     item = SimpleNamespace(category=category, name=name, actions=actions or "", integrations=integrations or "",
@@ -620,6 +623,15 @@ def autofill(category: str, name: str, actions: str = "", integrations: str = ""
         "output": profile.outputs.get(category) or DEFAULT_OUTPUT.get(category, ""),
         "detail": "", "converted": "", "untouched": [], "source": {"kind": "none"}, "candidates": [],
     }
+    std_cands = []
+    entry = stdreq.Index(field).find(name, category) if name and field else None
+    if entry:
+        title = f"표준 요구사항 사전 · {entry.field} {entry.n_orgs}개 기관" + (" · 검토 완료" if entry.status == "reviewed" else "")
+        for optional, label in ((False, "공통 항목"), (True, "선택 항목")):
+            blocks = stdreq.blocks(entry, profile, optional=optional)
+            if blocks:
+                std_cands.append({"kind": "std", "assist": "std", "req_id": label, "name": entry.name, "title": title,
+                                  "org": "", "score": 1.0, "items": blocks})
     if name:
         cands = []
         for c in style.similar_requirements(profile, name, k=5):
@@ -637,12 +649,19 @@ def autofill(category: str, name: str, actions: str = "", integrations: str = ""
             if key not in seen and len(res["candidates"]) < 6:
                 seen.add(key)
                 res["candidates"].append(c)
+        res["candidates"] = std_cands + res["candidates"]
     if (item.actions + item.constraints + item.integrations).strip():
         res["converted"], res["untouched"] = suggest_detail(item, profile)
         res["detail"] = res["converted"]
         res["source"] = {"kind": "converted"}
-    elif res["candidates"]:
-        first = res["candidates"][0]
+    elif std_cands and std_cands[0]["req_id"] == "공통 항목":
+        res["detail"] = "\n".join(std_cands[0]["items"][:AUTO_ITEMS])
+        res["source"] = {"kind": "std", "name": entry.name, "n_orgs": entry.n_orgs, "field": entry.field,
+                         "reviewed": entry.status == "reviewed"}
+        if stdreq.useful_definition(entry):
+            res["definition"] = stdreq.useful_definition(entry)
+    elif similar := [c for c in res["candidates"] if c.get("kind") != "std"]:
+        first = similar[0]
         res["detail"] = "\n".join(first["items"][:AUTO_ITEMS])
         res["source"] = {"kind": "similar", "req_id": first["req_id"], "name": first["name"], "title": first["title"],
                          "part": bool(first.get("part"))}
@@ -654,15 +673,15 @@ def autofill(category: str, name: str, actions: str = "", integrations: str = ""
 def detail_source(detail: str, client: str = "", auto_kind: str = "", suggested: str = "") -> str:
     """저장할 세부내용이 어디서 왔는지 → models.Assist 값.
     client: 화면이 보낸 값 (AI 문장을 넣었으면 'ai', 비슷한 요구사항 항목을 체크했으면 'similar', 아니면 기존 값)
-    auto_kind: 서버가 자동 완성으로 세부내용을 채웠을 때 그 출처 ('similar'·'converted')
+    auto_kind: 서버가 자동 완성으로 세부내용을 채웠을 때 그 출처 ('std'·'similar'·'converted')
     AI 문장이 하나라도 들어갔으면 'ai' 가 가장 먼저 (사람이 확인해야 하므로)"""
     if not (detail or "").strip():
         return ""
     if client == "ai":
         return "ai"
-    if auto_kind in ("similar", "converted"):
+    if auto_kind in ("std", "similar", "converted"):
         return auto_kind
-    if client in ("similar", "converted", "manual"):
+    if client in ("std", "similar", "converted", "manual"):
         return client
     if suggested and detail.strip() == suggested.strip():
         return "converted"

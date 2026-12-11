@@ -164,6 +164,7 @@ Django 관리자 화면(`/admin/`)은 쓰지 않습니다(주소 자체를 없�
 # 표준 요구사항 사전 만들기 / 찾아 보기
 .venv\Scripts\python manage.py build_std_reqs
 .venv\Scripts\python manage.py build_std_reqs --show 예산편성
+#   반기별 비율·'늘어남'과 동향 요구사항(생성형 AI 등)도 같이 만듦. 사람 검토는 관리 > 표준 요구사항 사전 (/manage/std-reqs/)
 
 # 마법사 검증: 실제 제안요청서를 정답으로 떼어 두고 마법사가 고르는 요구사항과 비교 (결과 05_산출물/검증/, --detail 은 세부내용도)
 .venv\Scripts\python manage.py eval_wizard --n 60            # --threshold 0.6 으로 엄격하게, --field ERP --biz-type 고도화

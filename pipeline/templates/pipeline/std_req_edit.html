@@ -1,0 +1,32 @@
+{% extends "pipeline/base.html" %}
+{% block title %}{{ e.name }} · 표준 요구사항 검토{% endblock %}
+{% block content %}
+<h1>표준 요구사항 검토</h1>
+{% include "pipeline/_manage_tabs.html" %}
+<p><a href="{% url 'pipeline:std_reqs' %}{% if back %}?{{ back }}{% endif %}">← 목록</a></p>
+<p>{{ e.field }}{% if e.theme %} · 동향 주제 {{ e.theme }}{% endif %} · {{ e.get_category_display }} ·
+  <b>{{ e.n_orgs }}개 기관</b> ({{ e.n_projects }}개 사업, 세부내용이 있는 기관 {{ e.n_with_detail }}곳) ·
+  {{ e.get_status_display }}{% if e.reviewed_by %} ({{ e.reviewed_by }}, {{ e.reviewed_at|date:"Y-m-d H:i" }}){% endif %}
+  {% if target %}<span class="tag">검토 대상</span>{% endif %}</p>
+{% if trend %}<p class="muted">반기별 나오는 사업 비율: {% for h, v in trend %}{{ h }} {{ v }}%{% if not forloop.last %} → {% endif %}{% endfor %}{% if e.rising %} <span class="tag">늘어남</span>{% endif %}</p>{% endif %}
+<form method="post" class="page">{% csrf_token %}
+  <input type="hidden" name="back" value="{{ back }}">
+  <label for="sr-name">요구사항 명칭</label><input type="text" id="sr-name" name="name" value="{{ e.name }}" maxlength="200" required>
+  <label for="sr-def">정의 <span class="muted">(비우면 초안에서 문체 기준의 기본 정의를 씀)</span></label>
+  <input type="text" id="sr-def" name="definition" value="{{ e.definition }}" maxlength="500">
+  <label for="sr-out">산출물 <span class="muted">(쉼표로 구분)</span></label>
+  <input type="text" id="sr-out" name="outputs" value="{{ e.outputs|join:', ' }}">
+  <label for="sr-common">공통 항목 <span class="muted">— 초안에 바로 들어감. 한 줄에 한 항목, 하위 항목은 '- ' 로 시작. [수치]는 기관마다 다른 숫자</span></label>
+  <textarea id="sr-common" name="common" rows="10">{{ common_text }}</textarea>
+  <label for="sr-opt">선택 항목 <span class="muted">— 요구사항 편집 화면에서 체크해 넣음</span></label>
+  <textarea id="sr-opt" name="optional" rows="10">{{ optional_text }}</textarea>
+  <details><summary class="muted">항목마다 나온 기관 수</summary>
+    <ul>{% for x in e.items %}<li>{% if x.common %}공통{% else %}선택{% endif %} {{ x.n }}곳 — {{ x.text }}</li>{% endfor %}</ul></details>
+  <div class="page-actions">
+    <button type="submit" name="action" value="review">검토 완료</button>
+    <button type="submit" name="action" value="review_next" class="light">검토 완료 후 다음 대상</button>
+    <button type="submit" name="action" value="hide" class="light">쓰지 않음</button>
+    {% if e.status != "auto" %}<button type="submit" name="action" value="reset" class="light" formnovalidate>자동으로 되돌리기</button>{% endif %}
+  </div>
+</form>
+{% endblock %}

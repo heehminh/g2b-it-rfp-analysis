@@ -1,4 +1,5 @@
 """표준 요구사항 사전 (stdreq): 세부내용을 항목으로 나누기, 여러 기관에 공통인 항목 고르기, 사전 만들기 명령"""
+import re
 from io import StringIO
 
 from django.core.cache import cache
@@ -7,6 +8,7 @@ from django.test import SimpleTestCase, TestCase
 
 from . import stdreq
 from .models import Document, Notice, Project, Requirement, Source, StdRequirement
+from .tests import StaffMixin
 
 
 class SplitItemsTests(SimpleTestCase):
@@ -101,3 +103,184 @@ class BuildEntryTests(TestCase):
         out = StringIO()
         call_command("build_std_reqs", "--show", "예산", stdout=out)
         self.assertIn("검토한 항목", out.getvalue())
+
+
+class TrendSeriesTests(SimpleTestCase):
+    def test_series_and_rising(self):
+        pool = {i: ("2025H1" if i < 20 else "2025H2" if i < 40 else "2026H1" if i < 60 else "2026H2") for i in range(80)}
+        pool[99] = ""   # 확인일 없는 사업은 셈에서 빠짐
+        pids = [0, 20, 40, 41, 42, 43, 60, 61, 62, 63, 99]
+        tr = stdreq.series(pids, pool)
+        self.assertEqual(tr, {"2025H1": 0.05, "2025H2": 0.05, "2026H1": 0.2, "2026H2": 0.2})
+        self.assertEqual(stdreq.late_hits(pids, pool, tr), 8)
+        self.assertTrue(stdreq.is_rising(tr, 8))
+        self.assertFalse(stdreq.is_rising(tr, 3))                 # 최근에 실제로 나온 곳이 적으면 잡음
+        self.assertFalse(stdreq.is_rising({"2025H1": 0.3, "2025H2": 0.3, "2026H1": 0.6, "2026H2": 0.6}))  # 원래 흔함
+        self.assertFalse(stdreq.is_rising({"2025H1": 0.0, "2025H2": 0.1, "2026H1": 0.2, "2026H2": 0.05}))  # 다시 줄어듦
+        self.assertFalse(stdreq.is_rising({"2025H1": 0.0, "2026H1": 0.2}))   # 반기가 넷 미만
+        self.assertEqual(stdreq.series([0], {i: "2025H1" for i in range(5)}), {})   # 사업이 너무 적은 반기는 빼고
+        self.assertEqual(stdreq.label("2026H2"), "26 하반기")
+
+    def test_parse_items_keeps_counts(self):
+        old = [{"text": "가 기능", "n": 5, "share": 0.5, "common": True, "level": 0, "pos": 0},
+               {"text": "나 기능", "n": 3, "share": 0.3, "common": False, "level": 1, "pos": 1}]
+        e = StdRequirement(items=old)
+        self.assertEqual(stdreq.items_text(e, True), "가 기능")
+        self.assertEqual(stdreq.items_text(e, False), "- 나 기능")
+        got = stdreq.parse_items("가 기능\n\n- 새 하위 기능", "나 기능", old)
+        self.assertEqual([(x["text"], x["n"], x["common"], x["level"]) for x in got],
+                         [("가 기능", 5, True, 0), ("새 하위 기능", 0, True, 1), ("나 기능", 3, False, 0)])
+
+    def test_theme_patterns_word_bounded(self):
+        rag = re.compile(stdreq.THEMES["RAG·지식검색"], re.I)
+        self.assertTrue(rag.search("RAG 기반 검색"))
+        self.assertFalse(rag.search("Storage 관리") or rag.search("coverage 측정"))
+
+
+def mk_req(name, org, req_name, detail, first_seen=None, field="ERP"):
+    p = Project.objects.create(key=name, name=name, demand_org=org, fields=[field], field=field, biz_type="고도화",
+                               first_seen=first_seen)
+    n = Notice.objects.create(source=Source.MANUAL, notice_no=name, title=name, project=p)
+    d = Document.objects.create(notice=n, file_name="r.hwp", kind=Document.Kind.RFP)
+    return Requirement.objects.create(document=d, project=p, seq=1, req_id="SFR-001", category="기능 요구사항",
+                                      name=req_name, detail=detail)
+
+
+class ThemeTests(TestCase):
+    def test_build_themes_all_optional_sorted_by_orgs(self):
+        cache.clear()
+        for i, org in enumerate(["가기관", "나기관", "다기관"]):
+            extra = "\n○ 답변 근거 문서 표시 기능" if i else ""
+            mk_req(f"P{i}", org, "생성형 AI 챗봇 구축", "○ 질의응답 이력 관리 기능\n○ 금칙어 필터링 기능" + extra)
+        mk_req("S", "라기관", "스토리지(Storage) 관리", "○ 용량 관리 기능")
+        got = stdreq.build_themes(["가기관"], themes={"생성형 AI": stdreq.THEMES["생성형 AI"],
+                                                     "RAG·지식검색": stdreq.THEMES["RAG·지식검색"]})
+        self.assertEqual([t["theme"] for t in got], ["생성형 AI"])   # Storage 는 RAG 가 아님
+        e = got[0]["entry"]
+        self.assertEqual((e["name"], e["n_orgs"]), ("생성형 AI 도입", 3))
+        self.assertTrue(all(not x["common"] and x["level"] == 0 for x in e["items"]))
+        self.assertEqual([x["n"] for x in e["items"]], [3, 3, 2])   # 많은 기관에 나온 것부터
+
+
+class StdWizardTests(StaffMixin, TestCase):
+    """사전이 있으면 마법사 초안·자동 완성이 공통 항목을 넣음 (없으면 예전처럼 한 건에서)"""
+    def setUp(self):
+        from unittest import mock
+
+        from . import wizard
+        cache.clear()
+        super().setUp()
+        self.enterContext(mock.patch.object(wizard, "MIN_BIZ_POOL", 3))
+        for i in range(3):
+            mk_req(f"ERP 고도화 {i}", f"{i}기관", "권한 관리", "○ 사용자별 권한을 부여하여야 함\n○ 기관 고유 문장")
+            Requirement.objects.create(document=Document.objects.get(notice__notice_no=f"ERP 고도화 {i}"),
+                                       project=Project.objects.get(key=f"ERP 고도화 {i}"), seq=2, req_id="SFR-002",
+                                       category="기능 요구사항", name="통합 검색", detail="○ 한 건의 검색 문장")
+        rid = Requirement.objects.filter(name="권한 관리").first().pk
+        key = stdreq.member_keys("ERP")[rid]
+        self.std = StdRequirement.objects.create(
+            field="ERP", key=key, category="SFR", name="권한 관리", definition="사용자와 메뉴의 권한을 관리하는 기능",
+            items=[{"text": "역할별 메뉴 권한 부여 기능", "n": 3, "share": 1, "common": True, "level": 0, "pos": 0},
+                   {"text": "권한 변경 이력 조회", "n": 2, "share": 0.6, "common": True, "level": 1, "pos": 1},
+                   {"text": "권한 위임 기능", "n": 1, "share": 0.3, "common": False, "level": 0, "pos": 2}],
+            outputs=["권한 매트릭스"], n_orgs=3)
+        self.theme = StdRequirement.objects.create(
+            field=stdreq.THEME_FIELD, theme="생성형 AI", key="생성형ai", category="SFR", name="생성형 AI 도입",
+            items=[{"text": "답변 근거 문서 표시", "n": 4, "share": 0.4, "common": False, "level": 0, "pos": 0}],
+            n_orgs=4, rising=True, trend={"2025H1": 0.05, "2025H2": 0.06, "2026H1": 0.15, "2026H2": 0.2})
+
+    def test_attach_by_members_then_name(self):
+        from . import wizard
+        rows = {r["name"]: r for _, _, rs in wizard.candidates("ERP", "고도화", [], [])["groups"] for r in rs}
+        self.assertEqual(rows["권한 관리"]["std"], self.std.pk)
+        self.assertIsNone(rows["통합 검색"]["std"])
+        other = StdRequirement.objects.create(field="ERP", key="다른묶음", category="SFR", name="통합 검색", n_orgs=3,
+                                              items=[{"text": "검색", "n": 3, "share": 1, "common": True, "level": 0, "pos": 0}])
+        rows = {r["name"]: r for _, _, rs in wizard.candidates("ERP", "고도화", [], [])["groups"] for r in rs}
+        self.assertEqual(rows["통합 검색"]["std"], other.pk)   # 분야 묶음에 없으면 이름으로
+        other.status = StdRequirement.Status.HIDDEN
+        other.save()
+        rows = {r["name"]: r for _, _, rs in wizard.candidates("ERP", "고도화", [], [])["groups"] for r in rs}
+        self.assertIsNone(rows["통합 검색"]["std"])          # 쓰지 않음은 안 씀
+
+    def test_wizard_draft_uses_std_and_trend(self):
+        from .models import Draft
+        base = dict(seen1="1", system="ERP", biz_type="고도화", seen2="1", source="standard", seen3="1",
+                    title="우리 ERP 고도화", org="우리공사", period="8개월", style_ref="")
+        r = self.client.post("/drafts/wizard/", {**base, "go": "4"})
+        self.assertContains(r, "최근 늘어나는 요구사항")
+        self.assertContains(r, "생성형 AI 도입")
+        self.assertContains(r, "25 상반기 5% → 25 하반기 6%")
+        self.assertFalse(r.context["trend"][0]["on"])   # 처음엔 체크하지 않음
+        picks = [row["key"] for _, _, rows in r.context["res"]["groups"] for row in rows if row["on"]]
+        r = self.client.post("/drafts/wizard/", {**base, "seen4": "1", "cats": r.context["cats"], "sig": r.context["sig"],
+                                                 "pick": picks, "trend": [self.theme.pk], "go": "create"})
+        d = Draft.objects.get()
+        items = {i.name: i for i in d.items.all()}
+        auth = items["권한 관리"]
+        self.assertEqual(auth.assist, "std")
+        self.assertIn("역할별 메뉴 권한 부여 기능", auth.detail)
+        self.assertIn("  - 권한 변경 이력 조회", auth.detail)
+        self.assertNotIn("권한 위임", auth.detail)            # 선택 항목은 안 넣음
+        self.assertNotIn("기관 고유 문장", auth.detail)
+        self.assertEqual(auth.definition, "사용자와 메뉴의 권한을 관리하는 기능")
+        self.assertEqual(items["통합 검색"].assist, "similar")   # 사전에 없으면 한 건에서
+        self.assertEqual(items["생성형 AI 도입"].assist, "std")
+        self.assertIn("답변 근거 문서 표시", items["생성형 AI 도입"].detail)
+
+    def test_autofill_prefers_std(self):
+        from . import drafting
+        res = drafting.autofill("SFR", "권한 관리", field="ERP")
+        self.assertEqual(res["source"]["kind"], "std")
+        self.assertIn("역할별 메뉴 권한 부여 기능", res["detail"])
+        self.assertEqual(res["definition"], "사용자와 메뉴의 권한을 관리하는 기능")
+        self.assertEqual([c["req_id"] for c in res["candidates"][:2]], ["공통 항목", "선택 항목"])
+        self.assertEqual(res["candidates"][1]["items"], ["○ 권한 위임 기능"])
+        self.assertNotEqual(drafting.autofill("SFR", "권한 관리")["source"]["kind"], "std")   # 분야를 모르면 예전대로
+        self.assertEqual(drafting.detail_source("○ 가", "", "std"), "std")
+        self.assertEqual(drafting.detail_source("○ 가", "std"), "std")
+
+
+class StdReviewTests(StaffMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.e = StdRequirement.objects.create(
+            field="ERP", key="권한관리", category="SFR", name="권한 관리", n_orgs=9,
+            items=[{"text": "가 기능", "n": 5, "share": 0.5, "common": True, "level": 0, "pos": 0}])
+        self.other = StdRequirement.objects.create(field="ERP", key="검색", category="SFR", name="통합 검색", n_orgs=3)
+        self.url = f"/manage/std-reqs/{self.e.pk}/"
+
+    def test_staff_only(self):
+        self.assertEqual(self.client.get("/manage/std-reqs/").status_code, 403)
+        self.assertEqual(self.client.post(self.url, {"action": "hide", "name": "x"}).status_code, 403)
+
+    def test_review_hide_reset(self):
+        self.user.is_staff = True
+        self.user.save()
+        r = self.client.get("/manage/std-reqs/")
+        self.assertContains(r, "검토 진행: <b>0 / 2</b>")
+        self.assertContains(r, "검토 대상")
+        self.assertContains(self.client.get(self.url), "가 기능")
+        r = self.client.post(self.url, {"action": "review_next", "name": "권한 관리", "definition": "권한 기능",
+                                        "outputs": "권한표, 화면설계서", "common": "가 기능\n- 나 기능", "optional": ""})
+        self.assertRedirects(r, f"/manage/std-reqs/{self.other.pk}/")   # 다음 검토 대상
+        self.e.refresh_from_db()
+        self.assertEqual((self.e.status, self.e.reviewed_by, self.e.outputs), ("reviewed", self.user, ["권한표", "화면설계서"]))
+        self.assertEqual([(x["text"], x["n"], x["level"]) for x in self.e.items], [("가 기능", 5, 0), ("나 기능", 0, 1)])
+        self.client.post(self.url, {"action": "review", "name": "권한 관리", "common": "", "optional": ""})
+        self.e.refresh_from_db()
+        self.assertEqual(len(self.e.items), 2)   # 항목을 다 지우고 검토 완료는 안 됨
+        self.client.post(self.url, {"action": "hide", "name": "권한 관리", "common": "가 기능", "optional": ""})
+        self.e.refresh_from_db()
+        self.assertEqual(self.e.status, "hidden")
+        self.client.post(self.url, {"action": "reset"})
+        self.e.refresh_from_db()
+        self.assertEqual((self.e.status, self.e.reviewed_by), ("auto", None))
+
+
+class BlocksTests(SimpleTestCase):
+    def test_orphan_sub_item_promoted(self):
+        e = {"items": [{"text": "가", "common": False, "level": 0}, {"text": "가-1", "common": True, "level": 1},
+                       {"text": "나", "common": True, "level": 0}, {"text": "나-1", "common": True, "level": 1}]}
+        self.assertEqual(stdreq.blocks(e), ["○ 가-1", "○ 나", "  - 나-1"])
+        self.assertEqual(stdreq.blocks(e, optional=True), ["○ 가"])

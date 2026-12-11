@@ -13,7 +13,8 @@
 {% if step != 2 and "2" in seen %}{{ f2.source.as_hidden }}{{ f2.doc.as_hidden }}<input type="hidden" name="seen2" value="1">{% endif %}
 {% if step != 3 and "3" in seen %}{% for f in f3 %}{{ f.as_hidden }}{% endfor %}<input type="hidden" name="seen3" value="1">{% endif %}
 {% if step != 4 and "4" in seen %}{% for f in f4 %}{{ f.as_hidden }}{% endfor %}<input type="hidden" name="seen4" value="1">
-  <input type="hidden" name="sig" value="{{ carry_sig }}">{% for k in carry_picks %}<input type="hidden" name="pick" value="{{ k }}">{% endfor %}{% endif %}
+  <input type="hidden" name="sig" value="{{ carry_sig }}">{% for k in carry_picks %}<input type="hidden" name="pick" value="{{ k }}">{% endfor %}
+  {% for k in carry_trend %}<input type="hidden" name="trend" value="{{ k }}">{% endfor %}{% endif %}
 
 {% if step == 1 %}
   <input type="hidden" name="seen1" value="1">
@@ -95,6 +96,8 @@
     · {{ res.floor|floatformat:"0g" }}개 이상 사업에 나오는 요구사항만 보여 줍니다.
     {% if res.near_n %}처음 체크는 비교 사업 전체와, 사업명이 가장 비슷한 {{ res.near_n }}곳에 함께 많이 나오는 것입니다.
     {% else %}처음 체크는 비교 사업에 많이 나오는 것입니다 (사업명에 특징 낱말이 없어 이름이 비슷한 사업은 보지 않음).{% endif %}</p>
+  <p>세부내용: 표준 요구사항 사전이 있는 {{ n_std }}개 / {{ n_rows }}개는 여러 기관 제안요청서에 <b>공통인 항목</b>만 넣고 <span class="tag">사전</span>,
+    나머지는 그 요구사항이 실린 제안요청서 한 건에서 가져옵니다. 초안 화면에서 요구사항을 열면 사전의 '선택 항목'을 더 넣을 수 있습니다.</p>
   {% if res.missing %}<p>목록에 없는 '꼭 넣을 기능'은 새 기능 요구사항으로 만듭니다: {% for k in res.missing %}<span class="tag">{{ k }}</span> {% endfor %}</p>{% endif %}
 
   {% for c, label, rows in res.groups %}
@@ -115,7 +118,26 @@
   </fieldset>
   {% endfor %}
 
-  <p class="muted">세부내용은 그 요구사항이 실린 실제 제안요청서에서 가져와 문체 기준에 맞춥니다. 다른 기관 이름이 남아 있으면 초안 화면에서 경고가 뜹니다.</p>
+  {% if trend %}
+  <fieldset class="wiz-group"><legend>최근 늘어나는 요구사항 (선택) <span class="muted">{{ trend|length }}개</span></legend>
+    <p class="muted">제안요청서에 나오는 사업 비율이 반기마다 늘어나는 요구사항과, 생성형 AI 같은 새 기술 요구사항입니다. 처음에는 체크하지 않습니다 — 우리 사업에 필요한지 보고 고르세요.
+      세부내용은 여러 기관 제안요청서에 나온 항목을 많은 순으로 넣습니다.</p>
+    <table>
+      <tr><th scope="col" class="sr-only">넣기</th><th>요구사항</th><th>반기별 나오는 사업 비율</th></tr>
+      {% for t in trend %}<tr>
+        <td><input type="checkbox" name="trend" value="{{ t.pk }}" id="trend-{{ t.pk }}"{% if t.on %} checked{% endif %}></td>
+        <td><label for="trend-{{ t.pk }}"><b>{{ t.name }}</b></label> {% if t.theme %}<span class="tag">동향</span>{% endif %}{% if t.rising %}<span class="tag">늘어남</span>{% endif %}
+          <span class="muted">{{ t.n_orgs }}개 기관{% if not t.reviewed %} · 자동 생성{% endif %}</span>
+          {% if t.items %}<details><summary class="muted">주요 항목</summary><ul>{% for x in t.items %}<li>{{ x }}</li>{% endfor %}</ul></details>{% endif %}</td>
+        <td class="muted" style="white-space:nowrap">{% for h, v in t.series %}{{ h }} {{ v }}%{% if not forloop.last %} → {% endif %}{% endfor %}</td>
+      </tr>{% endfor %}
+    </table>
+    {% if news_terms %}<p class="muted">뉴스에는 자주 나오지만 아직 제안요청서 요구사항에는 거의 없는 기술 (검토 후보): {% for k in news_terms %}<span class="tag">{{ k }}</span> {% endfor %}
+      — 필요하면 위의 '꼭 넣을 기능'에 적고 목록을 다시 만드세요.</p>{% endif %}
+  </fieldset>
+  {% endif %}
+
+  <p class="muted">세부내용은 문체 기준에 맞춰 넣습니다. 다른 기관 이름이 남아 있으면 초안 화면에서 경고가 뜹니다.</p>
   <div class="page-actions"><button type="submit" name="go" value="create" data-busy="초안을 만드는 중입니다|고른 요구사항을 문체 기준에 맞춰 넣습니다.">초안 만들기 (<span data-count>{{ n_chosen }}</span>개{% if res.missing %} + 새 {{ res.missing|length }}개{% endif %})</button>
     <button type="submit" name="go" value="3" class="light" formnovalidate>이전</button></div>
 {% endif %}
@@ -133,7 +155,7 @@
 (function () {
   var form = document.querySelector('[data-wizard]'), out = form && form.querySelector('[data-count]');
   if (!out) return;
-  form.addEventListener('change', function () { out.textContent = form.querySelectorAll('input[name=pick]:checked').length; });
+  form.addEventListener('change', function () { out.textContent = form.querySelectorAll('input[name=pick]:checked, input[name=trend]:checked').length; });
 })();
 </script>
 {% endblock %}

@@ -158,6 +158,9 @@
           if (s.kind === "similar") {
             note = ["세부내용은 " + s.req_id + " " + s.name + (s.part ? " 안의 관련 항목" : "") + " (" + s.title + ")에서 가져왔습니다. " +
                     "다른 사업의 문장이니 확인 후 고치세요.", "warn"];
+          } else if (s.kind === "std") {
+            note = ["세부내용은 표준 요구사항 사전에서 " + s.field + " 분야 " + s.n_orgs + "개 기관 제안요청서에 공통인 항목만 넣었습니다" +
+                    (s.reviewed ? " (검토 완료)." : " (자동 생성, 확인 후 고치세요).") + " 아래 '선택 항목'에서 더 넣을 수 있습니다.", s.reviewed ? "" : "warn"];
           } else if (s.kind === "converted") {
             note = ["'하고 싶은 것'을 문체 기준 말투로 바꿔 채웠습니다.", ""];
           }
@@ -196,26 +199,27 @@
           ($("ai-polish") ? " 문장이 어색하면 'AI로 다듬기'를 눌러 보세요 (넣은 AI 문장은 초안 화면에 '확인 필요'로 표시됩니다)." : "")));
         return;
       }
-      src.appendChild(node("div", "cand-head", "비슷한 요구사항의 세부내용 — 체크하면 세부내용에 넣고, 끄면 뺍니다"));
+      src.appendChild(node("div", "cand-head", "표준 요구사항 사전·비슷한 요구사항의 세부내용 — 체크하면 세부내용에 넣고, 끄면 뺍니다"));
       cands.forEach(function (c, ci) {
         var box = node("details", "cand");
-        if (ci === 0) box.open = true;
-        var sum = node("summary", null, c.req_id + " " + c.name + (c.part ? " 안의 관련 항목" : ""));
+        if (ci === 0 || c.kind === "std") box.open = true;
+        var std = c.kind === "std", kind = c.assist || "similar";
+        var sum = node("summary", null, std ? c.name + " — " + c.req_id : c.req_id + " " + c.name + (c.part ? " 안의 관련 항목" : ""));
         sum.appendChild(node("span", "muted", " · " + c.title + (c.org ? " (" + c.org + ")" : "") +
-                                              " · 유사도 " + Math.round(c.score * 100) + "%"));
+                                              (std ? "" : " · 유사도 " + Math.round(c.score * 100) + "%")));
         box.appendChild(sum);
         var mine = [];
         c.items.forEach(function (block) {
           var lab = node("label", "cand-item"), cb = node("input");
           cb.type = "checkbox";
-          cb.addEventListener("change", function () { toggle(block, cb.checked); if (cb.checked) markAssist("similar"); });
+          cb.addEventListener("change", function () { toggle(block, cb.checked); if (cb.checked) markAssist(kind); });
           lab.appendChild(cb); lab.appendChild(node("span", "pre", block));
           box.appendChild(lab);
           checks.push({cb: cb, block: block}); mine.push(block);
         });
         var all = node("button", "light small", "이 요구사항 항목 모두 넣기");
         all.type = "button";
-        all.addEventListener("click", function () { mine.forEach(function (b) { toggle(b, true); }); markAssist("similar"); });
+        all.addEventListener("click", function () { mine.forEach(function (b) { toggle(b, true); }); markAssist(kind); });
         box.appendChild(all);
         src.appendChild(box);
       });

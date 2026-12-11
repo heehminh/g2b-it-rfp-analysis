@@ -305,6 +305,7 @@ class Assist(models.TextChoices):
     SIMILAR = "similar", "비슷한 요구사항에서 가져옴"
     CONVERTED = "converted", "규칙으로 문장 변환"
     AI = "ai", "AI 보조"
+    STD = "std", "표준 요구사항 사전"
     MANUAL = "manual", "직접 작성"
 
 
@@ -397,7 +398,8 @@ class StdRequirement(models.Model):
         REVIEWED = "reviewed", "검토 완료"
         HIDDEN = "hidden", "쓰지 않음"
 
-    field = models.CharField("분야", max_length=50, help_text="ERP·경영지원·업무포털")
+    field = models.CharField("분야", max_length=50, help_text="ERP·경영지원·업무포털, 동향 요구사항은 '동향'")
+    theme = models.CharField("동향 주제", max_length=50, blank=True, help_text="동향 요구사항만: 생성형 AI 등")
     key = models.CharField("묶음 키", max_length=300, help_text="gaps 명칭 묶음의 대표 (정규화한 명칭)")
     category = models.CharField("분류", max_length=3, choices=ReqCategory.choices, default=ReqCategory.SFR)
     name = models.CharField("요구사항 명칭", max_length=200)
@@ -409,6 +411,8 @@ class StdRequirement(models.Model):
     n_orgs = models.PositiveIntegerField("나오는 기관 수", default=0)
     n_with_detail = models.PositiveIntegerField("세부내용이 있는 기관 수", default=0)
     pool_n = models.PositiveIntegerField("분야 사업 수", default=0)
+    trend = models.JSONField("반기별 비율", default=dict, blank=True, help_text="{'2025H1': 사업 비율, …}")
+    rising = models.BooleanField("늘어나는 요구사항", default=False)
     status = models.CharField("상태", max_length=10, choices=Status.choices, default=Status.AUTO)
     reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="검토한 사람", null=True, blank=True,
                                     on_delete=models.SET_NULL, related_name="+")

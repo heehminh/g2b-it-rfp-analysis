@@ -32,7 +32,7 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
-from . import collab, drafting, gaps, hotterms, listing, rfpdoc, store, style, wizard
+from . import collab, drafting, gaps, hotterms, listing, rfpdoc, stdreq, store, style, wizard
 from .classify.rules import OTHER as OTHER_FIELD
 from .forms import (META_FIELDS, DraftForm, DraftItemForm, ProfileForm, SearchForm, SignupForm, UploadForm,
                     WizardCriteriaForm, WizardInfoForm, WizardTemplateForm, WizardTypeForm)
@@ -518,6 +518,7 @@ def draft_wizard(request):
     ctx = {"f1": f1, "f2": f2, "f3": f3, "f4": f4, "seen": seen, "criteria": wizard.CRITERIA,
            "biz_types": wizard.BIZ_TYPES, "min_biz": wizard.MIN_BIZ_POOL, "wiz_labels": WIZ_LABELS,
            "carry_sig": post.get("sig", ""), "carry_picks": post.getlist("pick") if post else [],
+           "carry_trend": post.getlist("trend") if post else [],
            "std_kind": rfpdoc.template_kind(biz), "std_label": f"표준 양식({rfpdoc.TEMPLATE_LABELS[rfpdoc.template_kind(biz)]})",
            "std_source": rfpdoc.TEMPLATE_SOURCES[rfpdoc.template_kind(biz)],
            "kind_labels": rfpdoc.KIND_LABELS}
@@ -551,11 +552,17 @@ def draft_wizard(request):
             for r in rows:
                 r["on"] = r["key"] in picks if picks is not None else r["checked"]
         chosen = [r for _, _, rows in res["groups"] for r in rows if r["on"]]
+        # 최근 늘어나는 요구사항: 처음엔 체크하지 않음, 기준이 바뀌어도 고른 것은 그대로 (위 목록과 따로)
+        trend = stdreq.trend_rows(system, exclude={r["std"] for _, _, rows in res["groups"] for r in rows if r.get("std")})
+        trend_on = set(post.getlist("trend"))
+        for t in trend:
+            t["on"] = str(t["pk"]) in trend_on
+        trend_picked = [t["pk"] for t in trend if t["on"]]
         if step == 5:
             if picks is None:
                 step = 4
                 messages.info(request, "기준이 바뀌어 요구사항 목록을 다시 만들었습니다. 확인한 뒤 '초안 만들기'를 눌러 주세요.")
-            elif not chosen and not res["missing"]:
+            elif not chosen and not res["missing"] and not trend_picked:
                 step = 4
                 messages.error(request, "넣을 요구사항을 하나 이상 골라 주세요.")
             else:
@@ -572,7 +579,7 @@ def draft_wizard(request):
                     "title": d3["title"], "system": system, "biz_type": biz, "style_ref": d3["style_ref"] or "",
                     "meta": meta, "template": doc, "sections": sections, "old_names": _old_names(doc) if doc else [],
                     "memo": f"초안 만들기 마법사로 만듦: {res['pool_n']}개 비슷한 사업에 많이 나오는 요구사항에서 골랐습니다.",
-                }, chosen, res["missing"])
+                }, chosen, res["missing"], trend=trend_picked)
                 messages.info(request, f"요구사항 {draft.items.count()}개로 초안을 만들었습니다. 내용을 확인하고 고쳐 주세요.")
                 if note.get("fallback"):
                     messages.warning(request, "양식 문서에서 목차를 찾지 못해 표준 양식을 썼습니다.")
@@ -581,7 +588,10 @@ def draft_wizard(request):
                     messages.info(request, f"원문 유지 장에 옛 사업명·기관명이 {n_spots}곳 있습니다. 한 곳씩 보며 바꿔 주세요.")
                     return redirect("pipeline:draft_names", pk=draft.pk)
                 return redirect("pipeline:draft_detail", pk=draft.pk)
-        ctx.update(res=res, sig=sig, n_chosen=len(chosen), cats=cats, keywords=keywords,
+        ctx.update(res=res, sig=sig, n_chosen=len(chosen) + len(trend_picked), cats=cats, keywords=keywords,
+                   trend=trend, news_terms=stdreq.news_candidates(),
+                   n_std=sum(bool(r.get("std")) for _, _, rows in res["groups"] for r in rows),
+                   n_rows=sum(len(rows) for _, _, rows in res["groups"]),
                    biz_type=biz, system=system)
     ctx["step"] = step
     return render(request, "pipeline/draft_wizard.html", ctx)
@@ -791,7 +801,8 @@ def item_edit(request, pk, item_pk=None):
         auto = {f for f in request.POST.get("auto_fields", "").split(",") if f in ("definition", "output", "detail")}
         auto_kind = ""
         if auto:
-            fill = drafting.autofill(it.category, it.name, it.actions, it.integrations, it.constraints, profile)
+            fill = drafting.autofill(it.category, it.name, it.actions, it.integrations, it.constraints, profile,
+                                     field=draft.system)
             for f in auto:
                 if fill[f]:
                     setattr(it, f, fill[f])
@@ -834,7 +845,8 @@ def autofill(request, pk):
     g = request.POST.get
     category = g("category") if g("category") in ReqCategory.values else ReqCategory.SFR
     res = drafting.autofill(category, (g("name") or "").strip()[:200], g("actions") or "",
-                            g("integrations") or "", g("constraints") or "", style.get(draft.style_ref))
+                            g("integrations") or "", g("constraints") or "", style.get(draft.style_ref),
+                            field=draft.system)
     return JsonResponse(res)
 
 

@@ -9,13 +9,19 @@
 4. 대표 문장: 가장 많이 쓴 표현. 다른 기관 이름이 든 표현은 쓰지 않고, 사업마다 숫자가 다르면 숫자를 '[수치]'로
 5. 차례: 항목이 세부내용 안에서 나오는 상대 위치의 평균
 AI 를 쓰지 않으므로 모든 항목에 '몇 곳에서 나왔는지' 근거가 남는다.
+
+쓰는 곳: 마법사 초안(공통 항목), 요구사항 편집 화면의 체크 목록(공통·선택), 동향 요구사항(THEMES, 아래)
+- Index: 분야의 사전에서 명칭이 가장 비슷한 것 찾기 (쓰지 않음 hidden 은 빼고, 검토 완료를 먼저)
+- 반기별 비율(series)·늘어나는지(rising): 사업의 처음 확인일(first_seen) 반기마다, 그 요구사항이 있는 사업 / 그 반기 사업
+- 동향 요구사항(build_themes): 주제(생성형 AI 등) 말이 이름에 든 요구사항을 분야 가리지 않고 모아 하나로. 새 기능이라 기관마다
+  쓰는 말이 달라 '공통'은 거의 없으므로, 두 기관 이상에 나온 항목을 모두 '선택'으로 둠
 """
 import re
 from collections import Counter, defaultdict
 from statistics import mean
 
 from . import gaps
-from .models import Project, Requirement
+from .models import Project, Requirement, StdRequirement
 from .store import normalize_org
 
 COMMON_SHARE = 0.5    # 세부내용이 있는 사업 중 이 비율 이상에 나오면 공통 항목
@@ -25,7 +31,7 @@ MAX_ITEMS = 25        # 항목 수 상한 (공통 먼저)
 NUM_SLOT = "[수치]"
 
 # 줄 안의 글머리: 앞이 줄 처음이거나 빈칸일 때만 (낱말 안의 '-'·'·' 는 그대로)
-_TOP = r"[·○◦□■❍￮◯●①-⑳]|ㅇ(?=\s)|\d{1,2}\)(?=\s)|[가-하]\)(?=\s)|\(\d{1,2}\)(?=\s)"
+_TOP = r"[·○◦□■❍￮◯●①-⑳\uf06d\uf06e\uf0a7\uf0fc\uf09f\uf0d8]|ㅇ(?=\s)|\d{1,2}\)(?=\s)|[가-하]\)(?=\s)|\(\d{1,2}\)(?=\s)"
 _SUB = r"-(?=\s)|[∘▪•]|ㄴ(?=\s)"
 _MARK = re.compile(rf"(?:^|(?<=\s))(?:({_TOP})|({_SUB}))\s*")
 _TABLE = re.compile(r"\s*│.*$", re.S)        # 표로 읽힌 세부내용 끝의 '│ 산출 정보 │ …'
@@ -74,9 +80,10 @@ def _rep(surfaces: Counter, orgs) -> str | None:
     return rep
 
 
-def build_entry(req_ids, org_names=(), exclude_projects=()) -> dict | None:
+def build_entry(req_ids, org_names=(), exclude_projects=(), option_share=OPTION_SHARE,
+                common_share=COMMON_SHARE) -> dict | None:
     """명칭 묶음의 요구사항들 → 표준 요구사항. 세부내용이 있는 기관이 MIN_ORGS 곳 미만이면 None.
-    exclude_projects: 빼고 볼 사업 (검증에서 정답 사업)"""
+    exclude_projects: 빼고 볼 사업 (검증에서 정답 사업). option_share·common_share: 동향 요구사항은 0·1.01 (모두 선택)"""
     reqs = list(Requirement.objects.filter(pk__in=list(req_ids)).exclude(project_id__in=list(exclude_projects))
                 .values("id", "project_id", "name", "category", "req_id", "definition", "detail", "output"))
     org_of = {pk: normalize_org(demand or org) or f"사업{pk}" for pk, org, demand in
@@ -100,14 +107,14 @@ def build_entry(req_ids, org_names=(), exclude_projects=()) -> dict | None:
     for c in gaps.cluster_rows(rows):
         k = len(c["projects"])
         share = k / n
-        if share < OPTION_SHARE or k < 2:
+        if share < option_share or k < 2:
             continue
         text = _rep(Counter(c["names"]), orgs)
         if not text:
             continue
         pos = mean(p for s in c["names"] for p in positions[s])
         lv = Counter(v for s in c["names"] for v in levels[s]).most_common(1)[0][0]
-        items.append({"text": text, "n": k, "share": round(share, 3), "common": share >= COMMON_SHARE,
+        items.append({"text": text, "n": k, "share": round(share, 3), "common": share >= common_share,
                       "level": lv, "pos": round(pos, 3)})
     keep = sorted(items, key=lambda x: (not x["common"], -x["n"]))[:MAX_ITEMS]
     keep.sort(key=lambda x: x["pos"])
@@ -137,3 +144,242 @@ def render(entry: dict, optional: bool = False, bullet: str = "○", sub_bullet:
         if it["common"] or optional:
             lines.append(f"  {sub_bullet} {it['text']}" if it["level"] else f"{bullet} {it['text']}")
     return "\n".join(lines)
+
+
+def blocks(entry, profile=None, optional=False) -> list[str]:
+    """체크 목록에 보일 항목 글 (공통 또는 선택만). entry: StdRequirement 또는 build_entry 결과"""
+    items = entry["items"] if isinstance(entry, dict) else entry.items
+    bullet, sub = (profile.bullet, profile.sub_bullet) if profile else ("○", "-")
+    out, parent_in = [], False
+    for x in items:
+        mine = bool(x["common"]) != optional
+        if not x["level"]:
+            parent_in = mine
+        if mine:   # 상위 항목이 안 들어가는 하위 항목은 한 항목으로 (붙을 곳이 없으므로)
+            out.append(f"  {sub} {x['text']}" if x["level"] and parent_in else f"{bullet} {x['text']}")
+    return out
+
+
+def useful_definition(entry) -> str:
+    """정의가 이름을 되풀이만 하면('근태관리' → '근태관리') 쓰지 않음"""
+    d, n = gaps.normalize(entry.definition), gaps.normalize(entry.name)
+    return entry.definition if d and d != n and not (d.startswith(n) and len(d) - len(n) <= 6) else ""
+
+
+class Index:
+    """분야의 사전에서 이름으로 찾기. 마법사가 초안을 만들 때 한 번 만들어 여러 번 씀"""
+
+    def __init__(self, field: str = ""):
+        qs = StdRequirement.objects.exclude(status=StdRequirement.Status.HIDDEN).exclude(field=THEME_FIELD)
+        if field:
+            qs = qs.filter(field=field)
+        self.rows = [(pk, key, gaps.normalize(name), cat, st == StdRequirement.Status.REVIEWED, n)
+                     for pk, key, name, cat, st, n in qs.values_list("pk", "key", "name", "category", "status", "n_orgs")]
+
+    def find(self, name: str, category: str = "") -> "StdRequirement | None":
+        """명칭 유사도 gaps.SAME 이상 중 같은 분류·검토 완료·유사도·기관 수 순으로 첫째"""
+        key = gaps.normalize(name)
+        if len(key) < 2:
+            return None
+        best, score = None, None
+        for pk, k, n, cat, reviewed, orgs in self.rows:
+            sim = max(gaps.similarity(key, k), gaps.similarity(key, n))
+            if sim < gaps.SAME:
+                continue
+            rank = (cat == category, reviewed, round(sim, 2), orgs)
+            if score is None or rank > score:
+                best, score = pk, rank
+        return StdRequirement.objects.get(pk=best) if best else None
+
+
+def member_keys(field: str) -> dict:
+    """요구사항 id → 그 분야의 명칭 묶음 대표 (build_std_reqs 와 같은 묶음, gaps 캐시를 씀)"""
+    res = gaps.common([field], "", min_biz=gaps.MIN_POOL)
+    return {m: it["key"] for it in res["items"] for m in it.get("members", ())}
+
+
+def attach(rows, field: str) -> None:
+    """마법사 후보 행마다 사전 항목 pk 를 붙임 (r['std'], 없으면 None).
+    행의 요구사항들(members)이 분야 묶음 어디에 들었는지로 찾아 이름이 비슷한 다른 요구사항('예산편성관리'·'예산관리')과
+    헷갈리지 않음. 그 분야 묶음에 사전 항목이 없으면 이름으로 찾음 (Index.find)"""
+    rows = list(rows)
+    if not rows:
+        return
+    keys = member_keys(field)
+    std = dict(StdRequirement.objects.filter(field=field).exclude(status=StdRequirement.Status.HIDDEN)
+               .values_list("key", "pk"))
+    index = None
+    for r in rows:
+        votes = Counter(keys[m] for m in r.get("members", ()) if m in keys and keys[m] in std)
+        if votes:
+            r["std"] = std[votes.most_common(1)[0][0]]
+            continue
+        index = index or Index(field)
+        e = index.find(r["name"], r.get("category", ""))
+        r["std"] = e.pk if e else None
+
+
+# ---------------------------------------------------------------- 반기별 비율, 동향 요구사항
+
+THEME_FIELD = "동향"
+# 동향 주제 (이름: 요구사항 이름·정의·세부내용에서 찾는 말). 뉴스 동향 용어(hotterms) 중 제안요청서에 쓰이기 시작한 것을 골라 둠.
+# 뉴스에만 있고 제안요청서에 아직 없는 용어(PQC 등)는 마법사에 '검토 후보' 글로만 보임 (news_only)
+THEMES = {
+    "생성형 AI": r"생성형|(?<![A-Za-z])(?:LLM|GPT)|거대언어",
+    "RAG·지식검색": r"(?<![A-Za-z])RAG(?![A-Za-z])|검색증강|지식베이스|지식검색",
+    "AI 상담·챗봇": r"챗봇|chatbot|AI ?상담",
+    "AI 에이전트": r"AI ?에이전트|에이전틱|AI ?Agent",
+    "OCR·문서인식": r"(?<![A-Za-z])OCR(?![A-Za-z])|문서인식|광학문자",
+    "클라우드 네이티브·MSA": r"클라우드 ?네이티브|(?<![A-Za-z])MSA(?![A-Za-z])|마이크로서비스|쿠버네티스",
+    "개인정보 가명처리": r"가명처리|가명정보|비식별",
+    "간편인증·모바일 신분증": r"간편인증|간편 인증|디지털원패스|모바일 신분증",
+}
+# '늘어나는': 앞 두 반기에는 드물고(RISE_FROM 이하) 최근 두 반기가 모두 앞 두 반기보다 높으며, 평균이 RISE_RATIO 배·RISE_GAP 이상
+# 늘고, 최근 두 반기에 실제로 RISE_HITS 곳 이상 나온 것. 반기 사업이 20여 곳이면 한 곳이 4%p 라 느슨하면 잡음만 잡힘
+RISE_FROM = 0.10
+RISE_RATIO = 1.8
+RISE_GAP = 0.04
+RISE_HITS = 6
+MIN_HALF = 20       # 사업이 이보다 적은 반기는 비율을 내지 않음
+
+
+def half(d) -> str:
+    return f"{d.year}H{1 if d.month <= 6 else 2}" if d else ""
+
+
+def series(pids, pool_halves: dict) -> dict:
+    """pids: 그 요구사항이 있는 사업, pool_halves: {사업 pk: 반기} → {반기: 비율} (사업 MIN_HALF 곳 이상 반기만)"""
+    total, hit = Counter(pool_halves.values()), Counter(pool_halves[p] for p in pids if p in pool_halves)
+    return {h: round(hit[h] / n, 3) for h, n in sorted(total.items()) if h and n >= MIN_HALF}
+
+
+def late_hits(pids, pool_halves: dict, trend: dict) -> int:
+    """최근 두 반기(trend 의 마지막 둘)에 그 요구사항이 나온 사업 수"""
+    last = set(list(trend)[-2:])
+    return sum(pool_halves.get(p) in last for p in set(pids))
+
+
+def is_rising(trend: dict, hits: int | None = None) -> bool:
+    """앞 두 반기와 최근 두 반기를 비교 (반기가 넷 미만이면 판단하지 않음). hits: late_hits (None 이면 보지 않음)"""
+    vals = list(trend.values())
+    if len(vals) < 4:
+        return False
+    early, late = vals[:2], vals[-2:]
+    return (max(early) <= RISE_FROM and min(late) > max(early) and mean(late) >= mean(early) * RISE_RATIO
+            and mean(late) - mean(early) >= RISE_GAP and (hits is None or hits >= RISE_HITS))
+
+
+def label(h: str) -> str:
+    """'2025H1' → '25 상반기'"""
+    return f"{h[2:4]} {'상' if h.endswith('1') else '하'}반기" if h else ""
+
+
+def build_themes(org_names=(), themes=None) -> list[dict]:
+    """동향 주제마다 요구사항 하나: [{theme, key, entry, trend, rising}]. 이름에 주제 말이 든 요구사항으로 항목을 만들고,
+    반기별 비율은 이름·정의·세부내용에 주제 말이 든 사업으로 셈 (요구사항이 저장된 모든 사업이 분모)"""
+    themes = themes or THEMES
+    pats = {t: re.compile(p, re.I) for t, p in themes.items()}
+    pool = {pk: half(d) for pk, d in Project.objects.filter(requirements__isnull=False).distinct()
+            .values_list("pk", "first_seen")}
+    named, mentioned = defaultdict(list), defaultdict(set)
+    for rid, pid, name, definition, detail in (Requirement.objects.values_list(
+            "id", "project_id", "name", "definition", "detail").iterator(chunk_size=5000)):
+        for t, pat in pats.items():
+            if pat.search(name or ""):
+                named[t].append(rid)
+                mentioned[t].add(pid)
+            elif pat.search(definition or "") or pat.search(detail or ""):
+                mentioned[t].add(pid)
+    out = []
+    for t in themes:
+        e = build_entry(named[t], org_names, option_share=0, common_share=1.01) if named[t] else None
+        if not e or not e["items"]:
+            continue
+        e["name"] = f"{t} 도입"
+        e["definition"] = f"{t} 관련 기능 (최근 제안요청서 {e['n_orgs']}개 기관이 요구)"
+        e["items"].sort(key=lambda x: (-x["n"], x["pos"]))   # 모두 선택 항목이라 여러 기관에 나온 것부터
+        for x in e["items"]:
+            x["level"] = 0   # 순서를 바꾸어 상위 항목과 떨어지므로 하위 항목도 한 항목으로
+        tr = series(mentioned[t], pool)
+        out.append({"theme": t, "key": gaps.normalize(t), "entry": e, "trend": tr,
+                    "rising": is_rising(tr, late_hits(mentioned[t], pool, tr)),
+                    "pool_n": len(pool)})
+    return out
+
+
+def news_only(min_articles: int = 3) -> list[str]:
+    """뉴스 동향 용어 중 제안요청서 요구사항(이름·세부내용)에 아직 거의 안 나오는 것 (마법사 '검토 후보')"""
+    from .models import HotTerm
+    covered = [re.compile(p, re.I) for p in THEMES.values()]
+    names = "\n".join(Requirement.objects.values_list("name", flat=True).distinct())   # 용어마다 DB 를 찾지 않고 한 번에
+    out = []
+    for h in HotTerm.objects.exclude(status=HotTerm.Status.IGNORED).filter(articles__gte=min_articles).order_by("-articles"):
+        words = [w.strip() for w in [h.name, *(h.aliases or "").split("|")] if w.strip()]
+        if any(p.search(w) for p in covered for w in words):
+            continue
+        if not re.search("|".join(re.escape(w) for w in words), names, re.I):
+            out.append(h.name)
+    return out[:12]
+
+
+TREND_SHOW = 10   # 마법사 '최근 늘어나는 요구사항'에 보이는 분야 요구사항 수
+
+
+def trend_rows(field: str, exclude=()) -> list[dict]:
+    """마법사 4단계 '최근 늘어나는 요구사항 (선택)': 그 분야에서 늘어나는 사전 항목 + 동향 요구사항(늘어나는 주제 먼저).
+    exclude: 이미 위 후보 목록에 있는 사전 항목 pk. 처음엔 체크하지 않음 (근거를 보고 사람이 고름)"""
+    shown = StdRequirement.objects.exclude(status=StdRequirement.Status.HIDDEN)
+    rising = [e for e in shown.filter(field=field, rising=True).exclude(pk__in=list(exclude))]
+    rising.sort(key=lambda e: (-(list(e.trend.values())[-1] if e.trend else 0), e.name))
+    themes = sorted(shown.filter(field=THEME_FIELD), key=lambda e: (not e.rising, -e.n_orgs, e.name))
+    rows = []
+    for e in rising[:TREND_SHOW] + themes:
+        vals = list(e.trend.items())
+        rows.append({"pk": e.pk, "name": e.name, "theme": e.theme, "category": e.category, "rising": e.rising,
+                     "n_orgs": e.n_orgs, "reviewed": e.status == StdRequirement.Status.REVIEWED,
+                     "series": [(label(h), round(v * 100)) for h, v in vals],
+                     "items": [x["text"] for x in sorted(e.items, key=lambda x: -x["n"]) if not x["level"]][:3]})
+    return rows
+
+
+def news_candidates() -> list[str]:
+    """news_only 를 한 시간 캐시 (용어마다 요구사항 전체를 찾으므로)"""
+    from django.core.cache import cache
+    got = cache.get("stdreq:news_only")
+    if got is None:
+        got = news_only()
+        cache.set("stdreq:news_only", got, 3600)
+    return got
+
+
+# ---------------------------------------------------------------- 사람 검토 (관리 화면 /manage/std-reqs/)
+
+REVIEW_TOP = 50   # 기관 수 많은 순 이 수만큼 + 동향 요구사항 전부를 '검토 대상'으로 (많이 쓰이는 것부터 사람이 확인)
+
+
+def review_targets() -> set:
+    top = (StdRequirement.objects.exclude(field=THEME_FIELD).exclude(status=StdRequirement.Status.HIDDEN)
+           .order_by("-n_orgs", "name").values_list("pk", flat=True)[:REVIEW_TOP])
+    return set(top) | set(StdRequirement.objects.filter(field=THEME_FIELD).values_list("pk", flat=True))
+
+
+def items_text(entry, common: bool) -> str:
+    """편집 칸의 글: 한 줄에 한 항목, 하위 항목은 '- ' 로 시작"""
+    return "\n".join(("- " if x["level"] else "") + x["text"] for x in entry.items if bool(x["common"]) == common)
+
+
+def parse_items(common_text: str, option_text: str, old: list) -> list:
+    """편집 칸 → items. 고치지 않은 줄은 기관 수(n)·비율을 그대로 두고, 새로 쓴 줄은 0 (사람이 넣은 항목)"""
+    before = {x["text"]: x for x in old}
+    out = []
+    for common, text in ((True, common_text), (False, option_text)):
+        for line in (text or "").splitlines():
+            line = line.strip()
+            level = 1 if re.match(r"^-\s", line) else 0
+            line = re.sub(r"^-\s+", "", line).strip()
+            if not line:
+                continue
+            prev = before.get(line, {})
+            out.append({"text": line[:500], "n": prev.get("n", 0), "share": prev.get("share", 0), "common": common,
+                        "level": level, "pos": len(out)})
+    return out

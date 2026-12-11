@@ -1,0 +1,33 @@
+{% extends "pipeline/base.html" %}
+{% block title %}표준 요구사항 사전{% endblock %}
+{% block content %}
+<h1>표준 요구사항 사전</h1>
+{% include "pipeline/_manage_tabs.html" %}
+<p class="muted">여러 기관 제안요청서에 공통인 세부 항목만 모은 요구사항입니다 (<code>python manage.py build_std_reqs</code> 로 만듦, AI 를 쓰지 않음).
+  초안 만들기 마법사와 요구사항 자동 완성이 이 사전을 먼저 씁니다. 많이 쓰이는 상위 {{ n_targets }}개(기관 수 많은 순 + 동향 요구사항)를 사람이 확인해 주세요.
+  '검토 완료'한 글은 사전을 다시 만들어도 바뀌지 않습니다.</p>
+<p>검토 진행: <b>{{ n_done }} / {{ n_targets }}</b> <progress max="{{ n_targets }}" value="{{ n_done }}" aria-label="검토 진행">{{ n_done }} / {{ n_targets }}</progress>
+  {% if not only %}<a href="?only=target&status=auto">남은 검토 대상만 보기</a>{% endif %}</p>
+<form class="inline" method="get">
+  <select name="field" aria-label="분야"><option value="">분야 전체</option>
+    {% for f in fields %}<option value="{{ f }}"{% if f == field %} selected{% endif %}>{{ f }}</option>{% endfor %}</select>
+  <select name="status" aria-label="상태"><option value="">상태 전체</option>
+    {% for v, label in statuses %}<option value="{{ v }}"{% if v == status %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  <input type="search" name="q" value="{{ q }}" placeholder="요구사항 이름" aria-label="요구사항 이름">
+  <label><input type="checkbox" name="only" value="target"{% if only %} checked{% endif %}> 검토 대상만</label>
+  <button type="submit">찾기</button>
+</form>
+{% include "pipeline/_pager.html" %}
+<div class="table-scroll" tabindex="0" role="region" aria-label="표준 요구사항 표">
+<table><tr><th>분야</th><th>요구사항</th><th>기관 수</th><th>항목 (공통/선택)</th><th>상태</th></tr>
+{% for e in page %}<tr>
+  <td>{{ e.field }}</td>
+  <td><a href="{% url 'pipeline:std_req_edit' e.pk %}?back={{ back|urlencode }}">{{ e.name }}</a>
+    {% if e.pk in targets %}<span class="tag">검토 대상</span>{% endif %}{% if e.rising %} <span class="tag">늘어남</span>{% endif %}</td>
+  <td class="num">{{ e.n_orgs }}</td>
+  <td class="num">{{ e.items|length }}</td>
+  <td>{{ e.get_status_display }}</td>
+</tr>{% empty %}<tr><td colspan="5" class="muted">표준 요구사항이 없습니다. <code>python manage.py build_std_reqs</code> 로 만드세요.</td></tr>{% endfor %}
+</table>
+</div>
+{% endblock %}
