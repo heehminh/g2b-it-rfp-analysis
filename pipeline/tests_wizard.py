@@ -372,6 +372,37 @@ class TemplateWizardTests(WizardTests):
         self.assertEqual(d.kind, Document.Kind.RFP)
         self.assertContains(r, f'name="doc" value="{d.pk}"')   # 다음 단계부터는 등록된 문서로 들고 다님
 
+    def test_upload_pdf_layout_pending(self):
+        """올린 PDF 의 표 모양을 백그라운드로 만드는 중: 3단계는 검색용 글로 본 목차(표준 양식으로 대신) 대신 '읽는 중' 안내,
+        4단계는 목차가 바뀔 수 있다고 알림. 초안 만들기는 잠깐 기다린 뒤 '칸 | 칸' 줄로 만들고 알림"""
+        from unittest import mock
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from . import store, views
+        self.addCleanup(store._PENDING.clear)
+        flat = "사 업 명 : 옛 PDF 사업\n장 제목이 없는 글"
+        with override_settings(LAYOUT_BACKGROUND=True), \
+                mock.patch("pipeline.docs.extract.extract_file", return_value=flat), \
+                mock.patch("pipeline.docs.extract.head_text", return_value=flat), \
+                mock.patch.object(store._LAYOUT_POOL, "submit") as submit, \
+                mock.patch.object(views, "LAYOUT_WAIT", 0.01), \
+                mock.patch("pipeline.store.transaction.on_commit", side_effect=lambda fn: fn()):
+            # 실제 서버는 올리기 트랜잭션이 끝나면 바로(3단계 화면을 만들기 전에) on_commit 이 돎.
+            # 테스트는 바깥 테스트 트랜잭션 때문에 미뤄지므로 바로 돌게 함
+            r = self.client.post("/drafts/wizard/", dict(seen1="1", system="ERP", biz_type="고도화", seen2="1",
+                                                         source="upload", go="3",
+                                                         file=SimpleUploadedFile("옛.pdf", b"%PDF-1.4 x")))
+            submit.assert_called_once()
+            self.assertContains(r, "표 모양을 읽는 중")
+            self.assertNotContains(r, "목차를 찾지 못해")
+            self.assertNotContains(r, "원본 파일이 남아 있지 않거나")
+            d0 = r.context["doc"]
+            base = dict(TYPE, source="db", doc=str(d0.pk), title="새 사업", org="새공사")
+            r = self.post(**base, go="4")
+            self.assertContains(r, "목차가 바뀔 수 있습니다")
+            r = self.create(base)
+        self.assertEqual(Draft.objects.count(), 1)
+        self.assertIn("표 모양을 아직 만드는 중", " ".join(str(m) for m in r.wsgi_request._messages))
+
     def test_new_pick_beats_previous_pick(self):
         d0 = self.old_doc()
         d1 = Document.objects.create(notice=d0.notice, file_name="other.hwp", kind=Document.Kind.RFP, text=OLD_RFP + " ")
@@ -1403,6 +1434,7 @@ class LayoutLaterTests(TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 store.layout_later(self.d, self.orig)
                 self.assertEqual(jobs, [])              # 트랜잭션이 끝난 뒤에 시작
+                self.assertFalse(store.layout_pending(self.d))   # 되돌려질 수 있는 동안은 '만드는 중'도 아님
             self.assertTrue(store.layout_pending(self.d))
             self.assertEqual(store.layout_text(self.d), "")   # 만드는 중: 그 자리에서 만들지 않음
             self.assertFalse(store.wait_layout(self.d, 0.01))

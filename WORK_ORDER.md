@@ -16,7 +16,7 @@
   허용 목록에 넣었는지 `git status` 로 꼭 확인한다. (`pipeline/rfp_template/standard.json` 이 이 때문에 빠질 뻔했다.)
 - DB 구조를 바꾸기 전에는 `db.sqlite3` 를 `db.sqlite3.bak-YYYYMMDD-<이름>` 으로 복사해 둔다.
 - 테스트
-  - 전체: `PYTHONIOENCODING=utf-8 .venv/Scripts/python manage.py test pipeline` (약 60초, 419개. 테스트 중에는 빠른 비밀번호 해시를 씀 → P3-2)
+  - 전체: `PYTHONIOENCODING=utf-8 .venv/Scripts/python manage.py test pipeline` (약 60초, 420개. 테스트 중에는 빠른 비밀번호 해시를 씀 → P3-2)
   - 마법사·양식·표만: `... manage.py test pipeline.tests_wizard` (약 40초, 72개)
   - 셸에서 한글 코드를 돌릴 때는 stdin 대신 `manage.py shell -c "exec(open(r'경로', encoding='utf-8').read())"`.
 
@@ -93,6 +93,9 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
   부를 때마다 다시 만듦)는 시간 상한으로 대신함.
   - 문서 42: 176초 → 31초(표 12 → 5, 글 낱말은 그대로, 장 나누기 같음 '일부 5장'). 791: 135초 → 36초(표 101 → 99, 장 나누기 같음 '완전 13장').
   - 보통 PDF 1041·1024 는 결과가 전과 바이트까지 같음.
+  - 글 줄만 넣는 쪽의 품질: 낱말은 다 남지만 pypdf 가 한글 PDF 의 숫자·괄호·문장부호를 줄 끝으로 보내고('제 조 … 50 ,') 깨진 글자가
+    조금 섞임(791 의 무거운 쪽 약 5쪽). 원문 유지 장에 그 쪽이 들어가면 Word 에서 고쳐야 함. 더 낫게 하려면 무거운 쪽의 내용 스트림에서
+    선 그리기 명령만 빼고 pdfplumber 로 읽는 방법이 있음(안 해 봄).
 - 백그라운드 (`store.layout_later`): 화면에서 올린 PDF(`register_upload`: 마법사 양식 올리기·`/upload/`)는 트랜잭션이 끝난 뒤
   스레드 하나(`_LAYOUT_POOL`, 한 번에 하나)에서 만듦. 만드는 중에는 `layout_text` 가 그 자리에서 만들지 않고 빈 글
   → 마법사 3단계에 '표 모양을 읽는 중' 안내(칸 | 칸 경고 대신). '초안 만들기'는 최대 30초(`views.LAYOUT_WAIT`) 기다리고, 그래도 안 끝나면
@@ -102,6 +105,9 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 - 덤: 마법사 올리기가 사업명을 찾으려고 PDF 전체 글을 한 번 더 뽑던 것을 앞 5쪽만(`extract.head_text`). 42: 20초 → 3초, 791: 16초 → 0.3초.
 - 확인: DB 사본에서 42 를 `register_upload` 로 올림 → 요청 19.6초(검색용 전체 글 pypdf 추출·요구사항 파싱), 그동안 '만드는 중',
   약 37초 뒤 표 모양 저장. 테스트 `test_heavy_page_and_time_limit_lines_only`, `test_repeated_shadow_text_collapsed`, `LayoutLaterTests` 2개.
+- 목차 미리보기: 만드는 중에는 검색용 글로 장을 나눠 PDF 42·791 모두 '목차를 찾지 못해 표준 양식'으로 보였음(실제 초안은 6장·13장).
+  → 3단계는 목차 대신 '읽는 중, 목차는 다음 단계에서' 안내, 4단계에 '양식 목차' 접이 상자(만드는 중이면 바뀔 수 있다고 알림. 표준 양식으로 대신하면 펼쳐 둠).
+  테스트 `test_upload_pdf_layout_pending`. '만드는 중' 표시는 커밋 뒤에 등록(트랜잭션이 되돌려지면 SQLite 가 같은 pk 를 다시 쓸 수 있음).
 - 남은 것: 올리기 요청 자체가 무거운 PDF 에서 약 20초(검색·요구사항용 `Document.text` 를 pypdf 로 뽑는 시간, 쪽당 약 1초).
   이것도 줄이려면 글 추출·요구사항 파싱까지 백그라운드로 옮겨야 함(올리기 결과 화면이 바뀜 → 필요하면 사용자와 정할 것).
 

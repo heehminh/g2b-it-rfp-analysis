@@ -351,7 +351,7 @@ def layout_of(f: Path) -> str:
 _LAYOUT_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="layout")
 _PENDING: dict[int, tuple[float, threading.Event]] = {}   # 문서 pk → (등록 시각, 끝나면 set)
 _PENDING_LOCK = threading.Lock()
-PENDING_STALE = 900   # 이보다 오래된 '만드는 중' 표시는 버림 (트랜잭션이 되돌려져 작업이 시작되지 않은 경우 등)
+PENDING_STALE = 900   # 이보다 오래된 '만드는 중' 표시는 버림 (작업이 멈춘 경우 대비)
 
 
 def layout_later(d: Document, orig: Path) -> None:
@@ -363,10 +363,15 @@ def layout_later(d: Document, orig: Path) -> None:
             d.layout = lay
             d.save(update_fields=["layout"])
         return
+    transaction.on_commit(lambda: _start_layout(d.pk, orig))
+
+
+def _start_layout(pk: int, orig: Path) -> None:
+    # '만드는 중' 표시도 커밋 뒤에: 트랜잭션이 되돌려지면 SQLite 가 그 pk 를 다른 문서에 다시 쓸 수 있음
     done = threading.Event()
     with _PENDING_LOCK:
-        _PENDING[d.pk] = (time.monotonic(), done)
-    transaction.on_commit(lambda: _LAYOUT_POOL.submit(_build_layout, d.pk, orig, done))
+        _PENDING[pk] = (time.monotonic(), done)
+    _LAYOUT_POOL.submit(_build_layout, pk, orig, done)
 
 
 def _build_layout(pk: int, orig: Path, done: threading.Event) -> None:

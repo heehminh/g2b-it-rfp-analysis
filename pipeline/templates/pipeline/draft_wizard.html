@@ -66,11 +66,8 @@
   <input type="hidden" name="seen3" value="1">
   <h2>3. 기본정보 입력</h2>
   <div class="legend">양식: {% if doc %}<b>{{ doc.notice.title }}</b>{% else %}<b>표준 양식</b>{% endif %} · 목차
-    {% if outline_note.fallback %}<p class="warn">이 문서에서 목차를 찾지 못해 표준 양식을 씁니다.</p>{% endif %}
-    {% if layout_pending %}<p class="muted">올린 PDF 에서 표 모양을 읽는 중입니다(그림이 많은 PDF 는 1~2분). 그동안 아래 정보를 적어 주세요. 끝나기 전에 초안을 만들면 원문 유지 장의 표가 '칸 | 칸' 줄로 들어갑니다.</p>{% endif %}
-    {% if flat_tables %}<p class="warn">이 문서는 원본 파일이 남아 있지 않거나 표를 읽지 못해 원문 유지 장의 표가 '칸 | 칸' 줄로 들어갑니다. 원래 표 모양이 필요하면 원본 파일(HWP·HWPX 가 가장 정확, PDF 는 선이 그어진 표만)을 올려 양식으로 쓰세요.</p>{% endif %}
-    <ol class="wiz-outline">{% for s in outline %}<li>{{ s.title }} <span class="tag{% if s.kind == 'keep' or s.kind == 'common' %} keep{% elif s.kind == 'guide' %} guide{% endif %}">{{ kind_labels|get_item:s.kind }}</span></li>{% endfor %}</ol>
-    {% if doc %}<span>목차가 이상하면 '이전'으로 가서 표준 양식을 고르세요.</span>{% endif %}</div>
+    {% if layout_pending %}<p class="muted">올린 PDF 에서 표 모양을 읽는 중입니다(그림이 많은 PDF 는 1~2분). 목차는 표 모양을 다 읽은 뒤 정해지므로 다음 단계에서 확인해 주세요. 끝나기 전에 초안을 만들면 원문 유지 장의 표가 '칸 | 칸' 줄로 들어갑니다.</p>
+    {% else %}{% include "pipeline/_wizard_outline.html" %}{% endif %}</div>
   <p class="muted">사업명만 필수입니다. 추진 배경·사업 목표·사업 범위는 <b>적은 그대로</b> 사업 개요에 들어갑니다. 나중에 '초안 정보 수정'에서 채우거나 고칠 수 있습니다.</p>
   {% for f in f3 %}{% include "pipeline/_field.html" with f=f %}{% endfor %}
   <div class="page-actions"><button type="submit" name="go" value="4">다음</button>
@@ -80,6 +77,9 @@
   <input type="hidden" name="seen4" value="1"><input type="hidden" name="sig" value="{{ sig }}">
   <h2>4. 기준설정 · 요구사항 고르기</h2>
   <p class="muted">{{ system }} · {{ biz_type }} · <b>{{ f3.cleaned_data.title }}</b> · 양식: {% if doc %}{{ doc.notice.title|truncatechars:40 }}{% else %}표준 양식{% endif %}</p>
+  {% if doc %}<details class="legend"{% if outline_note.fallback %} open{% endif %}><summary>양식 목차 ({{ outline|length }}장)</summary>
+    {% if layout_pending %}<p class="muted">올린 PDF 에서 표 모양을 아직 읽는 중이라 목차가 바뀔 수 있습니다. 잠시 뒤 '기준대로 목록 다시 만들기'를 누르면 새로 봅니다.</p>{% endif %}
+    {% include "pipeline/_wizard_outline.html" %}</details>{% endif %}
   <fieldset class="wiz-crit"><legend>넣을 요구사항 분류 <span class="muted">(기능 요구사항은 항상 넣습니다)</span></legend>
     {% for c, name, desc in criteria %}<label class="wiz-opt"><input type="checkbox" name="cats" value="{{ c }}"{% if c in cats %} checked{% endif %}> <b>{{ name }}</b> <span class="muted">{{ desc }}</span></label>{% endfor %}
   </fieldset>

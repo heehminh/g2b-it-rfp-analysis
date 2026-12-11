@@ -1,0 +1,6 @@
+{# 마법사 양식 목차 미리보기 (3·4단계). 표 모양을 만드는 중이 아닐 때 실제로 만들 목차와 같음 #}
+{% load ui %}
+{% if outline_note.fallback %}<p class="warn">이 문서에서 목차를 찾지 못해 표준 양식을 씁니다.</p>{% endif %}
+{% if flat_tables %}<p class="warn">이 문서는 원본 파일이 남아 있지 않거나 표를 읽지 못해 원문 유지 장의 표가 '칸 | 칸' 줄로 들어갑니다. 원래 표 모양이 필요하면 원본 파일(HWP·HWPX 가 가장 정확, PDF 는 선이 그어진 표만)을 올려 양식으로 쓰세요.</p>{% endif %}
+<ol class="wiz-outline">{% for s in outline %}<li>{{ s.title }} <span class="tag{% if s.kind == 'keep' or s.kind == 'common' %} keep{% elif s.kind == 'guide' %} guide{% endif %}">{{ kind_labels|get_item:s.kind }}</span></li>{% endfor %}</ol>
+{% if doc %}<span>목차가 이상하면 '이전'으로 가서 표준 양식을 고르세요.</span>{% endif %}
