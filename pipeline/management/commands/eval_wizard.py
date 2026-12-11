@@ -149,6 +149,15 @@ def evaluate(project, truth, keep_same_org=False) -> dict:
 DETAIL_WAYS = ("지금(한 건)", "사전 공통", "사전 공통+선택")
 
 
+def item_sim(a: str, b: str, strict: bool = False) -> float:
+    """항목 유사도. strict: 짧은 항목이 긴 항목의 절반보다 짧으면 '포함'으로 높게 치지 않음
+    ('출퇴근 관리' 같은 짧은 항목이 그 말이 든 긴 문장과 다 맞는 것을 막음)"""
+    if strict and min(len(a), len(b)) < max(len(a), len(b)) / 2:
+        ga, gb = gaps._bigrams(a), gaps._bigrams(b)
+        return len(ga & gb) / len(ga | gb) if ga and gb else 0.0
+    return gaps.similarity(a, b)
+
+
 def _item_keys(text: str) -> list[str]:
     return [k for k in dict.fromkeys(gaps.normalize(t) for t, _ in stdreq.split_items(text)) if len(k) >= 4]
 
@@ -159,31 +168,38 @@ def _best(key, rows):
 
 
 def evaluate_detail(r: dict, org_re, org_names=()) -> list[dict]:
-    """세부내용 비교 (--detail). r = evaluate 결과. 정답 요구사항마다 방법별 {n, hit, covered, truth_n, org, table}"""
+    """세부내용 비교 (--detail). r = evaluate 결과. 정답 요구사항마다 방법별 {n, hit, covered, truth_n, org, table}
+    (hit_s·covered_s 는 strict 유사도). 마지막에 {"cover": (마법사가 채울 수 있는 수, 그중 사전에도 있는 수)}"""
     lib = gaps.common([r["field"]], "", min_biz=gaps.MIN_POOL, exclude=r["ex"])["items"]
     details = dict(Requirement.objects.filter(pk__in=[x["rid"] for x in r["shown"] if x.get("rid")])
                    .values_list("pk", "detail"))
-    out = []
+    out, fillable, in_lib = [], 0, 0
     for t in r["truth"]:
         tkeys = _item_keys(t["detail"])
-        cand, entry_row = _best(t["key"], r["shown"]), _best(t["key"], lib)
-        if len(tkeys) < 2 or not cand or not entry_row or not details.get(cand.get("rid")):
+        cand = _best(t["key"], r["shown"])
+        if len(tkeys) < 2 or not cand or not details.get(cand.get("rid")):
             continue
-        entry = stdreq.build_entry(entry_row["members"], org_names, exclude_projects=r["ex"])
+        fillable += 1
+        entry_row = _best(t["key"], lib)
+        entry = stdreq.build_entry(entry_row["members"], org_names, exclude_projects=r["ex"]) if entry_row else None
         if not entry or not any(x["common"] for x in entry["items"]):
             continue
+        in_lib += 1
         single = "\n".join(drafting.detail_blocks(details[cand["rid"]], style.DEFAULT)[:drafting.AUTO_ITEMS])
         texts = {DETAIL_WAYS[0]: single, DETAIL_WAYS[1]: stdreq.render(entry),
                  DETAIL_WAYS[2]: stdreq.render(entry, optional=True)}
         row = {"category": t["category"]}
         for way, text in texts.items():
             gkeys = _item_keys(text)
-            row[way] = {"n": len(gkeys),
+            row[way] = {"n": len(gkeys), "chars": sum(map(len, gkeys)),
                         "hit": sum(any(gaps.similarity(g, k) >= gaps.SAME for k in tkeys) for g in gkeys),
                         "covered": sum(any(gaps.similarity(k, g) >= gaps.SAME for g in gkeys) for k in tkeys),
+                        "hit_s": sum(any(item_sim(g, k, True) >= gaps.SAME for k in tkeys) for g in gkeys),
+                        "covered_s": sum(any(item_sim(k, g, True) >= gaps.SAME for g in gkeys) for k in tkeys),
                         "truth_n": len(tkeys), "org": sum(bool(org_re and org_re.search(x)) for x in text.splitlines()),
                         "table": text.count("│")}
         out.append(row)
+    out.append({"cover": (fillable, in_lib)})
     return out
 
 
@@ -273,19 +289,31 @@ class Command(BaseCommand):
         rows, t0 = [], time.monotonic()
         for r in results:
             rows += evaluate_detail(r, org_re, names)
+        cover = [x["cover"] for x in rows if "cover" in x]
+        rows = [x for x in rows if "cover" not in x]
         w = self.stdout.write
         w("")
+        fill, lib_n = sum(c[0] for c in cover), sum(c[1] for c in cover)
+        w(f"사전이 있는 비율: 마법사 목록이 채울 수 있는 정답 요구사항 {fill}개 중 사전(공통 항목 있음)에도 있는 것 "
+          f"{lib_n}개 ({ratio(lib_n, fill):.0%}). 나머지는 지금처럼 한 건에서 가져와야 함")
         w(f"== 세부내용 비교: 정답 요구사항 {len(rows)}개 (마법사 목록과 사전에 다 있고 정답 세부 항목이 2개 이상) "
           f"{time.monotonic() - t0:.0f}초 ==")
         if not rows:
             return
-        w(f"{'방법':<14} {'항목 정밀도':>8} {'항목 재현율':>8} {'넣은 항목 평균':>10} {'기관 이름 든 줄':>12} {'표 찌꺼기':>8}")
+        w(f"{'방법':<14} {'항목 정밀도':>8} {'항목 재현율':>8} {'(엄격) 정밀도':>10} {'(엄격) 재현율':>10} {'넣은 항목':>8} "
+          f"{'항목 길이':>8} {'목록 기관 이름 든 줄':>14} {'표 찌꺼기':>8}")
         for way in DETAIL_WAYS:
             xs = [x[way] for x in rows]
-            prec = ratio(sum(x["hit"] for x in xs), sum(x["n"] for x in xs))
+            n_items = sum(x["n"] for x in xs)
+            prec = ratio(sum(x["hit"] for x in xs), n_items)
             rec = ratio(sum(x["covered"] for x in xs), sum(x["truth_n"] for x in xs))
-            w(f"{way:<14} {prec:8.0%} {rec:8.0%} {sum(x['n'] for x in xs) / len(xs):10.1f} "
-              f"{sum(x['org'] for x in xs):12} {sum(x['table'] > 0 for x in xs):8}")
+            prec_s = ratio(sum(x["hit_s"] for x in xs), n_items)
+            rec_s = ratio(sum(x["covered_s"] for x in xs), sum(x["truth_n"] for x in xs))
+            w(f"{way:<14} {prec:8.0%} {rec:8.0%} {prec_s:10.0%} {rec_s:10.0%} {n_items / len(xs):8.1f} "
+              f"{ratio(sum(x['chars'] for x in xs), n_items):8.1f} {sum(x['org'] for x in xs):14} "
+              f"{sum(x['table'] > 0 for x in xs):8}")
+        w("  (엄격: 짧은 항목이 그 말이 든 긴 문장과 맞는 것으로 치지 않음. 항목 길이는 띄어쓰기·기호를 뺀 글자 수. "
+          "기관 이름은 등록 사업의 기관 목록에 있는 이름만 셈 — 사전은 같은 목록으로 거르므로 0 이 당연, 약칭은 못 잡음)")
         for label, keep in (("기능(SFR)", lambda c: c == "SFR"), ("비기능", lambda c: c != "SFR")):
             sub = [x for x in rows if keep(x["category"])]
             if sub:
