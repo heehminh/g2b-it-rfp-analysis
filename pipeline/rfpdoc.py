@@ -29,16 +29,28 @@ OVERVIEW_PARTS = [
 BASIC = [("title", "사업명"), ("period", "사업기간"), ("budget", "사업예산"), ("contract_method", "계약방식"),
          ("org", "발주기관")]
 
-# 표준 양식(기본 양식): 공공기관 정보화 컨설팅 용역 제안요청서(2026)에서 기관·사업 고유 내용을 지운 양식
-# (rfp_template/main.json, manage.py build_main_template). 옛 표준 양식(2022, standard.json)은 STANDARD_2022_PATH.
+# 표준 양식(기본 양식): 사업유형마다 철도공사 제안요청서(2026)에서 기관·사업 고유 내용을 지운 양식 (manage.py build_main_template)
+# - 구축 양식(construct.json): 업무시스템 통합 구축 용역 → 신규 구축·고도화·유지보수·운영, 사업유형을 모를 때
+# - 컨설팅 양식(main.json): 정보화 컨설팅 용역 → ISP·컨설팅
+# 옛 표준 양식(2022, standard.json)은 STANDARD_2022_PATH.
 # 개요·요구사항은 초안으로 채우고, 나머지 장(보안·입찰 안내·작성 요령·평가·서식)은 공통 문구에 자리표시({발주기관} 등)를 채움
 TEMPLATE_PATH = Path(__file__).parent / "rfp_template" / "main.json"
+CONSTRUCT_PATH = Path(__file__).parent / "rfp_template" / "construct.json"
 STANDARD_2022_PATH = Path(__file__).parent / "rfp_template" / "standard.json"
+TEMPLATES = {"construct": CONSTRUCT_PATH, "consult": TEMPLATE_PATH}
+TEMPLATE_LABELS = {"construct": "구축 양식", "consult": "컨설팅 양식"}
+TEMPLATE_SOURCES = {"construct": "공공기관 업무시스템 통합 구축 용역 제안요청서(2026)",
+                    "consult": "공공기관 정보화 컨설팅 용역 제안요청서(2026)"}
 
 
-@lru_cache(maxsize=1)
-def _standard_chapters() -> tuple:
-    data = json.loads(TEMPLATE_PATH.read_text(encoding="utf-8"))
+def template_kind(biz_type: str = "") -> str:
+    """사업유형 → 표준 양식 종류. ISP·컨설팅만 컨설팅 양식, 나머지(모를 때 포함)는 구축 양식"""
+    return "consult" if biz_type == "ISP·컨설팅" else "construct"
+
+
+@lru_cache(maxsize=2)
+def _standard_chapters(kind: str = "construct") -> tuple:
+    data = json.loads(TEMPLATES[kind].read_text(encoding="utf-8"))
     return tuple((c["title"], c["kind"], c.get("body", "")) for c in data["chapters"])
 
 
@@ -283,12 +295,12 @@ def outline(text: str) -> list[dict]:
     return out
 
 
-def from_document(text: str) -> tuple[list[dict], dict]:
+def from_document(text: str, biz_type: str = "") -> tuple[list[dict], dict]:
     """양식 문서 → 초안에 저장할 장 목록과 알림 정보. 원문 유지 장은 글 그대로 (옛 이름은 name_spots 로 하나씩 바꿈).
-    목차를 못 찾으면 표준 양식"""
+    목차를 못 찾으면 사업유형의 표준 양식"""
     secs = outline(text)
     if len(secs) < 3:
-        return standard(), {"fallback": True}
+        return standard(biz_type), {"fallback": True}
     # 개요·요구사항 장이 없으면 표준 위치(맨 앞, 개요 다음)에 넣음
     if not any(s["kind"] == "overview" for s in secs):
         secs.insert(0, {"title": "사업 개요", "kind": "overview", "body": ""})
@@ -427,8 +439,8 @@ def other_orgs(sections: list[dict], orgs: list[str], ours: str = "") -> dict[st
     return found
 
 
-def standard() -> list[dict]:
-    return [{"title": t, "kind": k, "body": b} for t, k, b in _standard_chapters()]
+def standard(biz_type: str = "") -> list[dict]:
+    return [{"title": t, "kind": k, "body": b} for t, k, b in _standard_chapters(template_kind(biz_type))]
 
 
 def fill(text: str, draft) -> str:
@@ -447,7 +459,7 @@ def fill(text: str, draft) -> str:
 
 def sections_of(draft) -> list[dict]:
     """초안의 장 목록 (마법사 없이 만든 초안은 표준 양식)"""
-    return draft.sections or standard()
+    return draft.sections or standard(draft.biz_type)
 
 
 def overview_parts(draft) -> tuple[list[tuple[str, str]], list[tuple[str, str, str]]]:

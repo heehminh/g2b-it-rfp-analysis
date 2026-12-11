@@ -518,6 +518,8 @@ def draft_wizard(request):
     ctx = {"f1": f1, "f2": f2, "f3": f3, "f4": f4, "seen": seen, "criteria": wizard.CRITERIA,
            "biz_types": wizard.BIZ_TYPES, "min_biz": wizard.MIN_BIZ_POOL, "wiz_labels": WIZ_LABELS,
            "carry_sig": post.get("sig", ""), "carry_picks": post.getlist("pick") if post else [],
+           "std_kind": rfpdoc.template_kind(biz), "std_label": f"표준 양식({rfpdoc.TEMPLATE_LABELS[rfpdoc.template_kind(biz)]})",
+           "std_source": rfpdoc.TEMPLATE_SOURCES[rfpdoc.template_kind(biz)],
            "kind_labels": rfpdoc.KIND_LABELS}
     if step == 1:
         ctx["matrix"] = _pool_matrix()
@@ -534,7 +536,8 @@ def draft_wizard(request):
         # 올린 PDF 의 표 모양을 백그라운드로 만드는 중이면 '칸 | 칸' 경고 대신 '만드는 중' 안내
         ctx["layout_pending"] = bool(doc) and store.layout_pending(doc)
         ctx["flat_tables"] = bool(doc) and not ctx["layout_pending"] and not store.layout_text(doc)
-        ctx["outline"], ctx["outline_note"] = rfpdoc.from_document(_template_text(doc)) if doc else (rfpdoc.standard(), {})
+        ctx["outline"], ctx["outline_note"] = (rfpdoc.from_document(_template_text(doc), biz) if doc
+                                               else (rfpdoc.standard(biz), {}))
     if step >= 4:
         system, biz = f1.cleaned_data["system"], f1.cleaned_data["biz_type"]
         f4.is_valid()
@@ -557,13 +560,13 @@ def draft_wizard(request):
             else:
                 d3 = f3.cleaned_data
                 meta = {k: d3[k].strip() for k in META_FIELDS if (d3.get(k) or "").strip()}
-                sections, note = rfpdoc.standard(), {}
+                sections, note = rfpdoc.standard(biz), {}
                 if doc:
                     # 표 모양을 아직 만드는 중이면 조금 기다림. 그래도 안 끝나면 표가 '칸 | 칸' 줄인 채로 만듦 (초안 화면에 경고)
                     if not store.wait_layout(doc, LAYOUT_WAIT):
                         messages.warning(request, "양식 PDF 의 표 모양을 아직 만드는 중이라 원문 유지 장의 표가 '칸 | 칸' 줄로 들어갔습니다. "
                                                   "표 모양이 필요하면 1~2분 뒤 마법사로 다시 만들어 주세요.")
-                    sections, note = rfpdoc.from_document(_template_text(doc))
+                    sections, note = rfpdoc.from_document(_template_text(doc), biz)
                 draft = wizard.create_draft(request.user, {
                     "title": d3["title"], "system": system, "biz_type": biz, "style_ref": d3["style_ref"] or "",
                     "meta": meta, "template": doc, "sections": sections, "old_names": _old_names(doc) if doc else [],

@@ -114,6 +114,17 @@ class WizardTests(StaffMixin, TestCase):
         self.assertTrue(auth.definition and auth.output)
         self.assertTrue(any(i.category == "SER" for i in items))   # 고도화 기본 분류에 보안이 있음
 
+    def test_standard_template_follows_biz_type(self):
+        """표준 양식: 고도화는 구축 양식, ISP·컨설팅은 컨설팅 양식 (화면 이름과 만든 초안의 장 본문)"""
+        r = self.post(**TYPE, title="T", style_ref="", go="3")
+        self.assertContains(r, "표준 양식(구축 양식)")
+        self.create(dict(TYPE, title="구축 사업", org="우리공사", style_ref=""))
+        d = Draft.objects.get(title="구축 사업")
+        self.assertIn("대상 시스템 목록", d.sections[1]["body"])
+        self.assertContains(self.client.get(f"/drafts/{d.pk}/"), "표준 양식(구축)")
+        isp = dict(TYPE, biz_type="ISP·컨설팅")
+        self.assertContains(self.post(**isp, title="T", style_ref="", go="3"), "표준 양식(컨설팅 양식)")
+
     def test_changed_criteria_resets_picks(self):
         base = dict(TYPE, title="T", style_ref="", seen4="1")
         r = self.post(**base, cats=["SER"], sig="old", pick=[], go="create")
@@ -606,6 +617,37 @@ class StandardTemplateTests(SimpleTestCase):
         text, left = build_from(src)
         self.assertEqual({w: n for w, n in left.items() if n}, {})
         self.assertEqual(text, rfpdoc.TEMPLATE_PATH.read_text(encoding="utf-8"))
+
+    def test_template_by_biz_type(self):
+        """ISP·컨설팅은 컨설팅 양식(main.json), 나머지·모를 때는 구축 양식(construct.json). 둘 다 원본 흔적 없음"""
+        from pipeline.rfp_template.build import construct_template, main_template
+        from .docs import layout
+        self.assertEqual(rfpdoc.template_kind("ISP·컨설팅"), "consult")
+        for biz in ("신규 구축", "고도화", "유지보수·운영", ""):
+            self.assertEqual(rfpdoc.template_kind(biz), "construct")
+        consult, construct = rfpdoc.standard("ISP·컨설팅"), rfpdoc.standard("고도화")
+        self.assertEqual([s["title"] for s in consult], [s["title"] for s in construct])   # 장 구성은 같음
+        self.assertIn("가. 대상 시스템 목록", construct[1]["body"])                     # 구축: 시스템 목록 절
+        self.assertNotIn("대상 시스템 목록", consult[1]["body"])
+        self.assertIn("월별 일정", layout.flat(construct[3]["body"]))                    # 구축: 월별 일정표 예시
+        for secs, mod in ((consult, main_template), (construct, construct_template)):
+            body = "\n".join(layout.flat(x) for c in secs for x in c.get("body", "").split("\n"))
+            self.assertEqual(mod.leftovers(body), {})
+            for key in ("{발주기관}", "{사업명}", "{담당자}", "{연락처}"):
+                self.assertIn(key, body)
+        self.assertIn("유사분야 실적(소프트웨어개발 실적만 인정) : [작성 필요: 인정할 실적]",
+                      "\n".join(layout.flat(x) for x in construct[6]["body"].split("\n")))
+
+    def test_build_reproduces_construct_json(self):
+        """원본(로컬 99_참고자료/기본양식_원본/구축_제안요청서.hwpx.src)이 있으면 만들기 결과가 construct.json 과 같아야 함"""
+        from django.conf import settings
+        from pipeline.management.commands.build_main_template import SOURCES, build_from
+        src = settings.BASE_DIR / SOURCES["construct"][0]
+        if not src.exists():
+            self.skipTest(f"원본 없음: {src} (manage.py korail_fetch --bid 9255692-00)")
+        text, left = build_from(src, "construct")
+        self.assertEqual({w: n for w, n in left.items() if n}, {})
+        self.assertEqual(text, rfpdoc.CONSTRUCT_PATH.read_text(encoding="utf-8"))
 
     def test_fill_placeholders(self):
         from types import SimpleNamespace

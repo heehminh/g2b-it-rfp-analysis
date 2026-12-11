@@ -83,6 +83,15 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 
 우선순위: **P1** 먼저, P2 그다음, P3 여유 있을 때.
 
+### ⭐ C-2. 사업유형별 표준 양식 (철도공사) — ✅ 완료 (2026-12-11, 사용자 결정 '사업유형별 철도공사 양식')
+- ISP·컨설팅 → 컨설팅 양식 `main.json`(철도공사 ERP 시스템 통합운영 컨설팅, 그대로), 신규 구축·고도화·유지보수·운영·모를 때 →
+  구축 양식 `construct.json`(철도공사 업무지원시스템 통합 구축 용역 9255692-00). `rfpdoc.template_kind`·`standard(biz_type)`.
+- 만들기: `rfp_template/build/construct_template.py` (main_template 함수 재사용), `build_main_template --kind construct`.
+  원본은 DB 등록 때의 HWPX 가 지워져 있어 `korail_fetch --bid 9255692-00` 로 다시 받아 `99_참고자료/기본양식_원본/구축_제안요청서.hwpx.src`.
+- 구축 양식만의 것: 주요 현황 '가. 대상 시스템 목록' 안내, 제안요청 내용 '□ 목표 → ◦ 과업 → - 세부' 안내, 월별 일정표(M~M+5) 예시,
+  '유사분야 실적(…) :' 괄호 꼴 실적 기준도 '[작성 필요]'. 원본 흔적(기관·부서·시스템·금액·담당자 이름·메일) 0건.
+- 이미 만든 초안은 저장된 장 그대로 (바뀌지 않음). 장이 저장 안 된 옛 초안만 사업유형 양식으로 보임.
+
 ### ⭐ C-1. 내용 검증 — 마법사 요구사항 고르기 측정 — ✅ 스크립트 완료 (2026-12-11)
 - 방향 (사용자): 형식(Word·PDF 표 모양)보다 내용 채우기가 중요. 먼저 실제 제안요청서를 정답으로 떼어 두고 마법사가 얼마나 맞히는지 잰다.
 - `python manage.py eval_wizard [--n 60 --seed 1 --field ERP --biz-type 고도화 --keep-same-org]`

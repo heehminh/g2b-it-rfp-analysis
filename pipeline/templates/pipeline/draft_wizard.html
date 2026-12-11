@@ -41,7 +41,8 @@
   {% if f2.non_field_errors %}<div class="warn">{{ f2.non_field_errors|join:" " }}</div>{% endif %}
   <fieldset class="wiz-choice"><legend>양식</legend>
     {% for r in f2.source %}<label class="wiz-opt">{{ r.tag }} {{ r.choice_label }}</label>{% endfor %}
-    <p class="muted">표준 양식: 공공기관 정보화 컨설팅 용역 제안요청서(2026)에서 기관·사업 고유 내용을 지운 것. 사업 개요와 상세 요구사항은 입력한 값으로 채우고, 주요 현황·제안요청 내용·추진체계는 작성 안내만 넣습니다. 제안서 작성·평가·보안·기타·붙임은 공통 문구를 그대로 쓰고, 사업마다 다른 조항에는 '[확인 필요]'를 붙입니다.</p>
+    <p class="muted"><b>{{ std_label }}</b>: {{ std_source }}에서 기관·사업 고유 내용을 지운 것
+      ({% if std_kind == "consult" %}ISP·컨설팅 사업용. 신규 구축·고도화·유지보수는 구축 양식{% else %}신규 구축·고도화·유지보수 사업용. ISP·컨설팅은 컨설팅 양식{% endif %}). 사업 개요와 상세 요구사항은 입력한 값으로 채우고, 주요 현황·제안요청 내용·추진체계는 작성 안내만 넣습니다. 제안서 작성·평가·보안·기타·붙임은 공통 문구를 그대로 쓰고, 사업마다 다른 조항에는 '[확인 필요]'를 붙입니다.</p>
   </fieldset>
   <fieldset><legend>쓰던 제안요청서 올리기</legend>
     <input type="file" name="file" accept=".hwp,.hwpx,.pdf" aria-label="제안요청서 파일">
@@ -65,7 +66,7 @@
 {% elif step == 3 %}
   <input type="hidden" name="seen3" value="1">
   <h2>3. 기본정보 입력</h2>
-  <div class="legend">양식: {% if doc %}<b>{{ doc.notice.title }}</b>{% else %}<b>표준 양식</b>{% endif %} · 목차
+  <div class="legend">양식: {% if doc %}<b>{{ doc.notice.title }}</b>{% else %}<b>{{ std_label }}</b>{% endif %} · 목차
     {% if layout_pending %}<p class="muted">올린 PDF 에서 표 모양을 읽는 중입니다(그림이 많은 PDF 는 1~2분). 목차는 표 모양을 다 읽은 뒤 정해지므로 다음 단계에서 확인해 주세요. 끝나기 전에 초안을 만들면 원문 유지 장의 표가 '칸 | 칸' 줄로 들어갑니다.</p>
     {% else %}{% include "pipeline/_wizard_outline.html" %}{% endif %}</div>
   <p class="muted">사업명만 필수입니다. 추진 배경·사업 목표·사업 범위는 <b>적은 그대로</b> 사업 개요에 들어갑니다. 나중에 '초안 정보 수정'에서 채우거나 고칠 수 있습니다.</p>
@@ -76,7 +77,7 @@
 {% else %}
   <input type="hidden" name="seen4" value="1"><input type="hidden" name="sig" value="{{ sig }}">
   <h2>4. 기준설정 · 요구사항 고르기</h2>
-  <p class="muted">{{ system }} · {{ biz_type }} · <b>{{ f3.cleaned_data.title }}</b> · 양식: {% if doc %}{{ doc.notice.title|truncatechars:40 }}{% else %}표준 양식{% endif %}</p>
+  <p class="muted">{{ system }} · {{ biz_type }} · <b>{{ f3.cleaned_data.title }}</b> · 양식: {% if doc %}{{ doc.notice.title|truncatechars:40 }}{% else %}{{ std_label }}{% endif %}</p>
   {% if doc %}<details class="legend"{% if outline_note.fallback %} open{% endif %}><summary>양식 목차 ({{ outline|length }}장)</summary>
     {% if layout_pending %}<p class="muted">올린 PDF 에서 표 모양을 아직 읽는 중이라 목차가 바뀔 수 있습니다. 잠시 뒤 '기준대로 목록 다시 만들기'를 누르면 새로 봅니다.</p>{% endif %}
     {% include "pipeline/_wizard_outline.html" %}</details>{% endif %}
