@@ -14,6 +14,11 @@
 - 서식 (_style): 칸 배경 'bg'(칸을 덮는 칠한 사각형·도형 중 위에 그린 것, 흰색은 빼고), 칸 글자의 대표 모양
   'b'(굵은 글꼴 이름이거나 겹쳐 찍은 굵은 글씨가 반 넘게)·'fg'(검정이 아닌 색)·'sz'(크기), 가로 정렬 'al'(줄마다 칸 가운데·오른쪽).
   쪽을 넘는 표의 첫 행이 같아도 그 행이 머리글 모양(모든 칸이 배경 또는 굵게)이면 잇고 'hd'(머리글 반복) (_continues).
+- 칸 선 'bd' (_strokes, _borders): 쪽에 실제로 그은 선(그은 선·얇게 칠한 사각형·테두리 사각형)에서 칸 네 변마다 선 이름(실선·
+  점선·이중선)·굵기·색, 선이 없으면 None. find_tables 가 열린 표에 더한 선은 쓰지 않아 원본에 없는 바깥 선은 없음.
+  이중선 = 굵기·양 끝이 같은 선 둘이 1.2~4.5pt 떨어짐. 흰 선은 선 없음. 네 변이 다 보통 가는 검은 선이면 적지 않음(Word 기본선).
+  쪽을 넘어 이은 자리의 잘린 변은 선이 없어도 보통 선 (_join).
+- 세로 정렬 'va' (_va_votes, _valign): 칸 글 위·아래 빈 곳에서 표 안 가장 작은 빈 곳을 뺀 나머지로 (모듈 함수 설명).
 - 확인(2026-12-10, 실제 공공기관 PDF 14건, 저장소에 넣지 않음): 쪽 글자 중 빠진 것 0.09% 이하, 두 번 나온 것 0.06% 이하.
   보통 쪽당 0.2~0.3초.
 - 무거운 쪽·시간 상한 (_fast_lines): 그림이나 윤곽선 글자를 아주 작은 선 조각 수만 개로 그린 쪽은 pdfminer 가 읽는 데만
@@ -199,8 +204,80 @@ def _fills(page) -> list[tuple]:
     return out
 
 
-def _style(table: dict, chars: list[dict], fills: list[tuple], skip: list[tuple]) -> None:
-    """표 칸마다 'bg'·'b'·'fg'·'sz'·'al' (모듈 설명 '서식'). skip = 표 안의 다른(안쪽) 표 bbox: 그 글자는 셈하지 않음.
+THIN = ["single", 0.5, "000000"]   # 보통 표 선 → 'bd' 로 적지 않음 (extract.THIN 과 같음)
+THICK_PT = 0.8      # 이보다 굵으면 굵기를 그대로. 실제 선: 가는 선 0.36·0.48·0.5 / 굵은 선 1.08(한글 0.4mm)·1.1·1.35·1.44
+LINE_MAX = 2.5      # 칠한 사각형이 이보다 얇으면 선으로 봄
+
+
+def _dash_kind(dash, lw: float) -> str:
+    """pdfplumber dash ((배열, 시작), 없으면 None) → Word 선 이름. 빈 배열 '([], 0)'(한글 PDF 의 실선)도 실선"""
+    arr = dash[0] if isinstance(dash, (tuple, list)) and dash and isinstance(dash[0], (tuple, list)) else None
+    if not arr or not any(arr):
+        return "single"
+    return "dotted" if arr[0] <= max(1.0, lw * 1.5) else "dashed"
+
+
+def _strokes(page) -> tuple[list, list]:
+    """쪽에 실제로 그은 선 (가로, 세로): [(위치, 시작, 끝, 굵기, 'RRGGBB', 선 이름, 그린 차례)] 위치 순.
+    find_tables 가 열린 표에 더한 선(_edge·_hedge)은 없음 → 원본에 없는 바깥 선은 'bd' 에서 선 없음.
+    흰 선은 색 'FFFFFF' (그 위에 그은 선을 지운 것이라 선 없음으로 봄)"""
+    H, V = [], []
+    for i, o in enumerate(page.lines):
+        lw = float(o.get("linewidth") or 0)
+        look = (lw, _hex(o.get("stroking_color")) or "000000", _dash_kind(o.get("dash"), lw), i)
+        if abs(o["bottom"] - o["top"]) < 0.5:
+            H.append(((o["top"] + o["bottom"]) / 2, o["x0"], o["x1"]) + look)
+        elif abs(o["x1"] - o["x0"]) < 0.5:
+            V.append(((o["x0"] + o["x1"]) / 2, o["top"], o["bottom"]) + look)
+    n = len(page.lines)
+    for i, o in enumerate(page.rects, n):
+        w, h = o["x1"] - o["x0"], o["bottom"] - o["top"]
+        if o.get("fill") and not o.get("stroke") and min(w, h) < LINE_MAX:   # 얇게 칠한 사각형 = 선
+            look = (min(w, h), _hex(o.get("non_stroking_color")) or "000000", "single", i)
+            if w >= h:
+                H.append(((o["top"] + o["bottom"]) / 2, o["x0"], o["x1"]) + look)
+            else:
+                V.append(((o["x0"] + o["x1"]) / 2, o["top"], o["bottom"]) + look)
+        elif o.get("stroke"):   # 테두리를 그은 사각형: 네 변
+            lw = float(o.get("linewidth") or 0)
+            look = (lw, _hex(o.get("stroking_color")) or "000000", _dash_kind(o.get("dash"), lw), i)
+            H += [(o["top"], o["x0"], o["x1"]) + look, (o["bottom"], o["x0"], o["x1"]) + look]
+            V += [(o["x0"], o["top"], o["bottom"]) + look, (o["x1"], o["top"], o["bottom"]) + look]
+    return sorted(H), sorted(V)
+
+
+def _side(lines: list, keys: list, pos: float, a: float, b: float, tol: float) -> list | None:
+    """칸 한 변(위치 pos, a~b)의 선: [선 이름, 굵기, 색] 또는 None(선 없음).
+    pos ± tol 안에서 그 변을 반 넘게 덮는 선들. 위치가 1.2~4.5pt 떨어진 두 선이면 이중선(LibreOffice 는 두 줄로 그림)"""
+    from bisect import bisect_left, bisect_right
+    near = [s for s in lines[bisect_left(keys, pos - tol):bisect_right(keys, pos + tol)]
+            if min(s[2], b) - max(s[1], a) > 0]
+    span = max(b - a, 0.1)
+    if not near or sum(min(s[2], b) - max(s[1], a) for s in near) < span * 0.5:
+        return None
+    best = max(near, key=lambda s: (min(s[2], b) - max(s[1], a) > span * 0.5, s[6]))   # 변을 덮는 것 중 나중에 그린 것
+    if best[4] == "FFFFFF":
+        return None
+    kind, lw = best[5], best[3]
+    # 이중선: 굵기·양 끝이 같은 다른 선 (굵기·길이가 다른 선이 가까이 있는 것은 다른 표·상자의 선)
+    if any(1.2 <= abs(s[0] - best[0]) <= 4.5 and abs(s[3] - lw) <= max(lw, s[3]) * 0.25 and s[4] == best[4]
+           and abs(s[1] - best[1]) <= 5 and abs(s[2] - best[2]) <= 5 for s in near):
+        kind = "double"
+    return [kind, 0.5 if lw < THICK_PT else round(lw, 2), best[4]]
+
+
+def _borders(bb: tuple, strokes: tuple) -> list | None:
+    """칸 bbox → 'bd' [왼, 위, 오른, 아래]. 네 변이 모두 보통 선(THIN)이면 None (Word 표 기본선)"""
+    H, V, hk, vk = strokes
+    tol = max(1.0, min(3.5, (bb[3] - bb[1]) / 3, (bb[2] - bb[0]) / 3))
+    bd = [_side(V, vk, bb[0], bb[1], bb[3], tol), _side(H, hk, bb[1], bb[0], bb[2], tol),
+          _side(V, vk, bb[2], bb[1], bb[3], tol), _side(H, hk, bb[3], bb[0], bb[2], tol)]
+    return None if all(s == THIN for s in bd) else bd
+
+
+def _style(table: dict, chars: list[dict], fills: list[tuple], skip: list[tuple], strokes: tuple | None = None) -> None:
+    """표 칸마다 'bg'·'b'·'fg'·'sz'·'al'·'bd' 와 세로 정렬을 정할 '_g' (모듈 설명 '서식'). skip = 표 안의 다른(안쪽) 표 bbox:
+    그 글자는 셈하지 않음. strokes = (_strokes 의 가로, 세로, 가로 위치, 세로 위치).
     글자는 가운데 점이 든 칸에 한 번만 나눔 (칸마다 쪽 글자를 다 훑으면 큰 표가 많은 PDF 가 3~4배 느려짐)"""
     from bisect import bisect_right
     box, xs, ys = table["bbox"], table["xs"], table["ys"]
@@ -228,9 +305,16 @@ def _style(table: dict, chars: list[dict], fills: list[tuple], skip: list[tuple]
         bg = next((col for b, col in reversed(near) if b[0] - 1 <= cx <= b[2] + 1 and b[1] - 1 <= cy <= b[3] + 1), None)
         if bg and bg != "FFFFFF":
             c["bg"] = bg
+        if strokes is not None:
+            bd = _borders(bb, strokes)
+            if bd:
+                c["bd"] = bd
         mine = own.get(id(c))
         if not mine:
             continue
+        if not any(_inside(k, bb, 1) for k in skip):   # 안쪽 표가 든 칸은 글 위치로 세로 정렬을 알 수 없음
+            c["_g"] = (min(ch["top"] for ch in mine) - bb[1], bb[3] - max(ch["bottom"] for ch in mine),
+                       max(ch["size"] for ch in mine))
         n = len(mine)
         if sum(1 for ch in mine if ch.get("dup") or BOLD_FONT.search(ch.get("fontname") or "")) * 2 > n:
             c["b"] = 1
@@ -357,12 +441,27 @@ def _repeat_head(a: dict, b: dict) -> bool:
     return not (labels(a) & labels(b))
 
 
+def _cut_side(c: dict, i: int) -> None:
+    """쪽이 넘어가며 잘린 칸 변(i: 1 위, 3 아래): 선이 없으면 이은 표 가운데가 비지 않게 보통 선, 세로 정렬 판단에서 뺌"""
+    c["_cut"] = 1
+    bd = c.get("bd")
+    if bd and bd[i] is None:
+        bd[i] = list(THIN)
+        if all(s == THIN for s in bd):
+            del c["bd"]
+
+
 def _join(a: dict, b: dict) -> None:
     """b(다음 쪽에 이어진 표)를 a 아래에 붙임. b 첫 행이 머리글 반복이면 빼고 a 에 'hd' (Word 가 쪽마다 다시 보여 줌)"""
     skip = 1 if _rows(a)[0] == _rows(b)[0] else 0
     if skip:
         a["hd"] = 1
+    for c in a["cells"]:
+        if c["r"] + c["rs"] == a["nr"]:
+            _cut_side(c, 3)
     for c in b["cells"]:
+        if c["r"] == skip:
+            _cut_side(c, 1)
         if c["r"] >= skip:
             a["cells"].append({**c, "r": c["r"] - skip + a["nr"]})
     ys = b["ys"][skip:]
@@ -370,11 +469,56 @@ def _join(a: dict, b: dict) -> None:
     a["nr"] += b["nr"] - skip
 
 
-def _encode(t: dict) -> str:
+def _va_votes(cells: list[dict]) -> dict:
+    """칸 글 위·아래 빈 곳('_g' = 위, 아래, 글자 크기)으로 정한 세로 정렬 {id(칸): 't' 위·'c' 가운데·'b' 아래}.
+    빈 곳은 칸 안 여백과 줄 간격(LibreOffice 는 줄 위에 둠)을 품으므로 표 안 가장 작은 위·아래 빈 곳(글이 칸을 채운 칸)을
+    빼고 남는 것으로 봄. 남는 곳이 양쪽 다 작은 칸(글이 칸을 채워 알 수 없음)과 쪽에서 잘린 칸('_cut')은 정하지 않음"""
+    seen = [c for c in cells if "_g" in c and "_cut" not in c]
+    if not seen:
+        return {}
+    m_top, m_bot = min(c["_g"][0] for c in seen), min(c["_g"][1] for c in seen)
+    got = {}
+    for c in seen:
+        top, bot, size = c["_g"]
+        tol = max(2.0, size * 0.5)
+        et, eb = top - m_top, bot - m_bot
+        if et < tol and eb < tol:
+            continue
+        if abs(et - eb) <= max(tol, (et + eb) * 0.25):
+            got[id(c)] = "c"
+        elif et < tol:
+            got[id(c)] = "t"
+        elif eb < tol:
+            got[id(c)] = "b"
+    return got
+
+
+def _most(values, default: str = "t") -> str:
+    """반 넘게 나온 값, 없으면 default"""
+    n = Counter(values)
+    common = n.most_common(1)
+    return common[0][0] if common and common[0][1] * 2 > sum(n.values()) else default
+
+
+def _valign(cells: list[dict], default: str = "t") -> None:
+    """'va' ('c' 가운데·'b' 아래, 위는 적지 않음): 정한 칸은 그대로, 못 정한 칸은 표에서 정한 칸들의 대부분,
+    표에 정한 칸이 없으면 default(문서 전체의 대부분. 한글 문서는 칸 가운데 정렬이 기본이라 거의 모든 칸이 'c')"""
+    got = _va_votes(cells)
+    rest = _most(got.values(), default) if got else default
+    for c in cells:
+        va = got.get(id(c), rest)
+        if va in ("c", "b"):
+            c["va"] = va
+
+
+def _encode(t: dict, va: str = "t") -> str:
+    """표 → 한 줄. va = 세로 정렬을 정한 칸이 없는 표의 세로 정렬 (_valign)"""
     xs, ys = t["xs"], t["ys"]
     widths = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
     heights = [ys[i + 1] - ys[i] for i in range(len(ys) - 1)] if len(ys) - 1 == t["nr"] else None
-    nr, nc, cells = layout.grid([{k: v for k, v in c.items() if k != "bb"} for c in t["cells"]], t["nr"], t["nc"])
+    _valign(t["cells"], va)
+    nr, nc, cells = layout.grid([{k: v for k, v in c.items() if k != "bb" and k[0] != "_"} for c in t["cells"]],
+                                t["nr"], t["nc"])
     return layout.encode(nr, nc, cells, widths, heights, head=layout.head_rows(cells, set(range(t.get("hd", 0)))))
 
 
@@ -398,8 +542,11 @@ def pdf_layout(path: Path) -> str:
             page = _dedupe(page)
             raw = [x for t in find_tables(page) for x in _tables(t)]
             fills = _fills(page)
+            H, V = _strokes(page) if raw else ([], [])
+            strokes = (H, V, [s[0] for s in H], [s[0] for s in V])
             for t in raw:   # 서식은 안쪽 표로 옮기기 전에 (안쪽 표는 _nest 가 그때 글로 바꿈)
-                _style(t, page.chars, fills, [o["bbox"] for o in raw if o is not t and _inside(o["bbox"], t["bbox"])])
+                _style(t, page.chars, fills, [o["bbox"] for o in raw if o is not t and _inside(o["bbox"], t["bbox"])],
+                       strokes)
             tables = _nest(raw, page.chars)
             for t in tables:
                 t["ph"] = page.height
@@ -436,7 +583,8 @@ def pdf_layout(path: Path) -> str:
             _join(out_items[-1][2], kept[0][2])
             kept = kept[1:]
         out_items += kept
-    return "\n".join(_encode(x[2]) if x[1] == "table" else x[2] for x in out_items)
+    va = _most(v for x in out_items if x[1] == "table" for v in _va_votes(x[2]["cells"]).values())
+    return "\n".join(_encode(x[2], va) if x[1] == "table" else x[2] for x in out_items)
 
 
 def _in_band(item, height: float) -> bool:

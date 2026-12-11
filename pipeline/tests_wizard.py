@@ -1350,14 +1350,18 @@ class RebuildLayoutTests(TestCase):
 def make_pdf(pages: list[list[str]]) -> bytes:
     """시험용 아주 작은 PDF (A4, Helvetica). pages = 쪽마다 그리기 명령 목록.
     ('line', x0, y0, x1, y1) 선 / ('text', x, y, 글) 글자 / ('bold', x, y, 글) 굵은 글자(Helvetica-Bold) /
-    ('fill', x0, y0, x1, y1, 회색 0~1) 칠한 사각형. 좌표는 PDF 식(왼쪽 아래가 0)"""
+    ('fill', x0, y0, x1, y1, 회색 0~1) 칠한 사각형. 좌표는 PDF 식(왼쪽 아래가 0).
+    선 뒤에 굵기·점선 무늬('[3 2] 0')·선 회색(1 = 흰색)을 더 줄 수 있음: ('line', x0, y0, x1, y1, 1.5, '[3 2] 0', 1)"""
     objs = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"]
     kids = []
     for cmds in pages:
         ops = []
         for c in cmds:
-            if c[0] == "line":
+            if c[0] == "line" and len(c) > 5:
+                w, dash, gray = (list(c[5:]) + [0.5, None, 0][len(c) - 5:])[:3]
+                ops.append(f"{gray} G {dash or '[] 0'} d {w} w {c[1]} {c[2]} m {c[3]} {c[4]} l S 0 G [] 0 d")
+            elif c[0] == "line":
                 ops.append(f"0.5 w {c[1]} {c[2]} m {c[3]} {c[4]} l S")
             elif c[0] == "fill":
                 ops.append(f"{c[5]} g {c[1]} {c[2]} {c[3] - c[1]} {c[4] - c[2]} re f 0 g")
@@ -1527,6 +1531,58 @@ class PdfLayoutTests(SimpleTestCase):
         self.assertEqual({k: cells["A"].get(k) for k in ("bg", "b", "al")}, {"bg": None, "b": None, "al": None})
         self.assertEqual((cells["Sum"].get("b"), cells["Sum"].get("al")), (1, "c"))
         self.assertEqual(cells["9"].get("al"), "r")
+
+    def test_cell_borders(self):
+        """칸 선 'bd' [왼, 위, 오른, 아래]: 굵은 선·점선·이중선(두 줄로 그은 것)·흰 선(= 선 없음). 보통 가는 선뿐인 칸은 'bd' 없음.
+        열린 표의 바깥 변은 find_tables 가 더한 선이 아니라 원본대로 선 없음"""
+        from .docs import layout
+        x0, mid, x1 = 100, 300, 500
+        page = [("line", x0, 700, x1, 700, 1.5),                      # 위: 굵은 선
+                ("line", x0, 680, x1, 680, 0.5, "[3 2] 0"),          # 1·2행 사이: 점선(긴 점)
+                ("line", x0, 660, x1, 660),                           # 2·3행 사이: 보통 선
+                ("line", x0, 640, x1, 640, 0.6), ("line", x0, 637.3, x1, 637.3, 0.6),   # 아래: 이중선
+                ("line", x0, 700, x0, 637.3), ("line", x1, 700, x1, 637.3), ("line", mid, 700, mid, 637.3),
+                ("line", mid, 700, mid, 680, 0.5, None, 1),           # 1행 가운데 세로선을 흰 선으로 지움
+                ("text", x0 + 5, 686, "A"), ("text", mid + 5, 686, "B"), ("text", x0 + 5, 666, "C"),
+                ("text", mid + 5, 666, "D"), ("text", x0 + 5, 646, "E"), ("text", mid + 5, 646, "F")]
+        (line,) = [x for x in self.layout([page]) if x.startswith("[[표]]")]
+        cells = {c["t"]: c for c in layout.decode(line)["cells"]}
+        thin = ["single", 0.5, "000000"]
+        self.assertEqual(cells["A"]["bd"], [thin, ["single", 1.5, "000000"], None, ["dashed", 0.5, "000000"]])
+        self.assertEqual(cells["B"]["bd"][0], None)
+        self.assertEqual(cells["C"]["bd"], [thin, ["dashed", 0.5, "000000"], thin, thin])
+        self.assertEqual(cells["E"]["bd"][3][0], "double")
+        plain = [x for x in self.layout([open_table(700, [("Name", "Value"), ("A", "1")])]) if x.startswith("[[표]]")]
+        got = {c["t"]: c.get("bd") for c in layout.decode(plain[0])["cells"]}
+        self.assertEqual(got["Name"], [None, thin, thin, thin])     # 열린 표: 바깥 왼쪽 선 없음
+        self.assertEqual(got["Value"], [thin, thin, None, thin])
+        closed = open_table(700, [("Name", "Value"), ("A", "1")]) + [("line", 100, 700, 100, 660), ("line", 500, 700, 500, 660)]
+        line = [x for x in self.layout([closed]) if x.startswith("[[표]]")][0]
+        self.assertFalse(any("bd" in c for c in layout.decode(line)["cells"]))   # 보통 표 → Word 기본선
+
+    def test_cell_vertical_align(self):
+        """칸 세로 정렬 'va': 글 위·아래 빈 곳에서 표 안 가장 작은 빈 곳(글이 칸을 채운 칸)을 빼고 봄.
+        위는 적지 않음(Word 기본), 글이 칸을 채운 칸은 정한 칸들의 대부분(여기서는 셋이 다 달라 위)"""
+        from .docs import layout
+        xs = (100, 200, 300, 400)
+        page = [("line", xs[0], y, xs[-1], y) for y in (700, 680, 600)] + [("line", x, 700, x, 600) for x in xs]
+        page += [("text", 105, 686, "R1"), ("text", 205, 686, "R2"), ("text", 305, 686, "R3"),
+                 ("text", 105, 668, "Top"), ("text", 205, 636, "Mid"), ("text", 305, 604, "Bot")]
+        (line,) = [x for x in self.layout([page]) if x.startswith("[[표]]")]
+        va = {c["t"]: c.get("va") for c in layout.decode(line)["cells"]}
+        self.assertEqual(va, {"R1": None, "R2": None, "R3": None, "Top": None, "Mid": "c", "Bot": "b"})
+
+    def test_join_cut_side_thin(self):
+        """쪽을 넘어 이은 표: 잘린 변(앞 표 마지막 행 아래·뒤 표 첫 행 위)에 선이 없으면 보통 선(이은 표 가운데가 비지 않게),
+        그 칸은 세로 정렬 판단에서 뺌"""
+        from .docs.pdf_layout import _join
+        thin = ["single", 0.5, "000000"]
+        a = {"nr": 1, "nc": 1, "ys": [0, 20], "cells": [{"r": 0, "c": 0, "rs": 1, "cs": 1, "t": "A", "bd": [thin, thin, thin, None]}]}
+        b = {"nr": 1, "nc": 1, "ys": [0, 20], "cells": [{"r": 0, "c": 0, "rs": 1, "cs": 1, "t": "B", "bd": [None, None, thin, thin]}]}
+        _join(a, b)
+        self.assertNotIn("bd", a["cells"][0])
+        self.assertEqual(a["cells"][1]["bd"], [None, thin, thin, thin])
+        self.assertTrue(all(c.get("_cut") for c in a["cells"]))
 
     def test_join_repeated_head_row(self):
         """쪽을 넘는 표의 첫 행이 같아도 머리글 모양(모든 칸 배경 또는 굵게)이면 잇고 'hd', 다음 쪽 머리글 행은 뺌.
