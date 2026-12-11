@@ -359,13 +359,18 @@ def news_candidates() -> list[str]:
 
 # ---------------------------------------------------------------- 사람 검토 (관리 화면 /manage/std-reqs/)
 
-REVIEW_TOP = 50   # 기관 수 많은 순 이 수만큼 + 동향 요구사항 전부를 '검토 대상'으로 (많이 쓰이는 것부터 사람이 확인)
+# 분야마다 기관 수 많은 순 이 수만큼 + 동향 요구사항 전부를 '검토 대상'으로 (많이 쓰이는 것부터 사람이 확인).
+# 분야를 가리지 않고 고르면 사업이 많은 경영지원이 대부분을 차지해 ERP·업무포털 사전은 거의 검토되지 않음
+REVIEW_TOP = 20
 
 
 def review_targets() -> set:
-    top = (StdRequirement.objects.exclude(field=THEME_FIELD).exclude(status=StdRequirement.Status.HIDDEN)
-           .order_by("-n_orgs", "name").values_list("pk", flat=True)[:REVIEW_TOP])
-    return set(top) | set(StdRequirement.objects.filter(field=THEME_FIELD).values_list("pk", flat=True))
+    shown = StdRequirement.objects.exclude(status=StdRequirement.Status.HIDDEN)
+    fields = shown.exclude(field=THEME_FIELD).values_list("field", flat=True).distinct()
+    out = set(StdRequirement.objects.filter(field=THEME_FIELD).values_list("pk", flat=True))
+    for f in fields:
+        out.update(shown.filter(field=f).order_by("-n_orgs", "name").values_list("pk", flat=True)[:REVIEW_TOP])
+    return out
 
 
 def items_text(entry, common: bool) -> str:

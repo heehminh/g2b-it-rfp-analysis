@@ -251,6 +251,12 @@ class StdReviewTests(StaffMixin, TestCase):
         self.other = StdRequirement.objects.create(field="ERP", key="검색", category="SFR", name="통합 검색", n_orgs=3)
         self.url = f"/manage/std-reqs/{self.e.pk}/"
 
+    def test_targets_per_field(self):
+        from unittest import mock
+        portal = StdRequirement.objects.create(field="업무포털", key="게시판", category="SFR", name="게시판", n_orgs=1)
+        with mock.patch.object(stdreq, "REVIEW_TOP", 1):
+            self.assertEqual(stdreq.review_targets(), {self.e.pk, portal.pk})   # 기관 수가 적어도 분야마다 뽑힘
+
     def test_staff_only(self):
         self.assertEqual(self.client.get("/manage/std-reqs/").status_code, 403)
         self.assertEqual(self.client.post(self.url, {"action": "hide", "name": "x"}).status_code, 403)
