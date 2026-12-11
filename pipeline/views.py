@@ -450,7 +450,7 @@ def _upload_template(request, f) -> Document | None:
     if ext not in settings.UPLOAD_EXTENSIONS or len(data) > settings.UPLOAD_MAX_MB * 1024 * 1024:
         messages.error(request, f"HWP·HWPX·PDF 파일({settings.UPLOAD_MAX_MB}MB 이하)만 올릴 수 있습니다.")
         return None
-    from .docs.extract import extract_file
+    from .docs.extract import head_text
 
     # 등록 이름은 원문의 '사 업 명 : …' (없으면 파일 이름). 같은 이름으로 사업 목록에 들어가고, 원문 유지 장의 옛 사업명을 바꿀 때도 씀
     title = Path(f.name).stem
@@ -459,7 +459,7 @@ def _upload_template(request, f) -> Document | None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / ("x" + ext)
             path.write_bytes(data)
-            title = rfpdoc.old_title(extract_file(path) or "") or title
+            title = rfpdoc.old_title(head_text(path) or "") or title   # 앞부분만 (전체 글은 등록에서 한 번 뽑음)
     except Exception:
         pass
     with transaction.atomic():
@@ -473,6 +473,9 @@ def _upload_template(request, f) -> Document | None:
     if r.get("existing"):
         messages.info(request, f"{f.name}: 이미 등록된 파일이라 등록된 문서를 양식으로 씁니다.")
     return d
+
+
+LAYOUT_WAIT = 30   # 초안 만들기에서 백그라운드 표 모양 글을 기다리는 최대 초
 
 
 def _template_text(doc: Document) -> str:
@@ -528,7 +531,9 @@ def draft_wizard(request):
         doc = f2.cleaned_data["document"]
         ctx["doc"] = doc
         # 미리보기도 실제로 만들 목차와 같게 (목차를 못 찾으면 표준 양식, 개요·요구사항 장이 없으면 넣음)
-        ctx["flat_tables"] = bool(doc) and not store.layout_text(doc)
+        # 올린 PDF 의 표 모양을 백그라운드로 만드는 중이면 '칸 | 칸' 경고 대신 '만드는 중' 안내
+        ctx["layout_pending"] = bool(doc) and store.layout_pending(doc)
+        ctx["flat_tables"] = bool(doc) and not ctx["layout_pending"] and not store.layout_text(doc)
         ctx["outline"], ctx["outline_note"] = rfpdoc.from_document(_template_text(doc)) if doc else (rfpdoc.standard(), {})
     if step >= 4:
         system, biz = f1.cleaned_data["system"], f1.cleaned_data["biz_type"]
@@ -554,6 +559,10 @@ def draft_wizard(request):
                 meta = {k: d3[k].strip() for k in META_FIELDS if (d3.get(k) or "").strip()}
                 sections, note = rfpdoc.standard(), {}
                 if doc:
+                    # 표 모양을 아직 만드는 중이면 조금 기다림. 그래도 안 끝나면 표가 '칸 | 칸' 줄인 채로 만듦 (초안 화면에 경고)
+                    if not store.wait_layout(doc, LAYOUT_WAIT):
+                        messages.warning(request, "양식 PDF 의 표 모양을 아직 만드는 중이라 원문 유지 장의 표가 '칸 | 칸' 줄로 들어갔습니다. "
+                                                  "표 모양이 필요하면 1~2분 뒤 마법사로 다시 만들어 주세요.")
                     sections, note = rfpdoc.from_document(_template_text(doc))
                 draft = wizard.create_draft(request.user, {
                     "title": d3["title"], "system": system, "biz_type": biz, "style_ref": d3["style_ref"] or "",

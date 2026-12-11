@@ -162,6 +162,23 @@ def pdf_to_text(path: Path) -> str:
     return "\n".join(pages).strip()
 
 
+def head_text(path: Path, lines: int = 400, pages: int = 5) -> str | None:
+    """문서 앞부분 글 (사업명 찾기 등 rfpdoc.old_title 용). PDF 는 lines 줄 또는 pages 쪽까지만 읽음:
+    그림이 무거운 PDF 는 pypdf 도 쪽당 1초쯤 걸려 전체를 읽으면 수십 초. HWP·HWPX 는 전체(빠름)"""
+    if path.suffix.lower() != ".pdf":
+        return extract_file(path)
+    from pypdf import PdfReader
+    reader = PdfReader(str(path))
+    if reader.is_encrypted:
+        reader.decrypt("")
+    out: list[str] = []
+    for page in reader.pages[:pages]:
+        out += (page.extract_text() or "").splitlines()
+        if len(out) >= lines:
+            break
+    return "\n".join(out)
+
+
 SUPPORTED = {".hwp", ".hwpx", ".pdf"}
 
 

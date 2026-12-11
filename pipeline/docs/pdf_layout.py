@@ -13,12 +13,18 @@
   첫 행이 같으면 잇지 않음(_continues).
 - 서식: 지금은 구조와 글만 (칸 배경·굵기 등은 넣지 않음 → Word 기본 모양).
 - 확인(2026-12-10, 실제 공공기관 PDF 14건, 저장소에 넣지 않음): 쪽 글자 중 빠진 것 0.09% 이하, 두 번 나온 것 0.06% 이하.
-  보통 쪽당 0.2~0.3초. 그림을 선 조각 수만 개로 그린 쪽은 pdfminer 가 읽는 데만 2~8초 (WORK_ORDER '다음 최우선').
+  보통 쪽당 0.2~0.3초.
+- 무거운 쪽·시간 상한 (_fast_lines): 그림이나 윤곽선 글자를 아주 작은 선 조각 수만 개로 그린 쪽은 pdfminer 가 읽는 데만
+  2~8초 (문서 42: 20쪽 176초). 그 시간은 쪽 내용 스트림 크기에 거의 비례(선 조각 하나 약 32바이트)하고 크기는 0.01초 안에 앎 →
+  스트림이 HEAVY_PAGE_BYTES 를 넘는 쪽, 그리고 문서 전체가 MAX_SECONDS 를 넘은 뒤의 쪽은 pdfplumber 로 읽지 않고
+  pypdf 글 줄만 (표 없음). 결과는 빈 글이 아니라 저장되므로 다시 만들지 않음.
+  실제 문서 42 의 무거운 쪽은 본문이 윤곽선이라 pdfplumber 로도 글자가 거의 안 나왔음.
 검색·요구사항 분석용 글(Document.text)은 지금처럼 pypdf 로 따로 만듦 (extract.pdf_to_text).
 """
 from __future__ import annotations
 
 import re
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -26,7 +32,8 @@ from . import layout
 
 SNAP = 2.0            # 같은 경계로 볼 거리 (pt)
 BAND = 0.08           # 쪽 위·아래 이 비율 안의 줄 = 머리말·꼬리말 후보
-MAX_PAGES = 400
+HEAVY_PAGE_BYTES = 1_000_000   # 쪽 내용 스트림(폼 XObject 포함)이 이보다 크면 표를 찾지 않음. 보통 쪽 최대 약 0.9MB(1.5초), 무거운 쪽 1~4MB(2~9초)
+MAX_SECONDS = 120.0            # 문서 하나에 pdfplumber 로 쓰는 시간 상한. 넘으면 남은 쪽은 글 줄만 (보통 151쪽 문서 약 42초)
 MAX_CELLS = 20000     # docx_export.MAX_TABLE_CELLS 와 같게 (잘못 읽은 거대한 표 막기)
 
 
@@ -251,12 +258,19 @@ def pdf_layout(path: Path) -> str:
     """PDF → 표 모양 글. 표가 없어도 글 줄은 돌려줌: 빈 글이면 store.layout_text 가 부를 때마다 다시 만들어
     (큰 PDF 는 수십 초) 마법사 단계마다 느려짐. 글자가 없는 PDF(스캔 그림)만 빈 글"""
     import pdfplumber
+    from pypdf import PdfReader
 
+    reader = PdfReader(str(path))
+    if reader.is_encrypted:
+        reader.decrypt("")
+    start = time.monotonic()
     pages = []   # 쪽마다 [(top, 'line'|'table', 값)]
     with pdfplumber.open(str(path)) as pdf:
-        if len(pdf.pages) > MAX_PAGES:
-            return ""
-        for page in pdf.pages:
+        for i, page in enumerate(pdf.pages):
+            fast = time.monotonic() - start > MAX_SECONDS or _stream_bytes(reader.pages[i]) > HEAVY_PAGE_BYTES
+            if fast:
+                pages.append((page.height, _fast_lines(reader.pages[i], page.height)))
+                continue
             page = _dedupe(page)
             tables = _nest([x for t in find_tables(page) for x in _tables(t)], page.chars)
             for t in tables:
@@ -278,6 +292,7 @@ def pdf_layout(path: Path) -> str:
             items = [x for x in items if x[1] == "table" or x[2]]
             items.sort(key=lambda x: x[0])
             pages.append((page.height, items))
+            page.close()   # 쪽마다 읽은 객체를 버림 (수백 쪽 문서의 메모리)
     # 머리말·꼬리말: 위·아래 띠 안의 줄 중 쪽 번호이거나 글이 똑같이 여러 쪽에 되풀이되는 것.
     # 숫자를 묶어 세지 않음: 서식 쪽 맨 위 '【서식 3】' 같은 진짜 글이 머리말로 빠짐
     seen = Counter()
@@ -298,3 +313,40 @@ def pdf_layout(path: Path) -> str:
 
 def _in_band(item, height: float) -> bool:
     return item[0] < height * BAND or item[3] > height * (1 - BAND)
+
+
+def _stream_bytes(page) -> int:
+    """pypdf 쪽의 내용 스트림 크기 (바이트, 쪽이 부르는 폼 XObject 포함·한 단계). 읽지 못하면 0 (보통 쪽으로 봄)"""
+    total = 0
+    try:
+        c = page.get_contents()
+        total += len(c.get_data()) if c is not None else 0
+        res = page.get("/Resources")
+        xo = res.get_object().get("/XObject") if res is not None else None
+        for x in (xo.get_object().values() if xo is not None else ()):
+            x = x.get_object()
+            if x.get("/Subtype") == "/Form":
+                total += len(x.get_data())
+    except Exception:
+        pass
+    return total
+
+
+# pypdf 가 입체 글씨(그림자 여러 겹 + 본 글자)를 뽑은 것: '일반사항일반사항일반사항   일반사항' → '일반사항'
+REPEAT = re.compile(r"([가-힣][가-힣 ]{1,29}?)\1{2,}(?:\s*\1(?![가-힣]))?")
+
+
+def _fast_lines(page, height: float) -> list:
+    """pdfplumber 로 읽지 않는 쪽(_모듈 설명 '무거운 쪽'): pypdf 글을 줄로 (표 없음). 위치를 몰라 머리말 띠 검사가 되도록
+    첫 줄은 쪽 맨 위, 끝 줄은 쪽 맨 아래로 둠 (쪽 번호 '- 1 -' 이 빠지게)"""
+    try:
+        text = page.extract_text() or ""
+    except Exception:
+        text = ""
+    lines = [_clean(REPEAT.sub(r"\1", line)) for line in text.split("\n")]
+    lines = [line for line in lines if line]
+    out = []
+    for j, line in enumerate(lines):
+        y = 0.0 if j == 0 else (height if j == len(lines) - 1 else height / 2)
+        out.append((y, "line", line, y))
+    return out

@@ -141,6 +141,10 @@ AUTH_PASSWORD_VALIDATORS = [
 if "test" in sys.argv[1:2]:
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
+# 화면에서 올린 PDF 의 표 모양 글(store.layout_later)을 백그라운드로 만듦 (무거운 PDF 는 수십 초).
+# 테스트에서는 테스트 트랜잭션 밖의 스레드가 DB 를 쓰지 않도록 그 자리에서 만듦
+LAYOUT_BACKGROUND = "test" not in sys.argv[1:2]
+
 LANGUAGE_CODE = "ko-kr"
 TIME_ZONE = "Asia/Seoul"
 USE_I18N = True

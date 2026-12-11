@@ -8,6 +8,9 @@ DB 저장 공통 로직 (수집기·적재 명령이 함께 사용)
 """
 import hashlib
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
@@ -342,10 +345,71 @@ def layout_of(f: Path) -> str:
         return ""
 
 
+# ---- 백그라운드 표 모양 글 (화면에서 올린 PDF). 무거운 PDF 는 30초 넘게 걸려 올리기 화면을 붙잡지 않게 함.
+# 한 번에 하나씩(CPU 를 많이 씀). 끝나기 전에는 layout_text 가 빈 글을 돌려줌 → 화면은 '만드는 중' 안내, 표는 '칸 | 칸' 줄.
+# 서버를 껐다 켜서 작업이 사라지면 layout 이 빈 채로 남고, 다음 layout_text 가 그 자리에서 만듦 (pdf_layout 시간 상한 안).
+_LAYOUT_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="layout")
+_PENDING: dict[int, tuple[float, threading.Event]] = {}   # 문서 pk → (등록 시각, 끝나면 set)
+_PENDING_LOCK = threading.Lock()
+PENDING_STALE = 900   # 이보다 오래된 '만드는 중' 표시는 버림 (트랜잭션이 되돌려져 작업이 시작되지 않은 경우 등)
+
+
+def layout_later(d: Document, orig: Path) -> None:
+    """d 의 표 모양 글을 원본 orig 에서 만들어 저장. PDF 이고 settings.LAYOUT_BACKGROUND 이면 백그라운드
+    (지금 트랜잭션이 끝난 뒤 시작), 아니면 바로"""
+    if not (getattr(settings, "LAYOUT_BACKGROUND", False) and orig.suffix.lower() == ".pdf"):
+        lay = layout_of(orig)
+        if lay:
+            d.layout = lay
+            d.save(update_fields=["layout"])
+        return
+    done = threading.Event()
+    with _PENDING_LOCK:
+        _PENDING[d.pk] = (time.monotonic(), done)
+    transaction.on_commit(lambda: _LAYOUT_POOL.submit(_build_layout, d.pk, orig, done))
+
+
+def _build_layout(pk: int, orig: Path, done: threading.Event) -> None:
+    from django.db import close_old_connections, connection
+    try:
+        lay = layout_of(orig)
+        if lay:
+            Document.objects.filter(pk=pk, layout="").update(layout=lay)
+    finally:
+        with _PENDING_LOCK:
+            if _PENDING.get(pk, (0, None))[1] is done:
+                del _PENDING[pk]
+        done.set()
+        close_old_connections()
+        connection.close()
+
+
+def layout_pending(d: Document) -> bool:
+    """d 의 표 모양 글을 백그라운드로 만드는 중인가"""
+    with _PENDING_LOCK:
+        item = _PENDING.get(d.pk)
+        if item and time.monotonic() - item[0] > PENDING_STALE:
+            del _PENDING[d.pk]
+            item = None
+    return item is not None
+
+
+def wait_layout(d: Document, timeout: float) -> bool:
+    """백그라운드 표 모양 글을 timeout 초까지 기다림. 끝났거나 만드는 중이 아니면 True (d.layout 도 다시 읽음)"""
+    with _PENDING_LOCK:
+        item = _PENDING.get(d.pk)
+    if item and not item[1].wait(timeout):
+        return False
+    d.refresh_from_db(fields=["layout"])
+    return True
+
+
 def layout_text(d: Document) -> str:
-    """문서의 표 모양 글. 없고 원본이 남아 있으면 지금 만들어 저장. 그래도 없으면 빈 글"""
+    """문서의 표 모양 글. 없고 원본이 남아 있으면 지금 만들어 저장(백그라운드로 만드는 중이면 빈 글). 그래도 없으면 빈 글"""
     if d.layout:
         return d.layout
+    if layout_pending(d):
+        return ""
     path = settings.BASE_DIR / d.path if d.path else None
     if path and path.exists():
         lay = layout_of(path)
@@ -510,8 +574,9 @@ def register_upload(*, title: str, org: str, demand_org: str = "", posted: date 
         kind = Document.Kind.RFP if name in rfp_names else doc_kind(name)
         d = Document.objects.create(
             notice=notice, file_name=fname, kind=kind, path=rel(orig),
-            text_path=rel(txt) if text else "", text=text or "", sha256=digest, size=len(data),
-            layout=layout_of(orig) if text else "")
+            text_path=rel(txt) if text else "", text=text or "", sha256=digest, size=len(data))
+        if text:
+            layout_later(d, orig)
         mark_duplicate(d)
         reqs = parse_document(d)
         results.append(dict(name=name, status=err or "등록", chars=len(text or ""),

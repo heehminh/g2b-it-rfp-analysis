@@ -1313,6 +1313,37 @@ class PdfLayoutTests(SimpleTestCase):
                          {"text": "제", "size": 16.0, "x0": 140.0, "top": 585.17}]   # 같은 줄의 다른 '제'
         self.assertEqual([c["x0"] for c in _dedupe(Page(chars)).chars], [105.0, 140.0])
 
+    def test_heavy_page_and_time_limit_lines_only(self):
+        """내용 스트림이 큰 쪽(선 조각 수만 개 그림)과 시간 상한을 넘긴 뒤의 쪽은 표를 찾지 않고 pypdf 글 줄만.
+        글은 남고 빈 글이 아님(저장돼 다시 만들지 않음). 쪽 번호는 빠짐. 가벼운 쪽은 그대로 표"""
+        from unittest import mock
+        from .docs import pdf_layout
+        heavy = ([("text", 100, 780, "Heavy page")] + open_table(700, [("Name", "Value"), ("A", "1")])
+                 + [("text", 290, 30, "- 2 -")])
+        light = [("text", 100, 780, "Light page")] + open_table(700, [("Key", "Val"), ("B", "2")])
+        real = pdf_layout._stream_bytes
+        with mock.patch.object(pdf_layout, "_stream_bytes",
+                               side_effect=lambda pg: 10 ** 7 if b"Heavy" in pg.get_contents().get_data() else real(pg)):
+            lines = self.layout([heavy, light])
+        self.assertEqual(lines[0], "Heavy page")
+        self.assertFalse(any(x.startswith("[[표]]") for x in lines[:4]), lines)
+        for w in ("Name", "Value", "A", "1"):
+            self.assertTrue(any(w in x for x in lines[:4]), (w, lines))
+        self.assertNotIn("- 2 -", lines)
+        self.assertEqual(lines[-2], "Light page")
+        self.assertTrue(lines[-1].startswith("[[표]]"))
+        with mock.patch.object(pdf_layout, "MAX_SECONDS", -1):   # 처음부터 상한을 넘은 것으로
+            lines = self.layout([light])
+        self.assertEqual(lines[0], "Light page")
+        self.assertFalse(any(x.startswith("[[표]]") for x in lines))
+
+    def test_repeated_shadow_text_collapsed(self):
+        """pypdf 가 입체 글씨를 그림자 수만큼 되풀이해 뽑은 장 제목 → 한 번 (실제 문서 42)"""
+        from .docs.pdf_layout import REPEAT
+        self.assertEqual(REPEAT.sub(r"\1", "Ⅰ 일반사항일반사항일반사항일반사항            일반사항"), "Ⅰ 일반사항")
+        self.assertEqual(REPEAT.sub(r"\1", "Ⅱ 입찰 및 계약입찰 및 계약입찰 및 계약   입찰 및 계약"), "Ⅱ 입찰 및 계약")
+        self.assertEqual(REPEAT.sub(r"\1", "사업 사업 내용"), "사업 사업 내용")   # 두 번은 그대로
+
     def test_table_in_cell(self):
         """칸 안의 표: 글이 한 번만, 칸 글은 표 위 글 + 안쪽 표 줄 + 표 아래 글, 'tb' 로 안쪽 표 모양"""
         from .docs import layout
@@ -1346,3 +1377,50 @@ class PdfLayoutTests(SimpleTestCase):
     def test_no_table_keeps_text(self):
         """표가 없어도 글 줄을 돌려줌 (빈 글이면 마법사가 단계마다 다시 만듦)"""
         self.assertEqual(self.layout([[("text", 100, 700, "Only text")]]), ["Only text"])
+
+
+class LayoutLaterTests(TestCase):
+    """화면에서 올린 PDF 의 표 모양 글을 백그라운드로 (store.layout_later). 만드는 중에는 layout_text 가 그 자리에서
+    다시 만들지 않고 빈 글, 끝나면 저장되고 wait_layout 이 돌려줌"""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(override_settings(BASE_DIR=self.tmp, LAYOUT_BACKGROUND=True))
+        (self.tmp / "원본").mkdir()
+        self.orig = self.tmp / "원본" / "a.pdf"
+        self.orig.write_bytes(b"%PDF-1.4")
+        n = Notice.objects.create(source=Source.MANUAL, notice_no="N1", title="t")
+        self.d = Document.objects.create(notice=n, file_name="a.pdf", path="원본/a.pdf", text="글")
+
+    def test_background_then_saved(self):
+        from unittest import mock
+        from . import store
+        jobs = []
+        with mock.patch.object(store, "layout_of", return_value="표 모양") as made, \
+                mock.patch.object(store._LAYOUT_POOL, "submit", side_effect=lambda *a: jobs.append(a)):
+            with self.captureOnCommitCallbacks(execute=True):
+                store.layout_later(self.d, self.orig)
+                self.assertEqual(jobs, [])              # 트랜잭션이 끝난 뒤에 시작
+            self.assertTrue(store.layout_pending(self.d))
+            self.assertEqual(store.layout_text(self.d), "")   # 만드는 중: 그 자리에서 만들지 않음
+            self.assertFalse(store.wait_layout(self.d, 0.01))
+            made.assert_not_called()
+            fn, *args = jobs[0]
+            with mock.patch("django.db.connection.close"):   # 테스트 DB 연결은 닫지 않음
+                fn(*args)
+        self.assertFalse(store.layout_pending(self.d))
+        self.assertTrue(store.wait_layout(self.d, 0))
+        self.assertEqual(self.d.layout, "표 모양")
+
+    def test_not_pdf_or_disabled_builds_now(self):
+        from unittest import mock
+        from . import store
+        with mock.patch.object(store, "layout_of", return_value="표 모양"), \
+                mock.patch.object(store._LAYOUT_POOL, "submit") as submit, override_settings(LAYOUT_BACKGROUND=False):
+            store.layout_later(self.d, self.orig)
+        submit.assert_not_called()
+        self.d.refresh_from_db()
+        self.assertEqual(self.d.layout, "표 모양")
+        self.assertFalse(store.layout_pending(self.d))
