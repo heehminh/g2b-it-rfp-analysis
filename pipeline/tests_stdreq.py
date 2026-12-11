@@ -291,3 +291,53 @@ class BlocksTests(SimpleTestCase):
                        {"text": "나", "common": True, "level": 0}, {"text": "나-1", "common": True, "level": 1}]}
         self.assertEqual(stdreq.blocks(e), ["○ 가-1", "○ 나", "  - 나-1"])
         self.assertEqual(stdreq.blocks(e, optional=True), ["○ 가"])
+
+
+class ApplyDraftsTests(TestCase):
+    def setUp(self):
+        self.e = StdRequirement.objects.create(
+            field="ERP", key="근태관리", category="SFR", name="근태관리", n_orgs=9,
+            items=[{"text": "출퇴근 관리", "n": 5, "share": 0.5, "common": True, "level": 0, "pos": 0}])
+
+    def run_cmd(self, rows):
+        import json
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+            json.dump(rows, f, ensure_ascii=False)
+        self.addCleanup(__import__("os").unlink, f.name)
+        out, err = StringIO(), StringIO()
+        call_command("apply_std_drafts", f.name, stdout=out, stderr=err)
+        return out.getvalue() + err.getvalue()
+
+    def test_apply_marks_drafted_keeps_counts_and_rebuild_keeps_text(self):
+        row = {"field": "ERP", "key": "근태관리", "name": "근태관리", "definition": "근태 기능", "outputs": ["화면설계서"],
+               "common": ["출퇴근 관리", "- 근무시간 관리 기능"], "optional": ["연차 촉진 기능"]}
+        self.assertIn("넣음 1개", self.run_cmd([row]))
+        self.e.refresh_from_db()
+        self.assertEqual(self.e.status, "drafted")
+        self.assertEqual([(x["text"], x["n"], x["level"], x["common"]) for x in self.e.items],
+                         [("출퇴근 관리", 5, 0, True), ("근무시간 관리 기능", 0, 1, True), ("연차 촉진 기능", 0, 0, False)])
+        # 사람이 이미 본 것은 덮어쓰지 않음, 문제 있는 글은 넣지 않음
+        self.e.status = StdRequirement.Status.REVIEWED
+        self.e.save()
+        self.assertIn("건너뜀 1개", self.run_cmd([{**row, "name": "바뀐 이름"}]))
+        self.e.status = StdRequirement.Status.DRAFTED
+        self.e.save()
+        self.assertIn("전화번호", self.run_cmd([{**row, "common": ["담당 02-123-4567"]}]))
+        self.assertIn("글머리", self.run_cmd([{**row, "common": ["￮ 출퇴근 관리"]}]))
+        self.e.refresh_from_db()
+        self.assertEqual(self.e.name, "근태관리")
+
+    def test_drafted_counts_as_todo(self):
+        from django.contrib.auth.models import User
+        other = StdRequirement.objects.create(field="ERP", key="급여", category="SFR", name="급여관리", n_orgs=3,
+                                              status=StdRequirement.Status.DRAFTED)
+        u = User.objects.create_user("st", password="pw-test-only", is_staff=True)
+        self.client.force_login(u)
+        self.assertContains(self.client.get("/manage/std-reqs/"), "검토 진행: <b>0 / 2</b>")
+        r = self.client.get("/manage/std-reqs/?only=target&todo=1")
+        self.assertContains(r, "Claude 정리(확인 전)")
+        r = self.client.post(f"/manage/std-reqs/{self.e.pk}/", {"action": "review_next", "name": "근태관리",
+                                                                "common": "출퇴근 관리", "optional": ""})
+        self.assertRedirects(r, f"/manage/std-reqs/{other.pk}/")   # Claude 정리도 다음 대상
+        self.assertContains(self.client.get("/manage/std-reqs/"), "검토 진행: <b>1 / 2</b>")

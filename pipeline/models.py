@@ -391,10 +391,12 @@ class HotTerm(models.Model):
 
 class StdRequirement(models.Model):
     """표준 요구사항 사전 (stdreq): 분야마다, 여러 제안요청서에 나오는 같은 요구사항의 세부내용을 모아 많은 기관에 공통인 항목만 남김.
-    manage.py build_std_reqs 로 만들고, 사람이 검토하면 status=reviewed (다시 만들어도 검토한 글은 바꾸지 않음)"""
+    manage.py build_std_reqs 로 만들고, 사람이 검토하면 status=reviewed (다시 만들어도 검토한 글은 바꾸지 않음).
+    drafted: Claude 가 철도공사 제안요청서 문체로 정리했지만 사람이 아직 확인하지 않은 것 (글은 유지, 검토 대상에는 남음)"""
 
     class Status(models.TextChoices):
         AUTO = "auto", "자동 생성"
+        DRAFTED = "drafted", "Claude 정리(확인 전)"   # 사람이 아직 안 봄. 다시 만들어도 글은 그대로
         REVIEWED = "reviewed", "검토 완료"
         HIDDEN = "hidden", "쓰지 않음"
 

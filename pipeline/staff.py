@@ -345,6 +345,9 @@ def requirement_delete(request, pk):
     return redirect("pipeline:project_detail", pk=project_id)
 
 
+DONE = (StdRequirement.Status.REVIEWED, StdRequirement.Status.HIDDEN)   # 사람이 본 것
+
+
 @staff_required
 def std_reqs(request):
     """표준 요구사항 사전 목록: 분야마다 기관 수 많은 순 상위 stdreq.REVIEW_TOP 개와 동향 요구사항이 '검토 대상' (진행률 표시)"""
@@ -352,6 +355,7 @@ def std_reqs(request):
     status = request.GET.get("status") if request.GET.get("status") in StdRequirement.Status.values else ""
     q = (request.GET.get("q") or "").strip()[:100]
     only = request.GET.get("only") == "target"
+    todo = request.GET.get("todo") == "1"   # 아직 사람이 안 본 것 (자동 생성·Claude 정리)
     targets = stdreq.review_targets()
     qs = StdRequirement.objects.all().order_by("-n_orgs", "name")
     if field:
@@ -362,12 +366,14 @@ def std_reqs(request):
         qs = qs.filter(Q(name__icontains=q) | Q(key__icontains=q))
     if only:
         qs = qs.filter(pk__in=targets)
-    done = StdRequirement.objects.filter(pk__in=targets).exclude(status=StdRequirement.Status.AUTO).count()
+    if todo:
+        qs = qs.exclude(status__in=DONE)
+    done = StdRequirement.objects.filter(pk__in=targets, status__in=DONE).count()
     page = listing.paginate(request, qs, listing.per_page(request, 50))
     fields = list(StdRequirement.objects.values_list("field", flat=True).distinct().order_by("field"))
     return render(request, "pipeline/std_reqs.html", {
         "page": page, "field": field, "fields": fields, "status": status, "statuses": StdRequirement.Status.choices,
-        "q": q, "only": only, "targets": targets, "n_targets": len(targets), "per_field": stdreq.REVIEW_TOP, "n_done": done, "tab": "std",
+        "q": q, "only": only, "todo": todo, "targets": targets, "n_targets": len(targets), "per_field": stdreq.REVIEW_TOP, "n_done": done, "tab": "std",
         "back": request.GET.urlencode()})
 
 
@@ -405,7 +411,7 @@ def std_req_edit(request, pk):
             messages.error(request, "알 수 없는 동작입니다.")
             return redirect(request.path)
         if go_next:   # 다음 검토 대상으로 (기관 수 많은 순, 아직 자동 생성인 것)
-            nxt = (StdRequirement.objects.filter(pk__in=stdreq.review_targets(), status=StdRequirement.Status.AUTO)
+            nxt = (StdRequirement.objects.filter(pk__in=stdreq.review_targets()).exclude(status__in=DONE)
                    .order_by("-n_orgs", "name").first())
             if nxt and go_next:
                 return redirect(reverse("pipeline:std_req_edit", args=[nxt.pk]) + (f"?back={quote(back)}" if back else ""))

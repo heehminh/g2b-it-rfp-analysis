@@ -342,6 +342,7 @@ def trend_rows(field: str, exclude=()) -> list[dict]:
         vals = list(e.trend.items())
         rows.append({"pk": e.pk, "name": e.name, "theme": e.theme, "category": e.category, "rising": e.rising,
                      "n_orgs": e.n_orgs, "reviewed": e.status == StdRequirement.Status.REVIEWED,
+                     "status": e.get_status_display(),
                      "series": [(label(h), round(v * 100)) for h, v in vals],
                      "items": [x["text"] for x in sorted(e.items, key=lambda x: -x["n"]) if not x["level"]][:3]})
     return rows

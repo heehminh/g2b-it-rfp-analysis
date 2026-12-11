@@ -127,7 +127,7 @@
       {% for t in trend %}<tr>
         <td><input type="checkbox" name="trend" value="{{ t.pk }}" id="trend-{{ t.pk }}"{% if t.on %} checked{% endif %}></td>
         <td><label for="trend-{{ t.pk }}"><b>{{ t.name }}</b></label> {% if t.theme %}<span class="tag">동향</span>{% endif %}{% if t.rising %}<span class="tag">늘어남</span>{% endif %}
-          <span class="muted">{{ t.n_orgs }}개 기관{% if not t.reviewed %} · 자동 생성{% endif %}</span>
+          <span class="muted">{{ t.n_orgs }}개 기관{% if not t.reviewed %} · {{ t.status }}{% endif %}</span>
           {% if t.items %}<details><summary class="muted">주요 항목</summary><ul>{% for x in t.items %}<li>{{ x }}</li>{% endfor %}</ul></details>{% endif %}</td>
         <td class="muted" style="white-space:nowrap">{% for h, v in t.series %}{{ h }} {{ v }}%{% if not forloop.last %} → {% endif %}{% endfor %}</td>
       </tr>{% endfor %}

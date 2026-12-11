@@ -626,7 +626,7 @@ def autofill(category: str, name: str, actions: str = "", integrations: str = ""
     std_cands = []
     entry = stdreq.Index(field).find(name, category) if name and field else None
     if entry:
-        title = f"표준 요구사항 사전 · {entry.field} {entry.n_orgs}개 기관" + (" · 검토 완료" if entry.status == "reviewed" else "")
+        title = f"표준 요구사항 사전 · {entry.field} {entry.n_orgs}개 기관" + f" · {entry.get_status_display()}"
         for optional, label in ((False, "공통 항목"), (True, "선택 항목")):
             blocks = stdreq.blocks(entry, profile, optional=optional)
             if blocks:
@@ -657,7 +657,7 @@ def autofill(category: str, name: str, actions: str = "", integrations: str = ""
     elif std_cands and std_cands[0]["req_id"] == "공통 항목":
         res["detail"] = "\n".join(std_cands[0]["items"][:AUTO_ITEMS])
         res["source"] = {"kind": "std", "name": entry.name, "n_orgs": entry.n_orgs, "field": entry.field,
-                         "reviewed": entry.status == "reviewed"}
+                         "reviewed": entry.status == "reviewed", "status": entry.get_status_display()}
         if stdreq.useful_definition(entry):
             res["definition"] = stdreq.useful_definition(entry)
     elif similar := [c for c in res["candidates"] if c.get("kind") != "std"]:
