@@ -7,7 +7,7 @@
 <form method="post" style="max-width:720px">{% csrf_token %}
   {{ form.non_field_errors }}
   {% for f in form %}{% include "pipeline/_field.html" with f=f %}{% endfor %}
-  <button type="submit">저장</button> <a class="btn light" href="{{ back_url }}">취소</a>
+  <p class="btn-row"><button type="submit">저장</button> <a class="btn light" href="{{ back_url }}">취소</a></p>
 </form>
 {% if delete_url %}
 <h2>삭제</h2>

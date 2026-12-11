@@ -92,7 +92,7 @@ button.danger:hover { background:var(--danger-soft); color:var(--danger); border
 button.small { padding:4px 10px; font-size:var(--fs-xs); margin-right:var(--s1); }  /* 높이 24px 이상(WCAG 2.5.8) */
 a.btn.small { padding:4px 14px; font-size:var(--fs-xs); }
 button.danger.small { padding:4px 14px; }
-.item-actions { display:flex; gap:var(--s2); justify-content:flex-end; margin:-10px 0 18px; }
+.item-actions { display:flex; gap:var(--s2); justify-content:flex-end; margin:var(--s2) 0 18px; }
 .item-actions form { margin:0; }
 .item-actions .small { margin-right:0; }
 button:disabled { opacity:.5; cursor:not-allowed; }
@@ -177,7 +177,7 @@ table.convert td { font-size:var(--fs-sm); }
 
 /* ── 페이지 나누기 ── */
 .pager { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; margin:var(--s3) 0; font-size:var(--fs-sm); }
-.pager .pages { display:flex; flex-wrap:wrap; gap:3px; }
+.pager .pages { display:flex; flex-wrap:wrap; gap:6px; }
 .pager .pages a, .pager .pages span { min-width:32px; padding:4px 9px; border:1px solid var(--line); border-radius:var(--r); text-align:center; text-decoration:none; background:var(--surface); }
 .pager .pages a:hover { background:var(--accent-soft); border-color:var(--accent); }
 .pager .pages .current { background:var(--accent); border-color:var(--accent); color:var(--white); font-weight:bold; }
@@ -276,7 +276,12 @@ form.share-add input[type=text] { min-width:220px; flex:0 1 280px; }
 /* ── 푸터·마무리 ── */
 footer.site { border-top:1px solid var(--line); background:var(--surface-2); color:var(--muted); font-size:var(--fs-xs); padding:var(--s5) 0; margin-top:var(--s6); }
 .crumb .wrap > span:last-of-type { font-weight:bold; }
-.page-actions { display:flex; gap:var(--s2); flex-wrap:wrap; }
+.page-actions { display:flex; gap:var(--s2); flex-wrap:wrap; margin-top:var(--s4); }
+/* 버튼 여러 개를 한 줄에: 옆·아랫줄 버튼과 붙지 않게 (줄바꿈돼도 간격 유지) */
+.btn-row { display:flex; flex-wrap:wrap; gap:var(--s2); align-items:center; margin:var(--s3) 0; }
+.btn-row.tight { margin:0; flex-wrap:nowrap; }
+.btn-row form { margin:0; }
+.btn-row .small, .share-row .small, .page-actions .small { margin-right:0; }
 a.btn, a.btn:hover { text-decoration:none; }
 a.btn { color:var(--white); } a.btn.light { color:var(--accent); } a.btn.light:hover { color:var(--accent-dark); }
 td a { text-decoration:none; } td a:hover { text-decoration:underline; }

@@ -23,7 +23,7 @@
 <h2>내 초안</h2>
 {% if my_drafts %}<ul>{% for d in my_drafts %}<li><a href="{% url 'pipeline:draft_detail' d.pk %}">{{ d.title }}</a> <span class="muted">{{ d.updated|date:"Y-m-d H:i" }}</span></li>{% endfor %}</ul>
 {% else %}<p class="muted">아직 없습니다.</p>{% endif %}
-<p><a class="btn" href="{% url 'pipeline:draft_wizard' %}">마법사로 초안 만들기</a> <a class="btn light" href="{% url 'pipeline:draft_new' %}">빈 초안</a> <a class="btn light" href="{% url 'pipeline:upload' %}">제안요청서 등록</a></p>
+<p class="btn-row"><a class="btn" href="{% url 'pipeline:draft_wizard' %}">마법사로 초안 만들기</a> <a class="btn light" href="{% url 'pipeline:draft_new' %}">빈 초안</a> <a class="btn light" href="{% url 'pipeline:upload' %}">제안요청서 등록</a></p>
 </div>
 </div>
 {% endblock %}

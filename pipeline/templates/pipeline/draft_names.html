@@ -34,7 +34,7 @@
   <ul>{% for name, n in kept %}<li>{{ name }} {{ n }}곳 <button type="submit" name="name" value="{{ name }}" class="light small">다시 바꾸기</button></li>{% endfor %}</ul>
 </form>{% endif %}
 
-<p>
+<p class="btn-row">
   <a class="btn light" href="{% url 'pipeline:draft_detail' draft.pk %}">초안으로 돌아가기</a>
   {% if n_skipped %}<form method="post" style="display:inline">{% csrf_token %}<button type="submit" name="action" value="reset" class="light">건너뛴 {{ n_skipped }}곳 다시 보기</button></form>{% endif %}
 </p>

@@ -31,10 +31,10 @@
   <td>{{ categories|get_item:g.category }}</td>
   <td class="num"><b>{{ g.n_projects|floatformat:"0g" }}</b> / {{ res.pool_n|floatformat:"0g" }} 사업
     <div class="muted" style="text-align:left">{% for p in g.projects %}<a href="{% url 'pipeline:project_detail' p.pk %}">{{ p.name|truncatechars:22 }}</a>{% if not forloop.last %}<br>{% endif %}{% endfor %}</div></td>
-  <td style="white-space:nowrap">
+  <td style="white-space:nowrap"><div class="btn-row tight">
     {% if can_edit %}<a class="btn small" href="{% url 'pipeline:item_new' draft.pk %}?name={{ g.name|urlencode }}&category={{ g.category }}">추가</a>
     <form method="post" style="display:inline">{% csrf_token %}<button class="light small" name="dismiss" value="{{ g.key }}">해당 없음</button></form>{% endif %}
-  </td>
+  </div></td>
 </tr>
 {% endfor %}
 </table>

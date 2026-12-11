@@ -6,7 +6,7 @@
 <p class="muted">{{ draft.system }}{% if draft.biz_type %} · {{ draft.biz_type }}{% endif %} · 요구사항 {{ items|length }}개 · 문체 기준: {{ profile.title }}{% if can_edit %} · <a href="{% url 'pipeline:draft_edit' draft.pk %}">초안 정보 수정</a>{% endif %}
  · 작성자 {{ draft.owner|who }}{% if not is_owner %} · 내 권한: <b>{{ role_label }}</b>{% endif %}{% if is_owner %} · <a href="{% url 'pipeline:draft_share' draft.pk %}">공동 작성 설정</a>{% endif %}</p>
 {% include "pipeline/_collab_bar.html" %}
-<p>
+<p class="btn-row">
   {% if can_edit %}<a class="btn" href="{% url 'pipeline:item_new' draft.pk %}">요구사항 추가</a>{% endif %}
   <button type="button" class="light" id="copy">요구사항 표 복사 (한글에 붙여넣기)</button>
   <a class="btn light" href="{% url 'pipeline:draft_gaps' draft.pk %}">빠진 요구사항 점검</a>
