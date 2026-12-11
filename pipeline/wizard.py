@@ -60,10 +60,10 @@ def signature(*parts) -> str:
     return hashlib.sha1(repr(parts).encode()).hexdigest()[:12]
 
 
-def candidates(system: str, biz_type: str, cats: list[str], keywords: list[str]) -> dict:
+def candidates(system: str, biz_type: str, cats: list[str], keywords: list[str], exclude=()) -> dict:
     """고른 분류의 요구사항 후보. groups: [(코드, 분류 이름, [후보...])], 후보에는 share·checked·matched 가 붙음.
-    missing: 후보 중 어디에도 없는 '꼭 넣을 기능' (새 요구사항으로 만듦)"""
-    res = gaps.common([system], biz_type, min_biz=MIN_BIZ_POOL)
+    missing: 후보 중 어디에도 없는 '꼭 넣을 기능' (새 요구사항으로 만듦). exclude: 비교에서 뺄 사업 pk (eval_wizard)"""
+    res = gaps.common([system], biz_type, min_biz=MIN_BIZ_POOL, exclude=exclude)
     pool_n = max(res["pool_n"], 1)
     floor = max(gaps.MIN_SUPPORT, math.ceil(pool_n * MIN_SHARE))
     wanted = ["SFR", *[c for c in cats if c != "SFR"]]

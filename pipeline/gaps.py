@@ -71,9 +71,10 @@ def draft_fields(draft) -> list[str]:
     return classify_fields(f"{draft.system} {draft.title}")
 
 
-def pool(fields: list[str], biz_type: str = "", min_biz: int = MIN_POOL):
-    """비교 대상 사업과 범위: 'field_biz'(분야+사업유형, min_biz 이상) → 'field'(분야만) → 'all'(전체) 중 첫 범위"""
-    projects = list(Project.objects.filter(requirements__isnull=False).distinct())
+def pool(fields: list[str], biz_type: str = "", min_biz: int = MIN_POOL, exclude=()):
+    """비교 대상 사업과 범위: 'field_biz'(분야+사업유형, min_biz 이상) → 'field'(분야만) → 'all'(전체) 중 첫 범위.
+    exclude: 빼고 볼 사업 pk (마법사 검증에서 정답으로 떼어 둔 사업)"""
+    projects = list(Project.objects.filter(requirements__isnull=False).exclude(pk__in=list(exclude)).distinct())
     wanted = set(fields) - {OTHER}
     same = [p for p in projects if wanted & set(p.fields or [])] if wanted else []
     if biz_type and biz_type != OTHER:
@@ -155,9 +156,9 @@ def _clusters(pks) -> list[dict]:
     return got
 
 
-def common(fields: list[str], biz_type: str = "", have=(), dismissed=(), min_biz: int = MIN_POOL) -> dict:
+def common(fields: list[str], biz_type: str = "", have=(), dismissed=(), min_biz: int = MIN_POOL, exclude=()) -> dict:
     """비교 대상 사업들에 MIN_SUPPORT 곳 이상 나오는 요구사항 묶음 (have 와 비슷한 것·dismissed 는 뺌). 많은 순"""
-    projects, scope = pool(fields, biz_type, min_biz)
+    projects, scope = pool(fields, biz_type, min_biz, exclude)
     pmap = {p.pk: p for p in projects}
     have = [normalize(h) for h in have]
     dismissed = set(dismissed)

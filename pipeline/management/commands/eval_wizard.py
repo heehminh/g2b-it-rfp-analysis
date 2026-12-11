@@ -1,0 +1,253 @@
+"""초안 마법사 검증: 실제 제안요청서를 정답으로 떼어 두고, 마법사가 고르는 요구사항과 비교한다.
+
+    python manage.py eval_wizard                      # 30개 사업 (분야·사업유형마다 고르게, 시드 1)
+    python manage.py eval_wizard --n 60 --seed 2
+    python manage.py eval_wizard --field ERP --biz-type 고도화
+    python manage.py eval_wizard --keep-same-org      # 같은 기관의 다른 사업(작년 사업 등)도 비교 대상에 남김
+
+하는 일 (사업 하나마다)
+1. 그 사업과, 같은 문서를 가진 사업, 같은 기관의 사업(기본)을 비교 대상에서 뺀다 (정답이 새어 들지 않게)
+2. 마법사와 같은 입력(분야·사업유형·사업유형 기본 분류, '꼭 넣을 기능' 없음)으로 wizard.candidates 를 부른다
+   추진 배경·사업 목표는 지금 마법사가 후보 고르기에 쓰지 않으므로 넣지 않는다
+3. 정답(그 사업의 실제 요구사항 명칭)과 명칭 유사도(gaps.similarity >= gaps.HAVE)로 맞춰 본다
+   - 체크: 마법사가 처음부터 체크한 것 → 정밀도(체크한 것 중 정답에 있는 비율), 재현율(정답 중 체크된 비율)
+   - 목록: 화면에 보여 준 것 전체 → 재현율 (사용자가 다 골라도 닿을 수 있는 한계)
+   - 비교 사업: 비교 사업 두 곳 이상에 있는 요구사항 전체 → 재현율. 여기에도 없으면 그 기관에만 있는 요구사항
+결과: 화면 요약 + 05_산출물/검증/ 아래 CSV 세 개 (사업별, 놓친 요구사항, 정답에 드문 체크 요구사항)
+초안(Draft)은 만들지 않는다. 세부내용 글이 좋은지는 보지 않는다 (요구사항을 고르는 것만 검증).
+"""
+import csv
+import random
+import time
+from collections import Counter, defaultdict
+
+from django.conf import settings
+from django.core.management.base import BaseCommand
+from django.db.models import Q
+
+from pipeline import gaps, wizard
+from pipeline.classify.rules import DRAFT_FIELDS
+from pipeline.models import Document, Project, Requirement
+
+LEVELS = ("checked", "shown", "pool")
+LEVEL_NAME = {"checked": "체크", "shown": "목록", "pool": "비교 사업"}
+
+
+def truth_of(project) -> list[dict]:
+    """정답: 사업의 요구사항 명칭 (정규화해서 같은 것은 하나, 뜻 없는 이름·빈 이름은 뺌)"""
+    seen = {}
+    for r in Requirement.objects.filter(project=project).exclude(name="").order_by("seq", "pk"):
+        if r.name.strip() in wizard.VAGUE_NAMES:
+            continue
+        key = gaps.normalize(r.name)
+        if len(key) < 2 or key in seen:
+            continue
+        seen[key] = {"key": key, "name": r.name.strip()[:200], "category": gaps.category_of(r)}
+    return list(seen.values())
+
+
+def draft_field(project) -> str:
+    return next((f for f in project.fields or [] if f in DRAFT_FIELDS), "")
+
+
+def eligible(field="", biz_type="") -> list:
+    out = []
+    for p in Project.objects.filter(requirements__isnull=False).distinct().order_by("pk"):
+        f = draft_field(p)
+        if not f or p.biz_type not in wizard.BIZ_TYPES:
+            continue
+        if (field and f != field) or (biz_type and p.biz_type != biz_type):
+            continue
+        out.append(p)
+    # 요구사항 수는 정답을 만들어 봐야 알므로 고른 뒤에 거름 (파싱이 덜 된 사업은 정답으로 쓰지 않음)
+    return out
+
+
+def sample(projects, n, seed, min_reqs) -> list:
+    """(분야, 사업유형)마다 돌아가며 하나씩 뽑음. 정답 요구사항이 min_reqs 개 미만이면 건너뜀"""
+    rng = random.Random(seed)
+    groups = defaultdict(list)
+    for p in projects:
+        groups[(draft_field(p), p.biz_type)].append(p)
+    for g in groups.values():
+        rng.shuffle(g)
+    order = sorted(groups)
+    picked = []
+    while len(picked) < n and any(groups.values()):
+        for k in order:
+            while groups[k]:
+                p = groups[k].pop()
+                t = truth_of(p)
+                if len(t) >= min_reqs:
+                    picked.append((p, t))
+                    break
+            if len(picked) >= n:
+                break
+    return picked
+
+
+def excluded(project, keep_same_org=False) -> set:
+    """비교에서 뺄 사업: 자기 자신, 같은 문서(사본)를 가진 사업, 같은 기관의 사업"""
+    out = {project.pk}
+    docs = Document.objects.filter(notice__project=project)
+    ids = set(docs.values_list("pk", flat=True)) | set(docs.exclude(duplicate_of=None).values_list("duplicate_of", flat=True))
+    out |= set(Document.objects.filter(Q(pk__in=ids) | Q(duplicate_of__in=ids))
+               .exclude(notice__project=None).values_list("notice__project", flat=True))
+    org = (project.demand_org or project.org).strip()
+    if org and not keep_same_org:
+        out |= set(Project.objects.filter(Q(demand_org=org) | Q(demand_org="", org=org)).values_list("pk", flat=True))
+    return out
+
+
+def matches(key: str, keys) -> bool:
+    return any(gaps.similarity(key, k) >= gaps.HAVE for k in keys)
+
+
+def evaluate(project, truth, keep_same_org=False) -> dict:
+    field = draft_field(project)
+    cats = wizard.DEFAULT_CATS[project.biz_type]
+    ex = excluded(project, keep_same_org)
+    res = wizard.candidates(field, project.biz_type, cats, [], exclude=ex)
+    shown = [r for _, _, rows in res["groups"] for r in rows]
+    sets = {"checked": [r for r in shown if r["checked"]], "shown": shown, "pool": res["items"]}
+    keys = {lv: [r["key"] for r in rows] for lv, rows in sets.items()}
+    tkeys = [t["key"] for t in truth]
+    for t in truth:
+        t["hit"] = {lv: matches(t["key"], keys[lv]) for lv in LEVELS}
+    checked = [{"key": r["key"], "name": r["name"], "category": r["category"], "share": r["share"],
+                "in_truth": matches(r["key"], tkeys)} for r in sets["checked"]]
+    return {"project": project, "field": field, "scope": res["scope"], "pool_n": res["pool_n"],
+            "excluded": len(ex), "truth": truth, "checked": checked, "n_shown": len(shown), "n_pool": len(res["items"])}
+
+
+def ratio(a, b):
+    return a / b if b else 0.0
+
+
+class Command(BaseCommand):
+    help = "초안 마법사 검증: 실제 제안요청서를 정답으로 떼어 두고 마법사가 고르는 요구사항과 비교"
+
+    def add_arguments(self, parser):
+        parser.add_argument("--n", type=int, default=30, help="검증할 사업 수 (기본 30)")
+        parser.add_argument("--seed", type=int, default=1)
+        parser.add_argument("--field", default="", help=f"분야 하나만: {', '.join(DRAFT_FIELDS)}")
+        parser.add_argument("--biz-type", default="", help=f"사업유형 하나만: {', '.join(wizard.BIZ_TYPES)}")
+        parser.add_argument("--min-reqs", type=int, default=10, help="정답 요구사항이 이보다 적은 사업은 뺌 (기본 10)")
+        parser.add_argument("--keep-same-org", action="store_true", help="같은 기관의 다른 사업도 비교 대상에 남김")
+        parser.add_argument("--top", type=int, default=20, help="놓친·군더더기 목록 개수 (기본 20)")
+        parser.add_argument("--no-csv", action="store_true")
+
+    def handle(self, *args, **o):
+        pool = eligible(o["field"], o["biz_type"])
+        picked = sample(pool, o["n"], o["seed"], o["min_reqs"])
+        if not picked:
+            self.stdout.write("검증할 사업이 없습니다 (분야·사업유형·요구사항 수 조건을 확인하세요).")
+            return
+        self.stdout.write(f"대상 사업 {len(pool)}개 중 {len(picked)}개 검증 (시드 {o['seed']}"
+                          f"{', 같은 기관 사업 포함' if o['keep_same_org'] else ', 같은 기관 사업 제외'})")
+        results, t0 = [], time.monotonic()
+        for i, (p, truth) in enumerate(picked, 1):
+            r = evaluate(p, truth, o["keep_same_org"])
+            results.append(r)
+            hit = sum(t["hit"]["checked"] for t in truth)
+            self.stdout.write(f"  [{i}/{len(picked)}] {p.name[:40]} ({r['field']}·{p.biz_type}, 비교 {r['pool_n']}곳 "
+                              f"{r['scope']}) 정답 {len(truth)}개 중 체크로 {hit}개  {time.monotonic() - t0:.0f}초")
+        self.summary(results, o["top"])
+        if not o["no_csv"]:
+            self.write_csv(results, o["top"])
+
+    def summary(self, results, top):
+        w = self.stdout.write
+        truth = [t for r in results for t in r["truth"]]
+        checked = [c for r in results for c in r["checked"]]
+        w("")
+        w(f"== 결과: 사업 {len(results)}개, 정답 요구사항 {len(truth)}개, 체크된 후보 {len(checked)}개 ==")
+        prec = ratio(sum(c["in_truth"] for c in checked), len(checked))
+        w(f"체크 정밀도 (체크한 것 중 실제 사업에 있던 비율): {prec:.0%}")
+        w("재현율 (실제 요구사항 중 마법사가 닿은 비율, 전체 / 사업 평균):")
+        for lv in LEVELS:
+            micro = ratio(sum(t["hit"][lv] for t in truth), len(truth))
+            macro = sum(ratio(sum(t["hit"][lv] for t in r["truth"]), len(r["truth"])) for r in results) / len(results)
+            w(f"  {LEVEL_NAME[lv]:<6} {micro:6.0%} / {macro:5.0%}")
+        w(f"  → 비교 사업 어디에도(두 곳 이상) 없는 요구사항: {1 - ratio(sum(t['hit']['pool'] for t in truth), len(truth)):.0%}"
+          " (기관마다 다른 내용. 비슷한 사업에서 가져올 수 없음)")
+        w("분류별 재현율 (정답 수 · 체크 · 목록 · 비교 사업):")
+        by = defaultdict(list)
+        for t in truth:
+            by[t["category"]].append(t)
+        for cat, ts in sorted(by.items(), key=lambda kv: -len(kv[1])):
+            row = "  ".join(f"{ratio(sum(t['hit'][lv] for t in ts), len(ts)):5.0%}" for lv in LEVELS)
+            w(f"  {cat}  {len(ts):5}  {row}")
+        scopes = Counter(r["scope"] for r in results)
+        w("비교 범위: " + ", ".join(f"{k} {v}개" for k, v in scopes.items()) + " (field_biz = 같은 분야·같은 사업유형)")
+        w("")
+        w(f"자주 놓친 요구사항 (목록에도 없던 것, 놓친 사업 수 순 위 {top}개):")
+        for n, name, cat, _ in self.missed(results)[:top]:
+            w(f"  {n:3}곳  {cat}  {name}")
+        w("")
+        w(f"정답에 드문 체크 요구사항 (체크했는데 실제 사업에 없던 횟수 순 위 {top}개):")
+        for n, of, name, cat in self.noise(results)[:top]:
+            w(f"  {n:3}/{of:<3} {cat}  {name}")
+
+    @staticmethod
+    def missed(results):
+        """목록에도 없던 정답 요구사항을 사업 사이에서 명칭으로 묶어 많은 순 [(사업 수, 이름, 분류, 비교 사업에는 있었나)]"""
+        rows = [{"id": None, "project_id": r["project"].pk, "name": t["name"], "category": "", "req_id": t["category"],
+                 "detail": "", "in_pool": t["hit"]["pool"]}
+                for r in results for t in r["truth"] if not t["hit"]["shown"]]
+        pool_hit = {(row["project_id"], row["name"]): row["in_pool"] for row in rows}
+        out = []
+        for c in gaps.cluster_rows(rows):
+            name = max(c["names"].items(), key=lambda kv: kv[1])[0]
+            cat = max(c["cats"].items(), key=lambda kv: kv[1])[0]
+            in_pool = any(pool_hit.get((pk, n)) for pk in c["projects"] for n in c["names"])
+            out.append((len(c["projects"]), name, cat, in_pool))
+        return sorted(out, key=lambda x: (-x[0], x[1]))
+
+    @staticmethod
+    def noise(results):
+        """체크했는데 정답에 없던 후보 [(없던 횟수, 체크된 횟수, 이름, 분류)]"""
+        seen, miss, names = Counter(), Counter(), {}
+        for r in results:
+            for c in r["checked"]:
+                seen[c["key"]] += 1
+                miss[c["key"]] += not c["in_truth"]
+                names[c["key"]] = (c["name"], c["category"])
+        out = [(miss[k], seen[k], *names[k]) for k in seen if miss[k]]
+        return sorted(out, key=lambda x: (-x[0], -x[0] / x[1], x[2]))
+
+    def write_csv(self, results, top):
+        out = settings.BASE_DIR / "05_산출물" / "검증"
+        out.mkdir(parents=True, exist_ok=True)
+        f1 = out / "마법사검증_사업별.csv"
+        with open(f1, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow(["사업 pk", "사업명", "기관", "분야", "사업유형", "비교 범위", "비교 사업 수", "뺀 사업 수",
+                        "정답 수", "체크 수", "목록 수", "체크 정밀도", "체크 재현율", "목록 재현율", "비교 사업 재현율",
+                        "기능(SFR) 정답 수", "기능 목록 재현율", "비기능 목록 재현율"])
+            for r in results:
+                p, t, c = r["project"], r["truth"], r["checked"]
+                sfr = [x for x in t if x["category"] == "SFR"]
+                etc = [x for x in t if x["category"] != "SFR"]
+                rec = lambda ts, lv: round(ratio(sum(x["hit"][lv] for x in ts), len(ts)), 3)   # noqa: E731
+                w.writerow([p.pk, p.name, p.demand_org or p.org, r["field"], p.biz_type, r["scope"], r["pool_n"],
+                            r["excluded"], len(t), len(c), r["n_shown"],
+                            round(ratio(sum(x["in_truth"] for x in c), len(c)), 3),
+                            rec(t, "checked"), rec(t, "shown"), rec(t, "pool"),
+                            len(sfr), rec(sfr, "shown"), rec(etc, "shown")])
+        f2 = out / "마법사검증_놓친요구사항.csv"
+        with open(f2, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow(["놓친 사업 수", "요구사항", "분류", "비교 사업 두 곳 이상에는 있었나"])
+            for n, name, cat, in_pool in self.missed(results):
+                w.writerow([n, name, cat, "예" if in_pool else "아니오"])
+        f3 = out / "마법사검증_드문체크.csv"
+        with open(f3, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow(["정답에 없던 횟수", "체크된 횟수", "요구사항", "분류"])
+            for row in self.noise(results):
+                w.writerow(row)
+        self.stdout.write("")
+        self.stdout.write(f"CSV: {f1}")
+        self.stdout.write(f"     {f2}")
+        self.stdout.write(f"     {f3}")
