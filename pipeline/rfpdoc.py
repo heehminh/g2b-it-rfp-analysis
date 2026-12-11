@@ -54,7 +54,7 @@ _PAGE_NO = re.compile(r"[\s.·…]*\d{1,3}$")   # 목차 줄 끝의 쪽 번호
 _OVERVIEW_WORDS = ("개요", "사업안내", "추진배경", "사업일반", "개관", "사업소개")
 _OVERVIEW_TITLES = ("일반사항", "배경", "목적")   # 장 제목 전체가 이것일 때만 ('제안 일반사항'은 개요가 아님)
 _REQ_WORDS = ("제안요청내용", "제안요청내역", "제안요청사항", "요구사항", "과업내용", "과업범위", "과업지시", "제안요청세부내용",
-              "제안요건", "제안요청범위", "사업세부", "세부사업", "과업세부", "사업수행세부", "사업추진내용")
+              "제안요건", "제안요청범위", "사업세부", "세부사업", "과업세부", "사업수행세부", "사업추진내용", "기능요건")
 
 
 _REQ_TITLE = re.compile(r"^(?:제안|과업|상세)?요구사항")              # '요구사항'·'상세 요구사항' 장
@@ -85,6 +85,20 @@ def kind_of(title: str) -> str:
 
 
 _ARABIC_HEAD = re.compile(r"^\s*(?:│\s*)*(\d{1,2})\s*[.．]?\s*(?:│\s*)*([^\s│\d].{0,40}?)\s*(?:│\s*)*$")
+# '제1조(목적) 본 사업은 …' 처럼 조(條)로 장을 나눈 짧은 제안요청서. 제목 = 괄호 안 (뒤에 본문이 이어져도 됨)
+_ARTICLE_HEAD = re.compile(r"^\s*(?:│\s*)*제\s*(\d{1,2})\s*조\s*[(（]\s*([^()（）]{2,30}?)\s*[)）]")
+# PDF(pypdf) 글에서 입체 글씨(그림자 여러 겹)가 되풀이된 제목: 'Ⅰ 일반사항일반사항일반사항   일반사항' → 'Ⅰ 일반사항'
+_REPEAT = re.compile(r"([가-힣][가-힣 ]{1,29}?)\1{2,}(?:\s*\1(?![가-힣]))?")
+_REPEAT_WORD = re.compile(r"([가-힣]+)(?:\s+\1){2,}")             # 낱말마다 번갈아: '사업 사업 사업 안내안내안내사업 안내'
+_DOUBLED = re.compile(r"^(\s*\S+\s+)(.{2,30}?)\s*\2\s*$")          # 그러고 나서 제목이 두 번: 'Ⅰ 사업 안내사업 안내'
+
+
+def _unrepeat(line: str) -> str:
+    """pypdf 가 입체 글씨를 되풀이해 뽑은 줄을 한 번으로. 되풀이가 없던 줄은 그대로 (_DOUBLED 는 고친 줄에만)"""
+    s = _REPEAT.sub(r"\1", _REPEAT_WORD.sub(r"\1", line))
+    return _DOUBLED.sub(r"\1\2", s) if s != line else line
+# 장 제목 뒤 설명: '3. 사업 개요 및 범위 : 과업지시서 참고' → '사업 개요 및 범위'
+_COLON_TAIL = re.compile(r"\s*[:：].*$")
 
 
 def _title_ok(title: str) -> bool:
@@ -103,7 +117,8 @@ def _score(titles) -> tuple[int, int]:
 def _heads(lines: list[str]) -> list[tuple[int, str]]:
     """장 제목 줄 [(줄 번호, 제목)]. 로마 숫자·'제N장' 제목을 먼저 보고, 3개가 안 되면 아라비아 숫자 장 번호
     (1, 2, 3 … 으로 이어지는 것만. '1. 사업명'·'4. 사업 목적' 같은 절 번호가 끼지 않게)"""
-    lines = [layout.flat(x) for x in lines]   # 표 줄('[[표]]…')은 '│ 칸 │' 글로 보고 찾음 (제목을 표 칸에 넣는 문서가 많음)
+    # 표 줄('[[표]]…')은 '│ 칸 │' 글로 보고 찾음 (제목을 표 칸에 넣는 문서가 많음)
+    lines = [_unrepeat(layout.flat(x)) for x in lines]
     # 로마 숫자 장과 '제N장'은 따로 모아 한 체계만 씀 (본문은 로마 숫자, 붙임의 계약 특수조건은 '제1장 총칙'인 문서가 있음)
     systems = ([], [])
     for i, line in enumerate(lines):
@@ -120,26 +135,21 @@ def _heads(lines: list[str]) -> list[tuple[int, str]]:
              else sorted(systems[0] + systems[1]))
     if len(heads) >= 3 and _score(t for _, t in heads)[0] == 2:
         return heads
-    cands = []
+    cands = []   # (줄, 번호, 제목, ':' 뒤를 잘랐나)
     for i, line in enumerate(lines):
         m = _ARABIC_HEAD.match(line)
         if m and int(m.group(1)) <= 15:
             title = _PAGE_NO.sub("", m.group(2)).strip()
             if _title_ok(title):
-                cands.append((i, int(m.group(1)), title))
-    best, best_score = [], (0, 0, 0)
-    for k, (_, n, _) in enumerate(cands):
-        if n != 1:
-            continue
-        chain = [cands[k]]
-        for c in cands[k + 1:]:
-            if c[1] == chain[-1][1] + 1:
-                chain.append(c)
-        # 같은 점수면 장 사이 간격(줄 수)이 가장 좁은 곳이 넓은 쪽: 목차 쪽 번호 줄(한 줄씩 붙어 있음)보다 본문 장 제목
-        gap = min((b[0] - a[0] for a, b in zip(chain, chain[1:])), default=0)
-        score = (*_score(t for _, _, t in chain), gap)
-        if len(chain) >= 3 and score > best_score:
-            best, best_score = chain, score
+                cands.append((i, int(m.group(1)), title, False))
+            elif _title_ok(cut := _COLON_TAIL.sub("", title)):
+                cands.append((i, int(m.group(1)), cut, True))
+    best, best_score = _arabic_chain([c for c in cands if not c[3]])
+    # ':' 뒤를 자른 제목도 넣어 본 것은 개요·요구사항 장을 더 담을 때만 (먼저 나온 '2. 사업기간 : …' 항목이
+    # 뒤의 진짜 '2. 요구사항' 장 자리를 차지하면 더 나빠지므로, 전과 같은 ':' 없는 장 목록을 먼저 봄)
+    colon, colon_score = _arabic_chain(cands)
+    if colon_score[:1] > best_score[:1] or (len(best) < 3 <= len(colon)):
+        best, best_score = colon, colon_score
     # 로마 숫자 제목이 3개 이상이고 아라비아 숫자 장보다 못하지 않으면 로마 숫자 (별지 표의 'Ⅰ. 자격의 적정성' 같은 것만
     # 잡혔으면 아라비아 숫자 장이 개요·요구사항을 더 많이 담음)
     if len(heads) >= 3 and _score(t for _, t in heads) >= best_score[:1] + (0,):
@@ -150,11 +160,52 @@ def _heads(lines: list[str]) -> list[tuple[int, str]]:
     toc = _toc_heads(lines)
     if len(toc) >= 3 and (len(found) < 3 or _score(t for _, t in toc)[0] > _score(t for _, t in found)[0]):
         return toc
+    if len(found) < 3:   # 그래도 없으면 '제1조(목적)', '제2조(…)' … (붙임 계약 조항의 조는 다른 장이 있으면 쓰지 않음)
+        arts = _article_heads(lines)
+        if len(arts) >= 3:
+            return arts
     return found
+
+
+def _arabic_chain(cands: list[tuple]) -> tuple[list[tuple], tuple]:
+    """아라비아 숫자 후보 [(줄, 번호, 제목, ':' 뒤를 잘랐나)] → 1, 2, 3 … 으로 이어지는 가장 그럴듯한 장 목록과 점수"""
+    best, best_score = [], (0, 0, 0)
+    for k, c0 in enumerate(cands):
+        if c0[1] != 1:
+            continue
+        chain = [c0]
+        for c in cands[k + 1:]:
+            if c[1] == chain[-1][1] + 1:
+                chain.append(c)
+        # ':' 뒤를 자른 제목은 다음 번호가 ':' 없는 제목으로 이어질 때만 장 ('3. 사업 개요 및 범위 : 과업지시서 참고').
+        # '1. 사업명 : …', '2. 사업기간 : …' 처럼 항목이 이어진 것은 장이 아님 (P2-2 에서 자르기만 했더니 이것이 장으로 잡혔음)
+        for j, c in enumerate(chain):
+            if c[3] and not (j + 1 < len(chain) and not chain[j + 1][3]):
+                chain = chain[:j]
+                break
+        chain = [c[:3] for c in chain]
+        # 같은 점수면 장 사이 간격(줄 수)이 가장 좁은 곳이 넓은 쪽: 목차 쪽 번호 줄(한 줄씩 붙어 있음)보다 본문 장 제목
+        gap = min((b[0] - a[0] for a, b in zip(chain, chain[1:])), default=0)
+        score = (*_score(t for _, _, t in chain), gap)
+        if len(chain) >= 3 and score > best_score:
+            best, best_score = chain, score
+    return best, best_score
+
+
+def _article_heads(lines: list[str]) -> list[tuple[int, str]]:
+    """'제1조(목적)'부터 번호가 1씩 이어지는 조 제목 [(줄 번호, 괄호 안 제목)]"""
+    out = []
+    for i, line in enumerate(lines):
+        m = _ARTICLE_HEAD.match(line)
+        if m and int(m.group(1)) == len(out) + 1 and _title_ok(m.group(2)):
+            out.append((i, m.group(2).strip()))
+    return out
 
 
 # 목차 항목: 'Ⅰ. 사업 개요 1', '1. 사업 개요\t4' (제목 뒤 쪽 번호가 있는 것만. 한 줄(표 칸)에 여러 항목이 이어진 목차가 많음)
 _TOC_ENTRY = re.compile(r"(?:^|(?<=[\s│]))([" + ROMAN + r"]|\d{1,2})\s*[.．]\s*([^\d\s│][^\t│]*?)\s*[·….\s]*\d{1,3}(?=[\s│]|$)")
+# PDF(pypdf) 목차는 번호가 제목 뒤로 뽑힘: '사업개요 . Ⅰ ········ 1', ' 제안 요청 내용. Ⅲ ····· 5' (쪽 번호가 잘리기도 함)
+_TOC_ENTRY_REV = re.compile(r"^\s*([^\d\s│·.][^\t│·]*?)\s*[.．]\s*([" + ROMAN + r"])\s*[·…]{3,}\s*\d{0,3}\s*$")
 _TOC_WORD = re.compile(r"^\s*(?:│\s*)*목\s*차\s*(?:│\s*)*$")
 _LEAD_NO = re.compile(r"^(?:[" + ROMAN + r"]|[IVX]{1,4}|\d{1,2}|제\d{1,2}장)[.．]?")
 
@@ -172,6 +223,8 @@ def _toc_heads(lines: list[str]) -> list[tuple[int, str]]:
     entries, last = [], at
     for i in range(max(0, at - 2), min(len(lines), at + 40)):
         got = [(m.group(1), m.group(2).strip()) for m in _TOC_ENTRY.finditer(lines[i])]
+        if not got and (m := _TOC_ENTRY_REV.match(lines[i])):
+            got = [(m.group(2), m.group(1).strip())]
         if got:
             entries += got
             last = i

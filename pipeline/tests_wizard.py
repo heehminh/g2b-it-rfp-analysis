@@ -231,6 +231,45 @@ class OutlineTests(SimpleTestCase):
         self.assertIn("50쪽", secs[4]["body"])
         self.assertFalse(rfpdoc.from_document(text)[1]["fallback"])
 
+    # 아래 네 가지도 등록 문서에서 장을 못 찾던 모양 (2026-12-11, 기관명·연락처만 지움)
+    def test_colon_tail_chapter_keeps_chain(self):
+        """'3. 사업 개요 및 범위 : 과업지시서 참고'처럼 장 제목 뒤 ':' 설명 → 장 번호가 이어짐 (문서 257·366).
+        '1. 사업명 : …', '2. 사업기간 : …' 처럼 ':' 항목만 이어진 것과 장 안 항목이 장 자리를 빼앗는 것은 막음 (문서 305 등)"""
+        text = ("1. 제안요청 개요\n가. 목적\n2. 제안요청 일반사항\n가. 일반\n3. 사업 개요 및 범위 : 과업지시서 참고\n"
+                "4 입찰 참가자격\n가. 자격\n5 입찰 및 낙찰방식\n가. 방식")
+        self.assertEqual([s["title"] for s in rfpdoc.outline(text)],
+                         ["제안요청 개요", "제안요청 일반사항", "사업 개요 및 범위", "입찰 참가자격", "입찰 및 낙찰방식"])
+        items = "1. 사업명 : ○○ 구축\n2. 사업기간 : 6개월\n3. 사업예산 : 1억\n내용"
+        self.assertEqual(rfpdoc.outline(items), [])
+        text = ("1. 사업 개요\n1. 사업명 : ○○\n2. 사업기간 : 6개월\n내용\n2. 요구사항 정의\n요구\n"
+                "3. 제안서 작성\n작성\n4. 기타 사항\n기타")
+        self.assertEqual([s["title"] for s in rfpdoc.outline(text)], ["사업 개요", "요구사항 정의", "제안서 작성", "기타 사항"])
+
+    def test_article_chapters(self):
+        """'제1조(목적) 본 사업은 …'처럼 조로 장을 나눈 짧은 제안요청서 (문서 821·887). 다른 장이 있으면 쓰지 않음"""
+        text = ("제 안 요 청 서\n제1조(목적) 본 사업은 ○○ 시스템을 구축한다.\n제2조(세부항목 시행내용)\n1) 표준 아키텍처\n"
+                "제3조(주요 구축 내용)\n│ 구분 │ 프로그램목록 │\n제4조(기능요건)\n1) 일반 요건\n제5조(보안 부문)\n1) 권한 관리")
+        self.assertEqual([(s["title"], s["kind"]) for s in rfpdoc.outline(text)],
+                         [("목적", "overview"), ("세부항목 시행내용", "keep"), ("주요 구축 내용", "keep"),
+                          ("기능요건", "requirements"), ("보안 부문", "keep")])
+        with_chapters = "Ⅰ. 사업 개요\n내용\nⅡ. 제안요청 내용\n요구\nⅢ. 붙임\n제1조(목적) 계약\n제2조(정의) 용어\n제3조(기간) 기간"
+        self.assertEqual([s["title"] for s in rfpdoc.outline(with_chapters)], ["사업 개요", "제안요청 내용", "붙임"])
+
+    def test_pdf_shadow_titles_and_reversed_toc(self):
+        """PDF(pypdf) 글: 입체 글씨 장 제목이 되풀이됨(문서 42·1024), 목차 번호가 제목 뒤로 감('사업개요 . Ⅰ ····· 1', 문서 791)"""
+        text = ("Ⅰ 일반사항일반사항일반사항일반사항            일반사항 \n 과업의 개요1. \n"
+                "Ⅱ 입찰 및 계약입찰 및 계약입찰 및 계약            입찰 및 계약 \n 입찰 참가자격2. \n"
+                "Ⅲ 사업 사업 사업 사업 요구사항요구사항요구사항사업 요구사항\n 기능1. ")
+        self.assertEqual([(s["title"], s["kind"]) for s in rfpdoc.outline(text)],
+                         [("일반사항", "overview"), ("입찰 및 계약", "keep"), ("사업 요구사항", "requirements")])
+        toc = ("목   차\n사업개요 . Ⅰ  ·····························\n사업개요      1. \n"
+               " 사업 추진 방안. Ⅱ ······················ 2\n추진목표       1. \n"
+               " 제안 요청 내용. Ⅲ ······················ 5\n요구사항 목록      1. \n"
+               "제안안내. Ⅳ ····························· 29\n"
+               "-  1 -\n 사업개요\n사업개요1. \n내용\n 사업 추진 방안\n내용\n 제안 요청 내용\n요구\n 제안안내\n안내")
+        self.assertEqual([(s["title"], s["kind"]) for s in rfpdoc.outline(toc)],
+                         [("사업개요", "overview"), ("사업 추진 방안", "keep"), ("제안 요청 내용", "requirements"), ("제안안내", "keep")])
+
     def test_toc_roman_chapters_with_arabic_sections(self):
         """목차는 로마 숫자 장 + 아라비아 숫자 절(탭으로 쪽 번호). 본문 장 제목엔 번호가 없고 절만 '2. 전환대상' (문서 701)"""
         text = ("목 차\n│ Ⅰ. 사업 개요\t3 1. 추진배경 및 필요성\t3 2. 전환대상\t3 Ⅱ. 사업 추진방안\t5 1. 추진목표\t5 "
