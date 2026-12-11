@@ -29,9 +29,8 @@ from pipeline import gaps, wizard
 from pipeline.classify.rules import DRAFT_FIELDS
 from pipeline.models import Document, Project, Requirement
 
-LEVELS = ("checked", "shown", "pool")
-LEVEL_NAME = {"checked": "체크", "shown": "목록", "pool": "비교 사업"}
-VAGUE = {gaps.normalize(n) for n in wizard.VAGUE_NAMES}
+LEVELS = ("checked", "visible", "shown", "pool")
+LEVEL_NAME = {"checked": "체크", "visible": "보이는 목록", "shown": "목록(더 보기 포함)", "pool": "비교 사업"}
 # 비교 사업에는 있는데 목록에 안 나온 까닭 (고칠 곳이 다름)
 WHY = {"category": "분류: 사업유형 기본 분류에 없는 분류 (DEFAULT_CATS)",
        "floor": "하한: 비교 사업 수가 floor 미만 (MIN_SHARE)",
@@ -44,7 +43,7 @@ def truth_of(project) -> list[dict]:
     seen = {}
     for r in Requirement.objects.filter(project=project).exclude(name="").order_by("seq", "pk"):
         key = gaps.normalize(r.name)
-        if len(key) < 2 or key in seen or key in VAGUE:
+        if len(key) < 2 or key in seen or wizard.is_vague(key):
             continue
         seen[key] = {"key": key, "name": r.name.strip()[:200], "category": gaps.category_of(r)}
     return list(seen.values())
@@ -116,7 +115,8 @@ def evaluate(project, truth, keep_same_org=False) -> dict:
     ex = excluded(project, keep_same_org)
     res = wizard.candidates(field, project.biz_type, cats, [], exclude=ex)
     shown = [r for _, _, rows in res["groups"] for r in rows]
-    sets = {"checked": [r for r in shown if r["checked"]], "shown": shown, "pool": res["items"]}
+    sets = {"checked": [r for r in shown if r["checked"]], "visible": [r for r in shown if not r["more"]],
+            "shown": shown, "pool": res["items"]}
     keys = {lv: [r["key"] for r in rows] for lv, rows in sets.items()}
     tkeys = [t["key"] for t in truth]
     wanted = {"SFR", *cats}
@@ -127,7 +127,7 @@ def evaluate(project, truth, keep_same_org=False) -> dict:
             near = [r for r in res["items"] if gaps.similarity(t["key"], r["key"]) >= THRESHOLD]
             if all(r["category"] not in wanted for r in near):
                 t["why"] = "category"
-            elif all(r["key"] in wizard.VAGUE_NAMES for r in near if r["category"] in wanted):
+            elif all(wizard.is_vague(r["key"]) or wizard.is_vague(r["name"]) for r in near if r["category"] in wanted):
                 t["why"] = "vague"
             elif all(r["n_projects"] < res["floor"] for r in near if r["category"] in wanted):
                 t["why"] = "floor"
@@ -191,10 +191,10 @@ class Command(BaseCommand):
         for lv in LEVELS:
             micro = ratio(sum(t["hit"][lv] for t in truth), len(truth))
             macro = sum(ratio(sum(t["hit"][lv] for t in r["truth"]), len(r["truth"])) for r in results) / len(results)
-            w(f"  {LEVEL_NAME[lv]:<6} {micro:6.0%} / {macro:5.0%}")
+            w(f"  {LEVEL_NAME[lv]:<12} {micro:6.0%} / {macro:5.0%}")
         w(f"  → 비교 사업 어디에도(두 곳 이상) 없는 요구사항: {1 - ratio(sum(t['hit']['pool'] for t in truth), len(truth)):.0%}"
           " (기관마다 다른 내용. 비슷한 사업에서 가져올 수 없음)")
-        w("분류별 재현율 (정답 수 · 체크 · 목록 · 비교 사업):")
+        w("분류별 재현율 (정답 수 · 체크 · 보이는 목록 · 더 보기 포함 · 비교 사업):")
         by = defaultdict(list)
         for t in truth:
             by[t["category"]].append(t)

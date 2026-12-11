@@ -99,13 +99,15 @@
     {% if rows %}
     <table>
       <tr><th scope="col" class="sr-only">넣기</th><th>요구사항</th><th>나오는 사업</th></tr>
-      {% for r in rows %}<tr>
-        <td><input type="checkbox" name="pick" value="{{ r.key }}" id="pick-{{ c }}-{{ forloop.counter }}"{% if r.on %} checked{% endif %}></td>
-        <td><label for="pick-{{ c }}-{{ forloop.counter }}"><b>{{ r.name }}</b></label>{% for k in r.matched %} <span class="tag">{{ k }}</span>{% endfor %}
-          {% for pname, d in r.examples|slice:":1" %}<details><summary class="muted">{{ pname|truncatechars:40 }} 의 세부내용</summary><div class="doc">{{ d }}</div></details>{% endfor %}</td>
-        <td class="num" style="white-space:nowrap">{{ r.n_projects|floatformat:"0g" }} / {{ res.pool_n|floatformat:"0g" }} <span class="muted">({% widthratio r.n_projects res.pool_n 100 %}%)</span></td>
-      </tr>{% endfor %}
+      {% for r in rows %}{% if not r.more %}{% include "pipeline/_wizard_pick.html" %}{% endif %}{% endfor %}
     </table>
+    {% with tail=rows|last %}{% if tail.more %}{# '더 보기'는 많은 순으로 뒤쪽이라 마지막 행만 보면 됨 #}
+    <details class="wiz-more"{% for r in rows %}{% if r.more and r.on %} open{% endif %}{% endfor %}><summary>후보 더 보기 <span class="muted">(덜 나오는 요구사항)</span></summary>
+    <table>
+      <tr><th scope="col" class="sr-only">넣기</th><th>요구사항</th><th>나오는 사업</th></tr>
+      {% for r in rows %}{% if r.more %}{% include "pipeline/_wizard_pick.html" %}{% endif %}{% endfor %}
+    </table>
+    </details>{% endif %}{% endwith %}
     {% else %}<p class="muted">비교 사업에 자주 나오는 {{ label }}이(가) 없습니다.</p>{% endif %}
   </fieldset>
   {% endfor %}
