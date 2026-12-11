@@ -757,6 +757,33 @@ class LayoutTests(SimpleTestCase):
                                       {"t": "둘째 줄"}])   # 모양 정보 없는 글자 = 기본 모양
         self.assertNotIn("rn", next(c for c in t["cells"] if (c["r"], c["c"]) == (0, 0)))
 
+    def test_hwpx_italic_underline(self):
+        """HWPX 글자 모양의 기울임·밑줄(BOTTOM) → 'i'·'u' (칸 모양과 부분 모양). 밑줄 NONE·TOP 은 없음으로"""
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from .docs import layout
+        from .docs.extract import layout_file
+        header = ('<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"><hh:refList><hh:charProperties>'
+                  '<hh:charPr id="1" height="1000"><hh:underline type="NONE" shape="SOLID"/></hh:charPr>'
+                  '<hh:charPr id="2" height="1000"><hh:italic/><hh:underline type="BOTTOM" shape="SOLID"/></hh:charPr>'
+                  '<hh:charPr id="3" height="1000"><hh:underline type="TOP" shape="SOLID"/></hh:charPr>'
+                  '</hh:charProperties></hh:refList></hh:head>')
+        section = HWPX_SECTION.replace(
+            "<hp:p><hp:run><hp:t>첫 줄</hp:t></hp:run></hp:p>",
+            '<hp:p><hp:run charPrIDRef="1"><hp:t>본 사업은 </hp:t></hp:run>'
+            '<hp:run charPrIDRef="2"><hp:t>하도급을 불허함</hp:t></hp:run><hp:run charPrIDRef="3"><hp:t>.</hp:t></hp:run></hp:p>')
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "a.hwpx"
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("Contents/header.xml", header)
+                z.writestr("Contents/section0.xml", section)
+            t = layout.decode(layout_file(f).splitlines()[2])
+        cell = next(c for c in t["cells"] if (c["r"], c["c"]) == (0, 1))
+        self.assertEqual(cell["rn"][:3], [{"t": "본 사업은 ", "sz": 10.0}, {"t": "하도급을 불허함", "i": 1, "u": 1, "sz": 10.0},
+                                          {"t": ".\n", "sz": 10.0}])
+        self.assertNotIn("u", cell)   # 칸 모양은 첫 글자(밑줄 없음) 기준
+
     def test_runs_follow_text_edits(self):
         """부분 모양: 자리표시 채우기는 부분마다, 두 부분에 걸친 낱말은 글 차이로 다시 나눔. 옛 이름 바꾸기는 자리로 자름.
         글만 바뀌어 맞지 않으면 무시"""
@@ -794,6 +821,17 @@ class LayoutTests(SimpleTestCase):
         self.assertEqual([(r.text, r.font.size.pt) for r in p1.runs], [("보고", 12.0)])
         plain = render(dict(cell, t="다른 글")).paragraphs[0].runs
         self.assertEqual([(r.text, r.font.size.pt) for r in plain], [("다른 글", 10.0)])
+        # 기울임·밑줄: 칸 모양과 부분 모양 모두. rPr 요소 순서(rFonts, b, i, spacing, sz, u)를 지켜야 Word 가 엶
+        cell = {"r": 0, "c": 0, "t": "본 사업은 하도급을 불허함", "i": 1, "ls": -0.5,
+                "rn": [{"t": "본 사업은 ", "i": 1}, {"t": "하도급을 불허함", "b": 1, "u": 1, "ls": -0.5}]}
+        r0, r1 = render(cell).paragraphs[0].runs
+        self.assertEqual([(r.italic, r.underline, r.bold) for r in (r0, r1)], [(True, None, None), (None, True, True)])
+        order = [qn(x) for x in ("w:rFonts", "w:b", "w:i", "w:spacing", "w:sz", "w:u")]
+        tags = [e.tag for e in r1._r.rPr if e.tag in order]
+        self.assertEqual(tags, sorted(tags, key=order.index))
+        self.assertIn(qn("w:u"), tags)
+        whole = render(dict(cell, t="다른 글")).paragraphs[0].runs[0]   # 부분 모양이 안 맞으면 칸 모양(기울임)
+        self.assertEqual((whole.italic, whole.underline), (True, None))
 
     def test_docx_inner_table(self):
         """칸 안의 표 → Word 칸 안에 표 (앞뒤 글은 문단, 표 뒤에 빈 문단을 하나 더 만들지 않음). 맞지 않으면 줄 글"""

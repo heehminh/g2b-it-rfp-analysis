@@ -391,6 +391,14 @@ def _table(doc, t: dict, box=None, avail: float = 0, depth: int = 0):
         doc.add_paragraph()
 
 
+def _slant(run, st: dict):
+    """칸·부분 모양의 기울임('i')·밑줄('u', 홑줄) → Word 글자"""
+    if st.get("i"):
+        run.font.italic = True
+    if st.get("u"):
+        run.font.underline = True
+
+
 def _cell_body(doc, cell, c: dict, scale: float, ls: float, room: float, depth: int):
     """칸 글을 문단으로. 칸 안의 표('tb', 글과 맞는 것만)는 그 줄들 대신 칸 안에 표로 (room: 칸 안 너비 pt)"""
     from .docs import layout
@@ -430,13 +438,14 @@ def _cell_body(doc, cell, c: dict, scale: float, ls: float, room: float, depth: 
             p.alignment = align
         for text, st in pieces[i] or [("", c)]:
             run = p.add_run(text)
+            _slant(run, st)
             if st is c:
                 _font(run, size=size, bold=True if c.get("b") else None)
                 if color:
                     run.font.color.rgb = color
                 if ls and -20 <= ls <= 20:
                     _spacing(run, ls)
-            else:   # 부분 모양: 그 부분의 크기·굵기·색·자간 (표를 줄였으면 크기·자간도 같은 비율)
+            else:   # 부분 모양: 그 부분의 크기·굵기·색·자간·기울임·밑줄 (표를 줄였으면 크기·자간도 같은 비율)
                 _font(run, size=_cell_size(st.get("sz"), scale), bold=True if st.get("b") else None)
                 if _rgb(st.get("fg")):
                     run.font.color.rgb = _rgb(st.get("fg"))

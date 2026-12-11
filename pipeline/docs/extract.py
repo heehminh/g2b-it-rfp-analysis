@@ -283,7 +283,10 @@ def _hwp_styles(ole, compressed) -> tuple[list[dict], list[dict], list[dict]]:
                 size, attr = struct.unpack_from("<iI", p, 42)
                 color = _bgr(struct.unpack_from("<I", p, 52)[0])
                 spacing = struct.unpack_from("<b", p, 21)[0]   # 언어별 자간 7개 중 한글
+                # 속성 bit 0 기울임, bit 1 진하게, bit 2~3 밑줄 종류(1 = 글자 아래). 기울임·밑줄은 문서 형식 설명대로 넣음
+                # (HWP 원본이 디스크에 없어 실제 파일로는 확인 못 함)
                 chars.append({**({"fg": color} if color != "000000" else {}), **({"b": 1} if attr & 2 else {}),
+                              **({"i": 1} if attr & 1 else {}), **({"u": 1} if (attr >> 2) & 3 == 1 else {}),
                               **_size(size, spacing)})
             elif tag == TAG_PARA_SHAPE and len(p) >= 4:
                 al = HWP_ALIGN.get((struct.unpack_from("<I", p, 0)[0] >> 2) & 7)
@@ -576,7 +579,11 @@ def _hwpx_styles(z) -> tuple[dict, dict, dict]:
             height = el.get("height") or ""
             sp = next((x for x in el if _local(x.tag) == "spacing"), None)
             pct = sp.get("hangul", "0") if sp is not None else "0"
+            italic = any(_local(x.tag) == "italic" for x in el)
+            ul = next((x for x in el if _local(x.tag) == "underline"), None)
+            under = ul is not None and ul.get("type") == "BOTTOM"   # NONE = 없음, TOP(윗줄)은 Word 에 없어 뺌
             chars[el.get("id")] = {**({"fg": color} if color and color != "000000" else {}), **({"b": 1} if bold else {}),
+                                   **({"i": 1} if italic else {}), **({"u": 1} if under else {}),
                                    **(_size(int(height), int(pct) if re.fullmatch(r"-?\d+", pct) else 0)
                                       if height.isdigit() else {})}
         elif name == "paraPr":

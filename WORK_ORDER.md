@@ -16,7 +16,7 @@
   허용 목록에 넣었는지 `git status` 로 꼭 확인한다. (`pipeline/rfp_template/standard.json` 이 이 때문에 빠질 뻔했다.)
 - DB 구조를 바꾸기 전에는 `db.sqlite3` 를 `db.sqlite3.bak-YYYYMMDD-<이름>` 으로 복사해 둔다.
 - 테스트
-  - 전체: `PYTHONIOENCODING=utf-8 .venv/Scripts/python manage.py test pipeline` (약 60초, 420개. 테스트 중에는 빠른 비밀번호 해시를 씀 → P3-2)
+  - 전체: `PYTHONIOENCODING=utf-8 .venv/Scripts/python manage.py test pipeline` (약 60초, 421개. 테스트 중에는 빠른 비밀번호 해시를 씀 → P3-2)
   - 마법사·양식·표만: `... manage.py test pipeline.tests_wizard` (약 40초, 72개)
   - 셸에서 한글 코드를 돌릴 때는 stdin 대신 `manage.py shell -c "exec(open(r'경로', encoding='utf-8').read())"`.
 
@@ -213,8 +213,19 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
   - 테스트 `test_hwpx_runs`, `test_runs_follow_text_edits`, `test_docx_runs`.
 - 남은 것: HWP 는 디스크에 원본이 하나도 없어 확인할 수 없어 부분 모양·칸 안의 표 모두 하지 않음(줄 글·칸 첫 글자 모양 그대로).
   HWP 도 하려면 PARA_CHAR_SHAPE 의 글자 위치(제어 문자 포함 wchar 단위)를 PARA_TEXT 와 맞춰야 함. 원본이 생기면 할 것.
-  밑줄·기울임은 HWPX 에도 아직 없음.
+  ~~밑줄·기울임은 HWPX 에도 아직 없음~~ → 2026-12-11 완료 (아래 '추가: 기울임·밑줄').
   원본에 크기가 없는 칸(뷰어 기본값)은 9pt.
+- 추가(2026-12-11): **기울임·밑줄**. 칸 키·부분 모양 키 `i`(기울임)·`u`(밑줄, 홑줄) (`layout.RUN_KEYS`). 원본에 있을 때만.
+  - HWPX: `charPr` 의 `<italic/>`, `<underline type="BOTTOM">`(NONE 은 없음, TOP 윗줄은 Word 에 없어 뺌. 모양 SOLID·SLIM_THICK 등은 홑줄로).
+  - HWP: CHAR_SHAPE 속성 bit 0(기울임)·bit 2~3 = 1(글자 아래 밑줄). 문서 형식 설명대로 넣었고 HWP 원본이 없어 실제 파일로는 확인 못 함.
+  - Word: `_slant` → `w:i`·`w:u`. rPr 요소 순서(rFonts, b, i, spacing, sz, u) 테스트.
+  - 실제 HWPX 7종(수집 폴더 6 + 기본 양식 원본): 표 칸 안에서 밑줄 약 44곳, 기울임 약 27곳 (표 밖 본문 줄은 형식상 글자 모양이 없음).
+    기본 양식에는 밑줄 칸 14·기울임 3 ('기 술 제 안 서' 표지, '업체명 : (인)', 보안서약서 제목, '20,000,000' 예시 금액 등).
+    `main.json` 다시 만듦(i/u 와 그로 나뉜 부분 모양 말고는 같음). 원본이 남은 HWPX 1403·1405·1406·1408·1409 `rebuild_layouts --force`
+    (백업 `db.sqlite3.bak-20261211-slant`). 문서 29·32·138 은 원본이 다시 지워져 그대로.
+  - 확인: 기본 양식 초안 Word → LibreOffice 로 열어 HTML 변환, 밑줄 16곳·'20,000,000' 기울임 확인.
+  - 테스트 `test_hwpx_italic_underline`, `test_docx_runs` 에 기울임·밑줄.
+  - 남은 것: 취소선은 넣지 않음(기본 양식 원본은 글자 모양 619개에 strikeout 요소가 있어 '없음' 값부터 확인해야 함).
 
 <details><summary>원래 지시</summary>
 
