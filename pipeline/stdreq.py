@@ -201,7 +201,8 @@ def member_keys(field: str) -> dict:
 def attach(rows, field: str) -> None:
     """마법사 후보 행마다 사전 항목 pk 를 붙임 (r['std'], 없으면 None).
     행의 요구사항들(members)이 분야 묶음 어디에 들었는지로 찾아 이름이 비슷한 다른 요구사항('예산편성관리'·'예산관리')과
-    헷갈리지 않음. 그 분야 묶음에 사전 항목이 없으면 이름으로 찾음 (Index.find)"""
+    헷갈리지 않음. 분야 묶음은 있는데 사전 항목이 없으면(기관이 적거나 공통 항목이 없어 안 만든 것) 붙이지 않음 —
+    이름으로 찾으면 '변경관리'→'유지관리 투입인력 관리'처럼 다른 요구사항이 붙음. 분야 묶음에 아예 없을 때만 이름으로 (Index.find)"""
     rows = list(rows)
     if not rows:
         return
@@ -210,9 +211,13 @@ def attach(rows, field: str) -> None:
                .values_list("key", "pk"))
     index = None
     for r in rows:
-        votes = Counter(keys[m] for m in r.get("members", ()) if m in keys and keys[m] in std)
+        mine = [keys[m] for m in r.get("members", ()) if m in keys]
+        votes = Counter(k for k in mine if k in std)
         if votes:
             r["std"] = std[votes.most_common(1)[0][0]]
+            continue
+        if mine:
+            r["std"] = None
             continue
         index = index or Index(field)
         e = index.find(r["name"], r.get("category", ""))

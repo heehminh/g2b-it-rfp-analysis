@@ -189,7 +189,7 @@ class StdWizardTests(StaffMixin, TestCase):
             items=[{"text": "답변 근거 문서 표시", "n": 4, "share": 0.4, "common": False, "level": 0, "pos": 0}],
             n_orgs=4, rising=True, trend={"2025H1": 0.05, "2025H2": 0.06, "2026H1": 0.15, "2026H2": 0.2})
 
-    def test_attach_by_members_then_name(self):
+    def test_attach_by_members(self):
         from . import wizard
         rows = {r["name"]: r for _, _, rs in wizard.candidates("ERP", "고도화", [], [])["groups"] for r in rs}
         self.assertEqual(rows["권한 관리"]["std"], self.std.pk)
@@ -197,11 +197,12 @@ class StdWizardTests(StaffMixin, TestCase):
         other = StdRequirement.objects.create(field="ERP", key="다른묶음", category="SFR", name="통합 검색", n_orgs=3,
                                               items=[{"text": "검색", "n": 3, "share": 1, "common": True, "level": 0, "pos": 0}])
         rows = {r["name"]: r for _, _, rs in wizard.candidates("ERP", "고도화", [], [])["groups"] for r in rs}
-        self.assertEqual(rows["통합 검색"]["std"], other.pk)   # 분야 묶음에 없으면 이름으로
-        other.status = StdRequirement.Status.HIDDEN
-        other.save()
+        self.assertIsNone(rows["통합 검색"]["std"])   # 분야 묶음은 있는데 사전에 없음 → 이름이 같아도 붙이지 않음
+        self.assertEqual(stdreq.Index("ERP").find("통합검색").pk, other.pk)   # 이름으로 찾기는 묶음에 없을 때만 씀
+        self.std.status = StdRequirement.Status.HIDDEN
+        self.std.save()
         rows = {r["name"]: r for _, _, rs in wizard.candidates("ERP", "고도화", [], [])["groups"] for r in rs}
-        self.assertIsNone(rows["통합 검색"]["std"])          # 쓰지 않음은 안 씀
+        self.assertIsNone(rows["권한 관리"]["std"])          # 쓰지 않음은 안 씀
 
     def test_wizard_draft_uses_std_and_trend(self):
         from .models import Draft
