@@ -14,6 +14,7 @@ config/                 Django 설정                         ← 저장소에 �
 pipeline/               앱: 모델, 화면, 수집·추출·파싱       ← 저장소에 포함
   views.py, forms.py    직원용 화면 (검색, 등록, 초안 작성)
   drafting.py           초안 작성 도우미 (평소 말투 → 제안요청서 문장, 점검. 규칙 기반, 외부 AI 없음)
+  stdreq.py             표준 요구사항 사전: 여러 기관 제안요청서에 공통인 세부 항목만 모은 요구사항 (manage.py build_std_reqs)
   wizard.py             초안 만들기 마법사 (사업유형 → 기본정보 → 기준설정 → 비슷한 사업의 요구사항으로 초안)
   docx_export.py        초안 → Word(.docx): 제안요청서 전체(표지·목차·장), 요구사항 정의서
   rfpdoc.py             제안요청서 양식: 표준 양식, 쓰던 제안요청서에서 목차(장) 떼기
@@ -160,7 +161,11 @@ Django 관리자 화면(`/admin/`)은 쓰지 않습니다(주소 자체를 없�
 .venv\Scripts\python manage.py build_standard_template
 .venv\Scripts\python manage.py build_standard_template --check
 
-# 마법사 검증: 실제 제안요청서를 정답으로 떼어 두고 마법사가 고르는 요구사항과 비교 (결과 05_산출물/검증/)
+# 표준 요구사항 사전 만들기 / 찾아 보기
+.venv\Scripts\python manage.py build_std_reqs
+.venv\Scripts\python manage.py build_std_reqs --show 예산편성
+
+# 마법사 검증: 실제 제안요청서를 정답으로 떼어 두고 마법사가 고르는 요구사항과 비교 (결과 05_산출물/검증/, --detail 은 세부내용도)
 .venv\Scripts\python manage.py eval_wizard --n 60            # --threshold 0.6 으로 엄격하게, --field ERP --biz-type 고도화
 
 # 테스트

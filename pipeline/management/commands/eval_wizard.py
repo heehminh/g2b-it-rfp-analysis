@@ -4,6 +4,7 @@
     python manage.py eval_wizard --n 60 --seed 2
     python manage.py eval_wizard --field ERP --biz-type 고도화
     python manage.py eval_wizard --keep-same-org      # 같은 기관의 다른 사업(작년 사업 등)도 비교 대상에 남김
+    python manage.py eval_wizard --detail             # 세부내용도 비교: 지금(제안요청서 한 건) vs 표준 요구사항 사전(stdreq)
 
 하는 일 (사업 하나마다)
 1. 그 사업과, 같은 문서를 가진 사업, 같은 기관의 사업(기본)을 비교 대상에서 뺀다 (정답이 새어 들지 않게)
@@ -14,7 +15,13 @@
    - 목록: 화면에 보여 준 것 전체 → 재현율 (사용자가 다 골라도 닿을 수 있는 한계)
    - 비교 사업: 비교 사업 두 곳 이상에 있는 요구사항 전체 → 재현율. 여기에도 없으면 그 기관에만 있는 요구사항
 결과: 화면 요약 + 05_산출물/검증/ 아래 CSV 세 개 (사업별, 놓친 요구사항, 정답에 드문 체크 요구사항)
-초안(Draft)은 만들지 않는다. 세부내용 글이 좋은지는 보지 않는다 (요구사항을 고르는 것만 검증).
+초안(Draft)은 만들지 않는다.
+
+--detail: 정답 요구사항 중 마법사 목록과 사전(분야 전체, 정답 사업·같은 기관은 빼고 그때그때 만듦) 둘 다에 있는 것마다,
+정답 세부 항목(stdreq.split_items)과 아래 둘을 항목 단위로 맞춰 봄 (명칭 묶기와 같은 유사도 gaps.SAME 이상이면 같은 항목)
+  - 지금: 마법사가 넣는 것 = 비슷한 요구사항 한 건의 세부내용 (drafting.detail_blocks 앞 AUTO_ITEMS 묶음)
+  - 사전 공통 / 사전 공통+선택: stdreq.build_entry
+항목 정밀도(넣은 항목 중 정답에 있는 것), 항목 재현율(정답 항목 중 넣은 것), 넣은 항목 수, 다른 기관 이름이 든 항목, 표 찌꺼기('│')
 """
 import csv
 import random
@@ -25,7 +32,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db.models import Q
 
-from pipeline import gaps, wizard
+from pipeline import drafting, gaps, stdreq, style, wizard
 from pipeline.classify.rules import DRAFT_FIELDS
 from pipeline.models import Document, Project, Requirement
 
@@ -45,7 +52,7 @@ def truth_of(project) -> list[dict]:
         key = gaps.normalize(r.name)
         if len(key) < 2 or key in seen or wizard.is_vague(key):
             continue
-        seen[key] = {"key": key, "name": r.name.strip()[:200], "category": gaps.category_of(r)}
+        seen[key] = {"key": key, "name": r.name.strip()[:200], "category": gaps.category_of(r), "detail": r.detail}
     return list(seen.values())
 
 
@@ -135,8 +142,49 @@ def evaluate(project, truth, keep_same_org=False) -> dict:
                 t["why"] = "cap"
     checked = [{"key": r["key"], "name": r["name"], "category": r["category"], "share": r["share"],
                 "in_truth": matches(r["key"], tkeys)} for r in sets["checked"]]
-    return {"project": project, "field": field, "scope": res["scope"], "pool_n": res["pool_n"],
+    return {"project": project, "field": field, "scope": res["scope"], "pool_n": res["pool_n"], "ex": ex, "shown": shown,
             "excluded": len(ex), "truth": truth, "checked": checked, "n_shown": len(shown), "n_pool": len(res["items"])}
+
+
+DETAIL_WAYS = ("지금(한 건)", "사전 공통", "사전 공통+선택")
+
+
+def _item_keys(text: str) -> list[str]:
+    return [k for k in dict.fromkeys(gaps.normalize(t) for t, _ in stdreq.split_items(text)) if len(k) >= 4]
+
+
+def _best(key, rows):
+    best = max(rows, key=lambda r: gaps.similarity(key, r["key"]), default=None)
+    return best if best and gaps.similarity(key, best["key"]) >= THRESHOLD else None
+
+
+def evaluate_detail(r: dict, org_re, org_names=()) -> list[dict]:
+    """세부내용 비교 (--detail). r = evaluate 결과. 정답 요구사항마다 방법별 {n, hit, covered, truth_n, org, table}"""
+    lib = gaps.common([r["field"]], "", min_biz=gaps.MIN_POOL, exclude=r["ex"])["items"]
+    details = dict(Requirement.objects.filter(pk__in=[x["rid"] for x in r["shown"] if x.get("rid")])
+                   .values_list("pk", "detail"))
+    out = []
+    for t in r["truth"]:
+        tkeys = _item_keys(t["detail"])
+        cand, entry_row = _best(t["key"], r["shown"]), _best(t["key"], lib)
+        if len(tkeys) < 2 or not cand or not entry_row or not details.get(cand.get("rid")):
+            continue
+        entry = stdreq.build_entry(entry_row["members"], org_names, exclude_projects=r["ex"])
+        if not entry or not any(x["common"] for x in entry["items"]):
+            continue
+        single = "\n".join(drafting.detail_blocks(details[cand["rid"]], style.DEFAULT)[:drafting.AUTO_ITEMS])
+        texts = {DETAIL_WAYS[0]: single, DETAIL_WAYS[1]: stdreq.render(entry),
+                 DETAIL_WAYS[2]: stdreq.render(entry, optional=True)}
+        row = {"category": t["category"]}
+        for way, text in texts.items():
+            gkeys = _item_keys(text)
+            row[way] = {"n": len(gkeys),
+                        "hit": sum(any(gaps.similarity(g, k) >= gaps.SAME for k in tkeys) for g in gkeys),
+                        "covered": sum(any(gaps.similarity(k, g) >= gaps.SAME for g in gkeys) for k in tkeys),
+                        "truth_n": len(tkeys), "org": sum(bool(org_re and org_re.search(x)) for x in text.splitlines()),
+                        "table": text.count("│")}
+        out.append(row)
+    return out
 
 
 def ratio(a, b):
@@ -157,6 +205,7 @@ class Command(BaseCommand):
         parser.add_argument("--threshold", type=float, default=gaps.HAVE,
                             help=f"같은 요구사항으로 볼 명칭 유사도 (기본 {gaps.HAVE}. 0.5~0.6 은 절반쯤 다른 요구사항이 섞임 → 0.6 과 같이 보기)")
         parser.add_argument("--no-csv", action="store_true")
+        parser.add_argument("--detail", action="store_true", help="세부내용도 비교 (지금 방식 vs 표준 요구사항 사전)")
 
     def handle(self, *args, **o):
         global THRESHOLD
@@ -176,6 +225,8 @@ class Command(BaseCommand):
             self.stdout.write(f"  [{i}/{len(picked)}] {p.name[:40]} ({r['field']}·{p.biz_type}, 비교 {r['pool_n']}곳 "
                               f"{r['scope']}) 정답 {len(truth)}개 중 체크로 {hit}개  {time.monotonic() - t0:.0f}초")
         self.summary(results, o["top"])
+        if o["detail"]:
+            self.detail_summary(results)
         if not o["no_csv"]:
             self.write_csv(results, o["top"])
 
@@ -215,6 +266,33 @@ class Command(BaseCommand):
         w(f"정답에 드문 체크 요구사항 (체크했는데 실제 사업에 없던 횟수 순 위 {top}개):")
         for n, of, name, cat in self.noise(results)[:top]:
             w(f"  {n:3}/{of:<3} {cat}  {name}")
+
+    def detail_summary(self, results):
+        names = drafting._org_names()
+        org_re = stdreq._org_pattern(names)
+        rows, t0 = [], time.monotonic()
+        for r in results:
+            rows += evaluate_detail(r, org_re, names)
+        w = self.stdout.write
+        w("")
+        w(f"== 세부내용 비교: 정답 요구사항 {len(rows)}개 (마법사 목록과 사전에 다 있고 정답 세부 항목이 2개 이상) "
+          f"{time.monotonic() - t0:.0f}초 ==")
+        if not rows:
+            return
+        w(f"{'방법':<14} {'항목 정밀도':>8} {'항목 재현율':>8} {'넣은 항목 평균':>10} {'기관 이름 든 줄':>12} {'표 찌꺼기':>8}")
+        for way in DETAIL_WAYS:
+            xs = [x[way] for x in rows]
+            prec = ratio(sum(x["hit"] for x in xs), sum(x["n"] for x in xs))
+            rec = ratio(sum(x["covered"] for x in xs), sum(x["truth_n"] for x in xs))
+            w(f"{way:<14} {prec:8.0%} {rec:8.0%} {sum(x['n'] for x in xs) / len(xs):10.1f} "
+              f"{sum(x['org'] for x in xs):12} {sum(x['table'] > 0 for x in xs):8}")
+        for label, keep in (("기능(SFR)", lambda c: c == "SFR"), ("비기능", lambda c: c != "SFR")):
+            sub = [x for x in rows if keep(x["category"])]
+            if sub:
+                w(f"  {label} {len(sub)}개: " + ", ".join(
+                    f"{way} 정밀도 {ratio(sum(x[way]['hit'] for x in sub), sum(x[way]['n'] for x in sub)):.0%}"
+                    f"·재현율 {ratio(sum(x[way]['covered'] for x in sub), sum(x[way]['truth_n'] for x in sub)):.0%}"
+                    for way in DETAIL_WAYS))
 
     @staticmethod
     def missed(results):

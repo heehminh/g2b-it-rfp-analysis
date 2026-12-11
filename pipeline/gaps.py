@@ -113,7 +113,7 @@ def cluster_rows(rows) -> list[dict]:
                 break
         if hit is None:
             hit = len(clusters)
-            clusters.append({"rep": norm, "names": {}, "projects": set(), "cats": {}, "ex": {}, "rids": {}})
+            clusters.append({"rep": norm, "names": {}, "projects": set(), "cats": {}, "ex": {}, "rids": {}, "members": []})
             sizes.append((la, n))
             for g in grams:
                 index.setdefault(g, []).append(hit)
@@ -127,6 +127,8 @@ def cluster_rows(rows) -> list[dict]:
             c["ex"][r["project_id"]] = r["detail"].strip()[:300]
         if r["detail"] and "id" in r:   # 이름별로 세부내용이 있는 요구사항 하나 (마법사가 세부내용을 가져올 때 씀)
             c["rids"].setdefault(name, r["id"])
+        if r.get("id"):   # 묶음의 요구사항 전부 (표준 요구사항 사전 stdreq 이 세부 항목을 모을 때 씀)
+            c["members"].append(r["id"])
     return clusters
 
 
@@ -148,7 +150,7 @@ def _clusters(pks) -> list[dict]:
     # 다른 프로세스(import_rfps 등)에서 다시 파싱하면 이 서버의 버전 번호는 안 바뀌므로 명칭 길이 합도 같이 봄
     agg = qs.aggregate(n=Count("id"), top=Max("id"), chars=Sum(Length("name")))
     sig = f"{sorted(pks)}|{agg['n']}|{agg['top']}|{agg['chars']}|{cache.get(_VERSION_KEY, 0)}"
-    key = "gaps:clusters:v2:" + hashlib.sha1(sig.encode()).hexdigest()
+    key = "gaps:clusters:v3:" + hashlib.sha1(sig.encode()).hexdigest()
     got = cache.get(key)
     if got is None:
         got = cluster_rows(qs.values("id", "project_id", "name", "category", "req_id", "detail").iterator(chunk_size=5000))
@@ -178,6 +180,7 @@ def common(fields: list[str], biz_type: str = "", have=(), dismissed=(), min_biz
             # 세부내용을 가져올 요구사항: 화면에 보이는 이름과 같은 것, 없으면 아무거나
             "rid": c["rids"].get(shown) or next(iter(c["rids"].values()), None),
             "pids": c["projects"],   # 이 요구사항이 있는 비교 사업 pk 전부 (마법사: 이름이 비슷한 사업에 있는지)
+            "members": c["members"],   # 묶음의 요구사항 pk 전부 (stdreq)
         })
     items.sort(key=lambda i: (-i["n_projects"], i["name"]))
     return {"fields": fields, "biz_type": biz_type, "scope": scope, "pool_n": len(projects),

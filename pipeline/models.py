@@ -386,3 +386,40 @@ class HotTerm(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class StdRequirement(models.Model):
+    """표준 요구사항 사전 (stdreq): 분야마다, 여러 제안요청서에 나오는 같은 요구사항의 세부내용을 모아 많은 기관에 공통인 항목만 남김.
+    manage.py build_std_reqs 로 만들고, 사람이 검토하면 status=reviewed (다시 만들어도 검토한 글은 바꾸지 않음)"""
+
+    class Status(models.TextChoices):
+        AUTO = "auto", "자동 생성"
+        REVIEWED = "reviewed", "검토 완료"
+        HIDDEN = "hidden", "쓰지 않음"
+
+    field = models.CharField("분야", max_length=50, help_text="ERP·경영지원·업무포털")
+    key = models.CharField("묶음 키", max_length=300, help_text="gaps 명칭 묶음의 대표 (정규화한 명칭)")
+    category = models.CharField("분류", max_length=3, choices=ReqCategory.choices, default=ReqCategory.SFR)
+    name = models.CharField("요구사항 명칭", max_length=200)
+    definition = models.CharField("정의", max_length=500, blank=True)
+    items = models.JSONField("세부 항목", default=list, blank=True,
+                             help_text="[{text, n(기관 수), share, common(공통/선택), level(0 항목, 1 하위), pos}]")
+    outputs = models.JSONField("산출물", default=list, blank=True)
+    n_projects = models.PositiveIntegerField("나오는 사업 수", default=0)
+    n_orgs = models.PositiveIntegerField("나오는 기관 수", default=0)
+    n_with_detail = models.PositiveIntegerField("세부내용이 있는 기관 수", default=0)
+    pool_n = models.PositiveIntegerField("분야 사업 수", default=0)
+    status = models.CharField("상태", max_length=10, choices=Status.choices, default=Status.AUTO)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="검토한 사람", null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name="+")
+    reviewed_at = models.DateTimeField("검토 시각", null=True, blank=True)
+    built = models.DateTimeField("만든 시각", auto_now=True)
+
+    class Meta:
+        verbose_name = "표준 요구사항"
+        verbose_name_plural = "표준 요구사항 사전"
+        constraints = [models.UniqueConstraint(fields=["field", "key"], name="uniq_stdreq_field_key")]
+        ordering = ["field", "-n_orgs", "name"]
+
+    def __str__(self):
+        return f"[{self.field}] {self.name}"
