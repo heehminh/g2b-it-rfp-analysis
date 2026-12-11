@@ -31,16 +31,20 @@ from pipeline.models import Document, Project, Requirement
 
 LEVELS = ("checked", "shown", "pool")
 LEVEL_NAME = {"checked": "체크", "shown": "목록", "pool": "비교 사업"}
+VAGUE = {gaps.normalize(n) for n in wizard.VAGUE_NAMES}
+# 비교 사업에는 있는데 목록에 안 나온 까닭 (고칠 곳이 다름)
+WHY = {"category": "분류: 사업유형 기본 분류에 없는 분류 (DEFAULT_CATS)",
+       "floor": "하한: 비교 사업 수가 floor 미만 (MIN_SHARE)",
+       "cap": "상한: 분류별 목록 개수에서 잘림 (CAP·CAP_OTHER)",
+       "vague": "이름: 뜻 없는 이름으로 뺌 (VAGUE_NAMES)"}
 
 
 def truth_of(project) -> list[dict]:
     """정답: 사업의 요구사항 명칭 (정규화해서 같은 것은 하나, 뜻 없는 이름·빈 이름은 뺌)"""
     seen = {}
     for r in Requirement.objects.filter(project=project).exclude(name="").order_by("seq", "pk"):
-        if r.name.strip() in wizard.VAGUE_NAMES:
-            continue
         key = gaps.normalize(r.name)
-        if len(key) < 2 or key in seen:
+        if len(key) < 2 or key in seen or key in VAGUE:
             continue
         seen[key] = {"key": key, "name": r.name.strip()[:200], "category": gaps.category_of(r)}
     return list(seen.values())
@@ -99,8 +103,11 @@ def excluded(project, keep_same_org=False) -> set:
     return out
 
 
+THRESHOLD = gaps.HAVE   # 명칭 유사도가 이 이상이면 같은 요구사항 (--threshold)
+
+
 def matches(key: str, keys) -> bool:
-    return any(gaps.similarity(key, k) >= gaps.HAVE for k in keys)
+    return any(gaps.similarity(key, k) >= THRESHOLD for k in keys)
 
 
 def evaluate(project, truth, keep_same_org=False) -> dict:
@@ -112,8 +119,20 @@ def evaluate(project, truth, keep_same_org=False) -> dict:
     sets = {"checked": [r for r in shown if r["checked"]], "shown": shown, "pool": res["items"]}
     keys = {lv: [r["key"] for r in rows] for lv, rows in sets.items()}
     tkeys = [t["key"] for t in truth]
+    wanted = {"SFR", *cats}
     for t in truth:
         t["hit"] = {lv: matches(t["key"], keys[lv]) for lv in LEVELS}
+        t["why"] = ""
+        if t["hit"]["pool"] and not t["hit"]["shown"]:
+            near = [r for r in res["items"] if gaps.similarity(t["key"], r["key"]) >= THRESHOLD]
+            if all(r["category"] not in wanted for r in near):
+                t["why"] = "category"
+            elif all(r["key"] in wizard.VAGUE_NAMES for r in near if r["category"] in wanted):
+                t["why"] = "vague"
+            elif all(r["n_projects"] < res["floor"] for r in near if r["category"] in wanted):
+                t["why"] = "floor"
+            else:
+                t["why"] = "cap"
     checked = [{"key": r["key"], "name": r["name"], "category": r["category"], "share": r["share"],
                 "in_truth": matches(r["key"], tkeys)} for r in sets["checked"]]
     return {"project": project, "field": field, "scope": res["scope"], "pool_n": res["pool_n"],
@@ -135,16 +154,20 @@ class Command(BaseCommand):
         parser.add_argument("--min-reqs", type=int, default=10, help="정답 요구사항이 이보다 적은 사업은 뺌 (기본 10)")
         parser.add_argument("--keep-same-org", action="store_true", help="같은 기관의 다른 사업도 비교 대상에 남김")
         parser.add_argument("--top", type=int, default=20, help="놓친·군더더기 목록 개수 (기본 20)")
+        parser.add_argument("--threshold", type=float, default=gaps.HAVE,
+                            help=f"같은 요구사항으로 볼 명칭 유사도 (기본 {gaps.HAVE}. 0.5~0.6 은 절반쯤 다른 요구사항이 섞임 → 0.6 과 같이 보기)")
         parser.add_argument("--no-csv", action="store_true")
 
     def handle(self, *args, **o):
+        global THRESHOLD
+        THRESHOLD = o["threshold"]
         pool = eligible(o["field"], o["biz_type"])
         picked = sample(pool, o["n"], o["seed"], o["min_reqs"])
         if not picked:
             self.stdout.write("검증할 사업이 없습니다 (분야·사업유형·요구사항 수 조건을 확인하세요).")
             return
         self.stdout.write(f"대상 사업 {len(pool)}개 중 {len(picked)}개 검증 (시드 {o['seed']}"
-                          f"{', 같은 기관 사업 포함' if o['keep_same_org'] else ', 같은 기관 사업 제외'})")
+                          f"{', 같은 기관 사업 포함' if o['keep_same_org'] else ', 같은 기관 사업 제외'}, 유사도 {THRESHOLD})")
         results, t0 = [], time.monotonic()
         for i, (p, truth) in enumerate(picked, 1):
             r = evaluate(p, truth, o["keep_same_org"])
@@ -178,12 +201,16 @@ class Command(BaseCommand):
         for cat, ts in sorted(by.items(), key=lambda kv: -len(kv[1])):
             row = "  ".join(f"{ratio(sum(t['hit'][lv] for t in ts), len(ts)):5.0%}" for lv in LEVELS)
             w(f"  {cat}  {len(ts):5}  {row}")
+        why = Counter(t["why"] for t in truth if t["why"])
+        w(f"비교 사업에는 있는데 목록에 안 나온 {sum(why.values())}개의 까닭:")
+        for k, n in why.most_common():
+            w(f"  {n:5}개  {WHY[k]}")
         scopes = Counter(r["scope"] for r in results)
         w("비교 범위: " + ", ".join(f"{k} {v}개" for k, v in scopes.items()) + " (field_biz = 같은 분야·같은 사업유형)")
         w("")
         w(f"자주 놓친 요구사항 (목록에도 없던 것, 놓친 사업 수 순 위 {top}개):")
-        for n, name, cat, _ in self.missed(results)[:top]:
-            w(f"  {n:3}곳  {cat}  {name}")
+        for n, name, cat, _, why in self.missed(results)[:top]:
+            w(f"  {n:3}곳  {cat}  {name}  {('(' + WHY[why].split(':')[0] + ')') if why else '(기관 고유)'}")
         w("")
         w(f"정답에 드문 체크 요구사항 (체크했는데 실제 사업에 없던 횟수 순 위 {top}개):")
         for n, of, name, cat in self.noise(results)[:top]:
@@ -193,15 +220,17 @@ class Command(BaseCommand):
     def missed(results):
         """목록에도 없던 정답 요구사항을 사업 사이에서 명칭으로 묶어 많은 순 [(사업 수, 이름, 분류, 비교 사업에는 있었나)]"""
         rows = [{"id": None, "project_id": r["project"].pk, "name": t["name"], "category": "", "req_id": t["category"],
-                 "detail": "", "in_pool": t["hit"]["pool"]}
+                 "detail": "", "in_pool": t["hit"]["pool"], "why": t["why"]}
                 for r in results for t in r["truth"] if not t["hit"]["shown"]]
         pool_hit = {(row["project_id"], row["name"]): row["in_pool"] for row in rows}
+        whys = {(row["project_id"], row["name"]): row["why"] for row in rows}
         out = []
         for c in gaps.cluster_rows(rows):
             name = max(c["names"].items(), key=lambda kv: kv[1])[0]
             cat = max(c["cats"].items(), key=lambda kv: kv[1])[0]
             in_pool = any(pool_hit.get((pk, n)) for pk in c["projects"] for n in c["names"])
-            out.append((len(c["projects"]), name, cat, in_pool))
+            why = Counter(whys.get((pk, n)) for pk in c["projects"] for n in c["names"]) - Counter({"": 99, None: 99})
+            out.append((len(c["projects"]), name, cat, in_pool, why.most_common(1)[0][0] if why else ""))
         return sorted(out, key=lambda x: (-x[0], x[1]))
 
     @staticmethod
@@ -238,9 +267,9 @@ class Command(BaseCommand):
         f2 = out / "마법사검증_놓친요구사항.csv"
         with open(f2, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
-            w.writerow(["놓친 사업 수", "요구사항", "분류", "비교 사업 두 곳 이상에는 있었나"])
-            for n, name, cat, in_pool in self.missed(results):
-                w.writerow([n, name, cat, "예" if in_pool else "아니오"])
+            w.writerow(["놓친 사업 수", "요구사항", "분류", "비교 사업 두 곳 이상에는 있었나", "목록에 안 나온 까닭"])
+            for n, name, cat, in_pool, why in self.missed(results):
+                w.writerow([n, name, cat, "예" if in_pool else "아니오", WHY.get(why, "").split(":")[0]])
         f3 = out / "마법사검증_드문체크.csv"
         with open(f3, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
