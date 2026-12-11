@@ -13,7 +13,7 @@
   <form method="post" action="{% url 'pipeline:report_generate' %}" class="inline">{% csrf_token %}
     <label for="rp-new">만들 월</label>
     <input id="rp-new" name="month" value="{% if report %}{{ report.month }}{% else %}{{ default_month }}{% endif %}" pattern="\d{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM" size="8" required>
-    <button type="submit">리포트 생성</button>
+    <button type="submit" data-busy="리포트를 만드는 중입니다|그 달의 공고·요구사항을 모아 계산합니다. 1분쯤 걸릴 수 있습니다.">리포트 생성</button>
   </form>
   {% if report %}<button type="button" class="light" onclick="window.print()">인쇄 · PDF 저장</button>{% endif %}
 </div>

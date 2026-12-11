@@ -464,9 +464,12 @@ td a { text-decoration:none; } td a:hover { text-decoration:underline; }
 .name-form { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .name-form input[type=text] { flex:1 1 220px; min-width:0; }
 
-/* 파일 올리는 중 (upload-busy.js) */
+/* …하는 중 표시 (busy.js) */
 .busy-note { margin:.75rem 0; padding:.6rem .8rem; border:1px solid var(--accent); border-radius:4px; background:var(--accent-soft); }
 .busy-note .spin { display:inline-block; width:1em; height:1em; vertical-align:-.15em; border:2px solid var(--accent);
   border-right-color:transparent; border-radius:50%; animation:busy-spin .8s linear infinite; }
+.busy-note.busy-ok { border-color:var(--ok); background:var(--ok-soft); }
+.busy-note.busy-bad { border-color:var(--danger); background:var(--danger-soft); color:var(--danger); }
+a.btn.is-busy { opacity:.6; cursor:progress; }
 @keyframes busy-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .busy-note .spin { animation:none; border-right-color:var(--accent); } }

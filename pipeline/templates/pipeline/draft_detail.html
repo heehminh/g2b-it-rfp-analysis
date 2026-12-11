@@ -9,12 +9,12 @@
 <p class="btn-row">
   {% if can_edit %}<a class="btn" href="{% url 'pipeline:item_new' draft.pk %}">요구사항 추가</a>{% endif %}
   <button type="button" class="light" id="copy">요구사항 표 복사 (한글에 붙여넣기)</button>
-  <a class="btn light" href="{% url 'pipeline:draft_gaps' draft.pk %}">빠진 요구사항 점검</a>
-  <a class="btn light" href="{% url 'pipeline:draft_export_rfp' draft.pk %}">제안요청서 Word (전체)</a>
-  <a class="btn light" href="{% url 'pipeline:draft_export_rfp_pdf' draft.pk %}" title="Word 와 같은 내용을 PDF 로. 만드는 데 수십 초 걸릴 수 있습니다">제안요청서 PDF (전체)</a>
-  <a class="btn light" href="{% url 'pipeline:draft_export_docx' draft.pk %}">요구사항 정의서 Word</a>
-  <a class="btn light" href="{% url 'pipeline:draft_export_pdf' draft.pk %}">요구사항 정의서 PDF</a>
-  <a class="btn light" href="{% url 'pipeline:draft_export' draft.pk %}">Excel 내려받기</a>
+  <a class="btn light" href="{% url 'pipeline:draft_gaps' draft.pk %}" data-busy="빠진 요구사항을 찾는 중입니다|비슷한 사업의 요구사항과 비교합니다. 10초쯤 걸릴 수 있습니다.">빠진 요구사항 점검</a>
+  <a class="btn light" href="{% url 'pipeline:draft_export_rfp' draft.pk %}" data-download="제안요청서 Word 를 만드는 중입니다">제안요청서 Word (전체)</a>
+  <a class="btn light" href="{% url 'pipeline:draft_export_rfp_pdf' draft.pk %}" data-download="제안요청서 PDF 를 만드는 중입니다" title="Word 와 같은 내용을 PDF 로. 만드는 데 수십 초 걸릴 수 있습니다">제안요청서 PDF (전체)</a>
+  <a class="btn light" href="{% url 'pipeline:draft_export_docx' draft.pk %}" data-download="요구사항 정의서 Word 를 만드는 중입니다">요구사항 정의서 Word</a>
+  <a class="btn light" href="{% url 'pipeline:draft_export_pdf' draft.pk %}" data-download="요구사항 정의서 PDF 를 만드는 중입니다">요구사항 정의서 PDF</a>
+  <a class="btn light" href="{% url 'pipeline:draft_export' draft.pk %}" data-download="Excel 파일을 만드는 중입니다">Excel 내려받기</a>
   <span id="copied" class="muted" role="status" aria-live="polite"></span>
 </p>
 <p class="muted">복사한 표는 한글(HWP)에 바로 붙여넣을 수 있습니다. Word·PDF·Excel 파일은 '다운로드' 폴더에 저장되므로 보안 프로그램이 삭제하기 전에 옮겨 두세요.</p>
