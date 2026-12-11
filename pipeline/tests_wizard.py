@@ -1749,3 +1749,62 @@ class LayoutLaterTests(TestCase):
         self.d.refresh_from_db()
         self.assertEqual(self.d.layout, "표 모양")
         self.assertFalse(store.layout_pending(self.d))
+
+
+class ConfirmHighlightTests(StaffMixin, TestCase):
+    """자동으로 채운 세부내용은 사람이 '확인함'을 누를 때까지 화면·Word·엑셀에 노란색"""
+    def setUp(self):
+        super().setUp()
+        self.d = Draft.objects.create(owner=self.user, title="확인 사업", system="ERP", biz_type="고도화")
+        from .models import DraftItem
+        self.auto = DraftItem.objects.create(draft=self.d, category="SFR", seq=1, name="근태관리",
+                                             detail="○ 출퇴근 관리 기능", assist="std")
+        self.mine = DraftItem.objects.create(draft=self.d, category="SFR", seq=2, name="직접 쓴 것",
+                                             detail="○ 내가 쓴 기능", assist="manual")
+
+    def word_fills(self, url):
+        from docx import Document as Docx
+        doc = Docx(io.BytesIO(self.client.get(url).content))
+        out = {}
+        for t in doc.tables:
+            for row in t.rows:
+                for c in row.cells:
+                    shd = c._tc.tcPr.find(qn("w:shd")) if c._tc.tcPr is not None else None
+                    if shd is not None and shd.get(qn("w:fill")) == "FFF1A8":
+                        out[c.text] = all(r.font.highlight_color is not None for p in c.paragraphs for r in p.runs)
+        return out, "\n".join(p.text for p in doc.paragraphs)
+
+    def test_unconfirmed_highlighted_until_confirmed(self):
+        from openpyxl import load_workbook
+        self.assertTrue(self.auto.needs_check)
+        self.assertFalse(self.mine.needs_check)
+        r = self.client.get(f"/drafts/{self.d.pk}/")
+        self.assertContains(r, "아직 확인하지 않은 세부내용이 1개")
+        self.assertContains(r, 'class="pre unchecked"', count=1)
+        fills, paras = self.word_fills(f"/drafts/{self.d.pk}/export.docx")
+        self.assertEqual(fills, {"○ 출퇴근 관리 기능": True})     # 칸 색 + 형광펜, 직접 쓴 것은 안 칠함
+        self.assertIn("노란색 세부내용은", paras)
+        self.assertEqual(list(self.word_fills(f"/drafts/{self.d.pk}/rfp.docx")[0]), ["○ 출퇴근 관리 기능"])
+        ws = load_workbook(io.BytesIO(self.client.get(f"/drafts/{self.d.pk}/export.xlsx").content)).active
+        self.assertEqual([ws.cell(r, 5).fill.fgColor.rgb[-6:] if ws.cell(r, 5).fill.fill_type else None for r in (2, 3)],
+                         ["FFF1A8", None])
+        # 확인함 → 표시 없어짐, 확인 취소 → 다시
+        self.client.post(f"/drafts/{self.d.pk}/items/{self.auto.pk}/confirm/")
+        self.auto.refresh_from_db()
+        self.assertTrue(self.auto.confirmed)
+        self.assertEqual(self.word_fills(f"/drafts/{self.d.pk}/export.docx")[0], {})
+        self.assertNotContains(self.client.get(f"/drafts/{self.d.pk}/"), "아직 확인하지 않은")
+        self.client.post(f"/drafts/{self.d.pk}/items/{self.auto.pk}/confirm/", {"undo": "1"})
+        self.auto.refresh_from_db()
+        self.assertFalse(self.auto.confirmed)
+
+    def test_item_form_checkbox_and_viewer_cannot_confirm(self):
+        url = f"/drafts/{self.d.pk}/items/{self.auto.pk}/"
+        data = {"category": "SFR", "name": "근태관리", "detail": "○ 출퇴근 관리 기능", "assist": "std",
+                "base_rev": self.auto.rev, "confirmed": "on"}
+        self.client.post(url, data)
+        self.auto.refresh_from_db()
+        self.assertTrue(self.auto.confirmed)
+        other = __import__("django.contrib.auth.models", fromlist=["User"]).User.objects.create_user("v1", password="pw-test-only")
+        self.client.force_login(other)
+        self.assertEqual(self.client.post(f"/drafts/{self.d.pk}/items/{self.auto.pk}/confirm/", {"undo": "1"}).status_code, 404)

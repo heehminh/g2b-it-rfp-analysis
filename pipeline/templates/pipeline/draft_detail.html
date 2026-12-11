@@ -23,6 +23,7 @@
   <span class="muted">· 양식: {% if draft.template %}<a href="{% url 'pipeline:document_text' draft.template.pk %}">{{ draft.template.notice.title|truncatechars:50 }}</a>{% else %}표준 양식({% if draft.biz_type == "ISP·컨설팅" %}컨설팅{% else %}구축{% endif %}){% endif %}</span></summary>
   <ol class="wiz-outline">{% for s in sections %}<li>{{ s.title }} <span class="tag{% if s.kind == 'keep' or s.kind == 'common' %} keep{% elif s.kind == 'guide' %} guide{% endif %}">{{ kind_labels|get_item:s.kind }}</span></li>{% endfor %}</ol>
   {% if empty_parts %}<p class="warn">사업 개요에서 비어 있는 절: {{ empty_parts|join:", " }} — Word 에 '[작성 필요]'로 표시됩니다.{% if can_edit %} <a href="{% url 'pipeline:draft_edit' draft.pk %}">초안 정보 수정</a>에서 채우세요.{% endif %}</p>{% endif %}
+  {% if n_check %}<p class="warn">자동으로 채운 뒤 아직 확인하지 않은 세부내용이 {{ n_check }}개 있습니다(노란 칸). 내려받은 Word·PDF·엑셀에도 노란색으로 표시됩니다 — 읽어 보고 '확인함'을 누르세요.</p>{% endif %}
   {% if n_spots %}<p class="warn">원문 유지 장에 바꿀 옛 이름이 {{ n_spots }}곳 남아 있습니다: {% for n, c in spot_counts %}{{ n }} {{ c }}곳{% if not forloop.last %}, {% endif %}{% endfor %}.{% if can_edit %} <a class="btn small" href="{% url 'pipeline:draft_names' draft.pk %}">한 곳씩 보며 바꾸기</a>{% endif %}</p>{% endif %}
   {% if foreign_orgs %}<p class="warn">원문 유지 장에 다른 기관 이름이 남아 있습니다: {% for n, c in foreign_orgs %}{{ n }} {{ c }}곳{% if not forloop.last %}, {% endif %}{% endfor %}. 초안 정보에 발주기관을 넣으면 한 곳씩 보며 바꿀 수 있습니다.</p>{% endif %}
   {% if not draft.template %}<p class="muted">'공통 양식' 장은 보안·입찰 안내·평가·서식의 공통 문구입니다. 발주기관·사업명·사업기간·담당자는 기본정보로 채우고, '[확인 필요]' 줄(예산 규모·업종에 따라 달라지는 참가 자격 등)은 사업에 맞게 고쳐야 합니다.</p>{% endif %}
@@ -36,16 +37,19 @@
 
 <div id="rfp-tables">
 {% for it in items %}
-<table class="rfp-table rfp-block">
+<table class="rfp-table rfp-block" id="item-{{ it.pk }}">
   <tr><th scope="row" class="label">요구사항 분류</th><td colspan="2">{{ it.get_category_display }}</td></tr>
   <tr><th scope="row" class="label">요구사항 고유번호</th><td colspan="2">{{ it.display_id }}</td></tr>
   <tr><th scope="row" class="label">{{ profile.name_label }}</th><td colspan="2">{{ it.name }}</td></tr>
   <tr><th scope="row" class="label" rowspan="2">요구사항 상세설명</th><th scope="row" class="label">정의</th><td>{{ it.definition }}</td></tr>
-  <tr><th scope="row" class="label">세부 내용</th><td class="pre">{{ it.final }}</td></tr>
+  <tr><th scope="row" class="label">세부 내용</th><td class="pre{% if it.needs_check %} unchecked{% endif %}">{% if it.needs_check %}<span class="sr-only">(확인 전) </span>{% endif %}{{ it.final }}</td></tr>
   <tr><th scope="row" class="label">산출정보</th><td colspan="2">{{ it.output }}</td></tr>
 </table>
 {% if it.assist == "ai" %}<p class="warn noprint">{{ it.display_id }}: 세부내용에 로컬 AI가 쓴 문장이 들어 있습니다. 공식 제안요청서에 쓰기 전에 사람이 확인하세요.</p>{% endif %}
 {% if can_edit %}<div class="item-actions noprint">
+  {% if it.needs_check %}<span class="tag check-tag">확인 전 · {{ it.get_assist_display }}</span>
+  <form method="post" action="{% url 'pipeline:item_confirm' draft.pk it.pk %}">{% csrf_token %}<button class="small" type="submit" aria-label="{{ it.display_id }} 세부내용 확인함">확인함</button></form>
+  {% elif it.confirmed and it.assist in check_assist %}<form method="post" action="{% url 'pipeline:item_confirm' draft.pk it.pk %}">{% csrf_token %}<input type="hidden" name="undo" value="1"><button class="light small" type="submit" aria-label="{{ it.display_id }} 확인 취소">확인 취소</button></form>{% endif %}
   <a class="btn light small" href="{% url 'pipeline:item_edit' draft.pk it.pk %}" aria-label="{{ it.display_id }} 수정">수정</a>
   <form method="post" action="{% url 'pipeline:item_delete' draft.pk it.pk %}" onsubmit="return confirm('{{ it.display_id }}을(를) 삭제할까요?')">{% csrf_token %}<button class="danger small" type="submit" aria-label="{{ it.display_id }} 삭제">삭제</button></form>
 </div>{% endif %}

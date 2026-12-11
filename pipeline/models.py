@@ -309,6 +309,10 @@ class Assist(models.TextChoices):
     MANUAL = "manual", "직접 작성"
 
 
+# 자동으로 채워 사람이 확인해야 하는 세부내용 출처 (규칙 변환은 사람이 쓴 '하고 싶은 것'을 바꾼 것이라 빼고, 직접 작성도 뺌)
+CHECK_ASSIST = ("std", "similar", "ai")
+
+
 class DraftItem(models.Model):
     draft = models.ForeignKey(Draft, verbose_name="초안", on_delete=models.CASCADE, related_name="items")
     category = models.CharField("분류", max_length=3, choices=ReqCategory.choices, default=ReqCategory.SFR)
@@ -325,6 +329,9 @@ class DraftItem(models.Model):
     suggested_detail = models.TextField("자동 변환 세부내용", blank=True)
     detail = models.TextField("세부내용(최종)", blank=True)
     output = models.CharField("산출정보", max_length=300, blank=True)
+    confirmed = models.BooleanField("세부내용 확인함", default=False,
+                                    help_text="자동으로 채운 세부내용(사전·비슷한 요구사항·AI)을 사람이 읽고 확인함. "
+                                              "확인 전이면 내려받은 Word·PDF·엑셀에 노란색으로 표시")
     assist = models.CharField("세부내용 출처", max_length=10, choices=Assist.choices, blank=True,
                               help_text="저장할 때 기록. 'AI 보조'는 초안 화면에 확인 표시가 붙음")
     # 같이 쓰기: 저장할 때마다 1씩 올라가는 번호(먼저 저장한 사람이 있는지 확인용)와 마지막으로 고친 사람
@@ -333,6 +340,11 @@ class DraftItem(models.Model):
                                     on_delete=models.SET_NULL, related_name="+")
     created = models.DateTimeField(auto_now_add=True)
     updated = models.DateTimeField(auto_now=True)
+
+    @property
+    def needs_check(self) -> bool:
+        """자동으로 채운 세부내용을 아직 사람이 확인하지 않음 (내려받을 때 노란색)"""
+        return bool((self.detail or self.suggested_detail).strip()) and self.assist in CHECK_ASSIST and not self.confirmed
 
     class Meta:
         verbose_name = verbose_name_plural = "초안 요구사항"

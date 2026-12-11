@@ -223,7 +223,7 @@ class DraftItemForm(forms.ModelForm):
     class Meta:
         model = DraftItem
         fields = ["category", "name", "definition", "problem", "users", "actions", "integrations",
-                  "constraints", "detail", "output"]
+                  "constraints", "detail", "confirmed", "output"]
         widgets = {
             "problem": forms.Textarea(attrs={"rows": 2}),
             "actions": forms.Textarea(attrs={"rows": 5, "placeholder": "결재가 올라오면 모바일로 알림이 가게 해 주세요\n첨부파일 미리보기 가능 (20MB 이하)\n승인·반려 처리"}),
@@ -231,7 +231,8 @@ class DraftItemForm(forms.ModelForm):
             "integrations": forms.TextInput(attrs={"placeholder": "그룹웨어 전자결재, SSO"}),
             "detail": forms.Textarea(attrs={"rows": 6}),
         }
-        labels = {"detail": "세부내용 (최종, 비워 두면 자동으로 채움)"}
+        labels = {"detail": "세부내용 (최종, 비워 두면 자동으로 채움)",
+                  "confirmed": "세부내용을 읽고 확인했습니다 (확인 전이면 내려받은 파일에 노란색으로 표시)"}
         help_texts = {"actions": "한 줄에 하나씩. 짧은 구절('OCR 지원')이나 평소 말투('엑셀로 내려받을 수 있게 해 주세요') 모두 됩니다"}
 
     category = forms.ChoiceField(label="분류", choices=ReqCategory.choices)

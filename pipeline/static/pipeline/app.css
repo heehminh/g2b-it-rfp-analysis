@@ -473,3 +473,7 @@ td a { text-decoration:none; } td a:hover { text-decoration:underline; }
 a.btn.is-busy { opacity:.6; cursor:progress; }
 @keyframes busy-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .busy-note .spin { animation:none; border-right-color:var(--accent); } }
+
+/* 자동으로 채운 뒤 사람이 확인하지 않은 세부내용 (내려받은 파일에도 노란색) */
+.unchecked { background:var(--mark); }
+@media print { .unchecked { background:#fff1a8 !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; } }

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from docx import Document
 from docx.enum.table import WD_ALIGN_VERTICAL, WD_ROW_HEIGHT_RULE, WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_COLOR_INDEX
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.oxml.simpletypes import ST_Merge
@@ -116,8 +116,14 @@ def meta_table(doc, meta: dict):
     doc.add_paragraph()
 
 
+CHECK_FILL = "FFF1A8"   # 확인 전 자동 작성 세부내용 (초안 화면 노란 칸과 같은 색)
+CHECK_NOTE = ("[확인 필요] 노란색 세부내용은 표준 요구사항 사전·다른 기관 제안요청서·AI 로 자동으로 채운 뒤 "
+              "아직 사람이 확인하지 않은 내용입니다. 확인하고 초안 화면에서 '확인함'을 누르면 표시가 없어집니다.")
+
+
 def requirement_table(doc, it, display_id: str, name_label: str):
-    """초안 화면의 요구사항 표: 분류 / 고유번호 / 명칭 / 상세설명(정의·세부 내용) / 산출정보"""
+    """초안 화면의 요구사항 표: 분류 / 고유번호 / 명칭 / 상세설명(정의·세부 내용) / 산출정보.
+    확인 전 자동 작성 세부내용(it.needs_check)은 칸을 노란색으로 칠하고 글자에도 형광펜 (PDF 로 바꿔도 남음)"""
     t = doc.add_table(rows=6, cols=3)
     t.style = "Table Grid"
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -138,6 +144,12 @@ def requirement_table(doc, it, display_id: str, name_label: str):
     _write(t.cell(3, 2), it.definition)
     _write(t.cell(4, 1), "세부 내용", label=True)
     _write(t.cell(4, 2), it.detail or it.suggested_detail)
+    if getattr(it, "needs_check", False):
+        cell = t.cell(4, 2)
+        _shade(cell, CHECK_FILL)
+        for p in cell.paragraphs:
+            for r in p.runs:
+                r.font.highlight_color = WD_COLOR_INDEX.YELLOW
     doc.add_paragraph()
 
 
@@ -146,6 +158,8 @@ def requirements_docx(draft, items, profile) -> bytes:
     title = doc.add_paragraph()
     _font(title.add_run(f"요구사항 정의서 — {draft.title}"), size=16, bold=True)
     meta_table(doc, draft.meta or {})
+    if any(getattr(it, "needs_check", False) for it in items):
+        _para(doc, CHECK_NOTE, color=GUIDE_COLOR, italic=True)
     last = None
     for it in items:
         if it.category != last:
@@ -553,6 +567,8 @@ def rfp_docx(draft, items, profile, sections, today) -> tuple[bytes, dict]:
                 _write(c[2], it.name)
             doc.add_paragraph()
             heading(doc, "2. 요구사항 상세", level=2)
+            if any(getattr(it, "needs_check", False) for it in items):
+                _para(doc, CHECK_NOTE, color=GUIDE_COLOR, italic=True)
             for it in items:
                 requirement_table(doc, it, profile.req_id(it.category, it.seq), profile.name_label)
             if not items:

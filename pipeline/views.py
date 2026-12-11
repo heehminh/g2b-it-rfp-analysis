@@ -26,7 +26,7 @@ from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db.models import Count, F, Max, Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
@@ -38,6 +38,7 @@ from .forms import (META_FIELDS, DraftForm, DraftItemForm, ProfileForm, SearchFo
                     WizardCriteriaForm, WizardInfoForm, WizardTemplateForm, WizardTypeForm)
 from .models import (Document, Draft, DraftItem, DraftMember, DraftRole, Notice, Project, ReqCategory,
                      Requirement, Run)
+from .models import CHECK_ASSIST
 
 
 def _terms(q: str) -> list[str]:
@@ -690,6 +691,7 @@ def draft_detail(request, pk):
         it.final = it.detail or it.suggested_detail
         it.warnings = drafting.lint(it, orgs)
         it.display_id = profile.req_id(it.category, it.seq)
+    n_check = sum(it.needs_check for it in items)
     problems = [(it.display_id, it.name, it.problem) for it in items if it.problem]
     _, parts = rfpdoc.overview_parts(draft)
     ours = ((draft.meta or {}).get("org") or "").strip()
@@ -700,7 +702,8 @@ def draft_detail(request, pk):
     # 우리 기관을 안 넣었으면 다른 기관 이름을 바꿀 값이 없어 남은 것만 알림
     foreign = rfpdoc.other_orgs(draft.sections or [], orgs, ours) if draft.sections and not ours else {}
     return render(request, "pipeline/draft_detail.html", {
-        "draft": draft, "items": items, "problems": problems, "profile": profile,
+        "draft": draft, "items": items, "problems": problems, "profile": profile, "n_check": n_check,
+        "check_assist": CHECK_ASSIST,
         "sections": rfpdoc.sections_of(draft), "kind_labels": rfpdoc.KIND_LABELS,
         "empty_parts": [t for t, text, _ in parts if not text],
         "foreign_orgs": sorted(foreign.items(), key=lambda kv: -kv[1])[:8],
@@ -810,6 +813,8 @@ def item_edit(request, pk, item_pk=None):
                 auto_kind = fill["source"]["kind"]
         # 세부내용 출처 (매핑·규칙 변환·AI·직접): AI 보조 비율을 재고, AI 문장이 든 항목에 확인 표시를 붙이기 위해
         it.assist = drafting.detail_source(it.detail, request.POST.get("assist", ""), auto_kind, it.suggested_detail)
+        if auto_kind:   # 저장하면서 서버가 세부내용을 새로 채움 → 사람이 아직 못 본 글
+            it.confirmed = False
         it.last_editor = request.user
         state, cur = _commit_item(draft, it, existing, base_rev)
         if state == "ok":
@@ -900,6 +905,18 @@ def ai_polish(request, pk):
 
 @login_required
 @require_POST
+def item_confirm(request, pk, item_pk):
+    """초안 화면에서 '확인함': 자동으로 채운 세부내용을 사람이 읽었음 (내려받은 파일의 노란 표시가 없어짐).
+    수정 번호를 올려, 그 사이 편집 화면을 열어 둔 사람이 저장하면 충돌로 알 수 있게 함"""
+    draft = _draft(request, pk, collab.EDITOR)[0]
+    it = get_object_or_404(DraftItem, pk=item_pk, draft=draft)
+    DraftItem.objects.filter(pk=it.pk).update(confirmed=request.POST.get("undo") != "1", rev=F("rev") + 1,
+                                              last_editor=request.user)
+    return redirect(reverse("pipeline:draft_detail", args=[draft.pk]) + f"#item-{it.pk}")
+
+
+@login_required
+@require_POST
 def item_delete(request, pk, item_pk):
     draft = _draft(request, pk, collab.EDITOR)[0]
     get_object_or_404(DraftItem, pk=item_pk, draft=draft).delete()
@@ -973,7 +990,9 @@ def draft_share(request, pk):
 @login_required
 def draft_export(request, pk):
     from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    from . import docx_export
 
     draft = _draft(request, pk)[0]
     profile = style.get(draft.style_ref)
@@ -987,6 +1006,8 @@ def draft_export(request, pk):
     for it in draft.ordered_items():
         ws.append([it.get_category_display(), profile.req_id(it.category, it.seq), it.name, it.definition,
                    it.detail or it.suggested_detail, it.output])
+        if it.needs_check:   # 확인 전 자동 작성 세부내용: 노란 칸
+            ws.cell(ws.max_row, 5).fill = PatternFill("solid", fgColor=docx_export.CHECK_FILL)
     for col, w in zip("ABCDEF", (18, 10, 24, 30, 70, 30)):
         ws.column_dimensions[col].width = w
     for row in ws.iter_rows(min_row=2):

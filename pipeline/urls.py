@@ -41,6 +41,7 @@ urlpatterns = [
     path("drafts/<int:pk>/ai-polish/", views.ai_polish, name="ai_polish"),
     path("drafts/<int:pk>/items/<int:item_pk>/", views.item_edit, name="item_edit"),
     path("drafts/<int:pk>/items/<int:item_pk>/delete/", views.item_delete, name="item_delete"),
+    path("drafts/<int:pk>/items/<int:item_pk>/confirm/", views.item_confirm, name="item_confirm"),
     path("drafts/<int:pk>/export.xlsx", views.draft_export, name="draft_export"),
     path("drafts/<int:pk>/export.docx", views.draft_export_docx, name="draft_export_docx"),
     path("drafts/<int:pk>/rfp.docx", views.draft_export_rfp, name="draft_export_rfp"),
