@@ -43,8 +43,33 @@ CAP_OTHER = 20
 SHOW = {"SFR": 40}      # 처음 보이는 개수 (나머지 분류는 SHOW_OTHER). 체크는 이 안에서만
 SHOW_OTHER = 12
 MIN_SHARE = 0.05        # 비교 사업의 이 비율 이상에 나와야 목록에 (사업이 많을 때 두 곳짜리가 넘치지 않게)
-PRESELECT_SHARE = 0.25  # 이 비율 이상이면 처음부터 체크
-PRESELECT_MIN = {"SFR": 10}  # 비율이 낮아도 분류마다 위에서 이만큼은 체크 (나머지 분류는 3)
+# 처음 체크: (비교 사업 중 비율 + 사업명이 가장 비슷한 NEAR_K 곳 중 비율) / 2 가 PRESELECT_SCORE 이상.
+# 사업명에 특징 낱말이 없으면('2027년 ERP 고도화 사업') 비교 사업 비율만 봄. 2026-12-11 eval_wizard 로 정함:
+# 예전(비율 0.25 이상 + 분류마다 위에서 N 개는 무조건) 체크 정밀도 33~40% → 41~50%. 위에서 N 개 무조건 체크는 23~26% 라 뺌
+PRESELECT_SCORE = 0.30
+NEAR_K = 10
+# 사업명 비교에서 빼는 흔한 낱말 (사업 성격이 아니라 어느 사업에나 붙는 말)
+_GENERIC = re.compile(r"20\d\d|\d+차|년도?|사업|용역|구축|고도화|개발|시스템|정보|유지보수|유지관리|운영|통합|및|위탁|긴급|재공고|"
+                      r"기능|개선|도입|차세대|신규|컨설팅|ISP|ISMP|수립|전환|구매|설치|"
+                      r"ERP|erp|그룹웨어|업무포털|포털|경영지원|전사적|자원관리")   # 분야 이름: 같은 분야 사업이면 다 붙음
+
+
+def title_grams(name: str) -> set:
+    """사업명의 특징 글자 두 개씩 (괄호 안·흔한 낱말·숫자 연도를 뺌)"""
+    s = _GENERIC.sub(" ", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", name or ""))
+    s = re.sub(r"[^0-9A-Za-z가-힣]", "", s).lower()
+    return {s[i:i + 2] for i in range(len(s) - 1)}
+
+
+def near_projects(title: str, pool_names: dict) -> list:
+    """비교 사업 중 사업명이 가장 비슷한 NEAR_K 곳의 pk. 사업명에 특징 낱말이 없거나 비슷한 곳이 하나도 없으면 []"""
+    mine = title_grams(title)
+    if len(mine) < 2:
+        return []
+    sims = {pk: len(mine & g) / len(mine | g) for pk, name in pool_names.items() if (g := title_grams(name))}
+    if not any(sims.values()) or len(pool_names) <= NEAR_K:
+        return []
+    return sorted(sims, key=lambda pk: (-sims[pk], pk))[:NEAR_K]
 MAX_KEYWORDS = 5        # '꼭 넣을 기능'으로 새로 만드는 요구사항 수
 MIN_BIZ_POOL = 10       # 같은 분야·같은 사업유형 사업이 이보다 적으면 분야만 같은 사업과 비교 (몇 곳뿐이면 우연이 섞임)
 # 이름만으로는 무엇인지 모르는 요구사항 (세부내용이 사업마다 제각각이라 초안에 그대로 넣기 어려움)
@@ -72,10 +97,12 @@ def signature(*parts) -> str:
     return hashlib.sha1(repr(parts).encode()).hexdigest()[:12]
 
 
-def candidates(system: str, biz_type: str, cats: list[str], keywords: list[str], exclude=()) -> dict:
-    """고른 분류의 요구사항 후보. groups: [(코드, 분류 이름, [후보...])], 후보에는 share·checked·matched 가 붙음.
-    missing: 후보 중 어디에도 없는 '꼭 넣을 기능' (새 요구사항으로 만듦). exclude: 비교에서 뺄 사업 pk (eval_wizard)"""
+def candidates(system: str, biz_type: str, cats: list[str], keywords: list[str], exclude=(), title: str = "") -> dict:
+    """고른 분류의 요구사항 후보. groups: [(코드, 분류 이름, [후보...])], 후보에는 share·near·checked·matched 가 붙음.
+    missing: 후보 중 어디에도 없는 '꼭 넣을 기능' (새 요구사항으로 만듦). exclude: 비교에서 뺄 사업 pk (eval_wizard).
+    title: 새 사업명 — 이름이 비슷한 비교 사업에 있는 요구사항을 처음 체크할 때 더 봄"""
     res = gaps.common([system], biz_type, min_biz=MIN_BIZ_POOL, exclude=exclude)
+    near = near_projects(title, res["pool_names"])
     pool_n = max(res["pool_n"], 1)
     floor = max(gaps.MIN_SUPPORT, math.ceil(pool_n * MIN_SHARE))
     wanted = ["SFR", *[c for c in cats if c != "SFR"]]
@@ -90,19 +117,21 @@ def candidates(system: str, biz_type: str, cats: list[str], keywords: list[str],
         if it["n_projects"] < floor and not hit:
             continue
         matched_kw.update(hit)
-        by_cat[it["category"]].append({**it, "share": it["n_projects"] / pool_n, "matched": hit})
+        share = it["n_projects"] / pool_n
+        n_near = sum(pk in it["pids"] for pk in near)
+        score = (share + n_near / len(near)) / 2 if near else share
+        by_cat[it["category"]].append({**it, "share": share, "near": n_near, "score": score, "matched": hit})
     groups = []
     labels = dict(ReqCategory.choices)
     for c in wanted:
         rows = sorted(by_cat[c], key=lambda r: (not r["matched"], -r["n_projects"], r["name"]))
         rows = rows[:CAP.get(c, CAP_OTHER)]
-        top = PRESELECT_MIN.get(c, 3)
         show = SHOW.get(c, SHOW_OTHER)
         for i, r in enumerate(rows):
             r["more"] = i >= show and not r["matched"]
-            r["checked"] = bool(r["matched"]) or (not r["more"] and (r["share"] >= PRESELECT_SHARE or i < top))
+            r["checked"] = bool(r["matched"]) or (not r["more"] and r["score"] >= PRESELECT_SCORE)
         groups.append((c, labels[c], rows))
-    return {**res, "groups": groups, "floor": floor,
+    return {**res, "groups": groups, "floor": floor, "near_n": len(near),
             "missing": [k for k, _ in kw_norm if k not in matched_kw]}
 
 

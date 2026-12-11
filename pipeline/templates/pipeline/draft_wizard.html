@@ -92,7 +92,9 @@
     {% if res.scope == "field_biz" %}{{ system }} · {{ biz_type }} 사업 <b>{{ res.pool_n|floatformat:"0g" }}개</b>
     {% elif res.scope == "field" %}{{ system }} 사업 <b>{{ res.pool_n|floatformat:"0g" }}개</b> <span class="warn">— '{{ biz_type }}' 사업이 {{ res.min_pool }}개 미만이라 사업유형을 가리지 않았습니다.</span>
     {% else %}<b>요구사항이 저장된 전체 사업 {{ res.pool_n|floatformat:"0g" }}개</b> <span class="warn">— {{ system }} 사업이 적어 다른 분야도 포함했습니다.</span>{% endif %}
-    · {{ res.floor|floatformat:"0g" }}개 이상 사업에 나오는 요구사항만 보여 줍니다.</p>
+    · {{ res.floor|floatformat:"0g" }}개 이상 사업에 나오는 요구사항만 보여 줍니다.
+    {% if res.near_n %}처음 체크는 비교 사업 전체와, 사업명이 가장 비슷한 {{ res.near_n }}곳에 함께 많이 나오는 것입니다.
+    {% else %}처음 체크는 비교 사업에 많이 나오는 것입니다 (사업명에 특징 낱말이 없어 이름이 비슷한 사업은 보지 않음).{% endif %}</p>
   {% if res.missing %}<p>목록에 없는 '꼭 넣을 기능'은 새 기능 요구사항으로 만듭니다: {% for k in res.missing %}<span class="tag">{{ k }}</span> {% endfor %}</p>{% endif %}
 
   {% for c, label, rows in res.groups %}

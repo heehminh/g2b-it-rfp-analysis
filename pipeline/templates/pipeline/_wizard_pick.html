@@ -2,5 +2,6 @@
         <td><input type="checkbox" name="pick" value="{{ r.key }}" id="pick-{{ c }}-{{ r.key }}"{% if r.on %} checked{% endif %}></td>
         <td><label for="pick-{{ c }}-{{ r.key }}"><b>{{ r.name }}</b></label>{% for k in r.matched %} <span class="tag">{{ k }}</span>{% endfor %}
           {% for pname, d in r.examples|slice:":1" %}<details><summary class="muted">{{ pname|truncatechars:40 }} 의 세부내용</summary><div class="doc">{{ d }}</div></details>{% endfor %}</td>
-        <td class="num" style="white-space:nowrap">{{ r.n_projects|floatformat:"0g" }} / {{ res.pool_n|floatformat:"0g" }} <span class="muted">({% widthratio r.n_projects res.pool_n 100 %}%)</span></td>
+        <td class="num" style="white-space:nowrap">{{ r.n_projects|floatformat:"0g" }} / {{ res.pool_n|floatformat:"0g" }} <span class="muted">({% widthratio r.n_projects res.pool_n 100 %}%)</span>
+          {% if res.near_n %}<br><span class="muted" title="사업명이 가장 비슷한 비교 사업 {{ res.near_n }}곳 중 이 요구사항이 있는 곳">이름 비슷한 {{ res.near_n }}곳 중 {{ r.near }}</span>{% endif %}</td>
       </tr>

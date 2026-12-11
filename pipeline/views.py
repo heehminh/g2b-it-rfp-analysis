@@ -543,8 +543,9 @@ def draft_wizard(request):
         f4.is_valid()
         cats = f4.cleaned_data.get("cats", []) if f4.is_bound else wizard.DEFAULT_CATS.get(biz, [])
         keywords = wizard.keywords_of(f4.cleaned_data.get("keywords", "") if f4.is_bound else "")
-        sig = wizard.signature(system, biz, sorted(cats), keywords)
-        res = wizard.candidates(system, biz, cats, keywords)
+        title = f3.cleaned_data.get("title", "")
+        sig = wizard.signature(system, biz, sorted(cats), keywords, title)
+        res = wizard.candidates(system, biz, cats, keywords, title=title)
         picks = set(post.getlist("pick")) if post.get("sig") == sig else None   # 기준이 바뀌면 처음 체크 상태로
         for _, _, rows in res["groups"]:
             for r in rows:

@@ -113,7 +113,7 @@ def evaluate(project, truth, keep_same_org=False) -> dict:
     field = draft_field(project)
     cats = wizard.DEFAULT_CATS[project.biz_type]
     ex = excluded(project, keep_same_org)
-    res = wizard.candidates(field, project.biz_type, cats, [], exclude=ex)
+    res = wizard.candidates(field, project.biz_type, cats, [], exclude=ex, title=project.name)
     shown = [r for _, _, rows in res["groups"] for r in rows]
     sets = {"checked": [r for r in shown if r["checked"]], "visible": [r for r in shown if not r["more"]],
             "shown": shown, "pool": res["items"]}

@@ -177,9 +177,11 @@ def common(fields: list[str], biz_type: str = "", have=(), dismissed=(), min_biz
             "examples": [(pmap[pk].name, d) for pk, d in list(c["ex"].items())[:2]],
             # 세부내용을 가져올 요구사항: 화면에 보이는 이름과 같은 것, 없으면 아무거나
             "rid": c["rids"].get(shown) or next(iter(c["rids"].values()), None),
+            "pids": c["projects"],   # 이 요구사항이 있는 비교 사업 pk 전부 (마법사: 이름이 비슷한 사업에 있는지)
         })
     items.sort(key=lambda i: (-i["n_projects"], i["name"]))
     return {"fields": fields, "biz_type": biz_type, "scope": scope, "pool_n": len(projects),
+            "pool_names": {p.pk: p.name for p in projects},
             "min_pool": max(min_biz, MIN_POOL),
             "items": items, "total": len(items)}
 

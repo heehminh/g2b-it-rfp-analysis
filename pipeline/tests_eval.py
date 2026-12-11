@@ -102,3 +102,39 @@ class WizardFilterTests(Base):
         self.assertIn("pick-SFR-", more)
         self.assertNotIn("checked", more)
         self.assertNotIn('class="wiz-more" open', html)
+
+
+class NearPreselectTests(Base):
+    """처음 체크: 비교 사업 비율이 낮아도 사업명이 비슷한 사업들에 많으면 체크, 위에서 N 개 무조건 체크는 없음"""
+
+    def setUp(self):
+        super().setUp()
+        for i in range(3):   # 비교 사업을 10곳으로 (연구비 관리는 2/10 = 20% → 비율만으로는 체크 안 됨)
+            self.mk(f"ERP 운영 {i}", f"운영기관{i}", COMMON)
+        for i in range(2):
+            self.mk(f"연구행정시스템 구축 {i}", f"연구기관{i}", COMMON + [(SFR, "SFR-030", "연구비 관리")])
+        self.enterContext(mock.patch.object(wizard, "NEAR_K", 2))
+
+    def row(self, title, name="연구비 관리"):
+        res = wizard.candidates("ERP", "고도화", [], [], title=title)
+        return res, next(r for _, _, rows in res["groups"] for r in rows if r["name"] == name)
+
+    def test_title_grams_skip_generic(self):
+        self.assertEqual(wizard.title_grams("2027년 ERP 고도화 사업(긴급)"), set())
+        self.assertEqual(wizard.title_grams("인사급여시스템 고도화"), {"인사", "사급", "급여"})
+
+    def test_similar_names_preselect(self):
+        res, r = self.row("연구행정시스템 고도화")
+        self.assertEqual((res["near_n"], r["near"]), (2, 2))
+        self.assertTrue(r["checked"])   # (0.2 + 2/2) / 2 = 0.6
+
+    def test_generic_title_uses_share_only(self):
+        res, r = self.row("2027년 ERP 고도화 사업")
+        self.assertEqual(res["near_n"], 0)
+        self.assertFalse(r["checked"])  # 비율 0.2 < 0.3, 위에서 N 개 무조건 체크 없음
+        _, common = self.row("2027년 ERP 고도화 사업", "권한 관리")
+        self.assertTrue(common["checked"])
+
+    def test_wizard_title_change_resets_picks(self):
+        """사업명이 바뀌면 처음 체크가 달라지므로 기준 값(sig)도 바뀜"""
+        self.assertNotEqual(wizard.signature("ERP", "고도화", [], [], "가"), wizard.signature("ERP", "고도화", [], [], "나"))
