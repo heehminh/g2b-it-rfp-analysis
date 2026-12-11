@@ -16,7 +16,7 @@
   쪽을 넘는 표의 첫 행이 같아도 그 행이 머리글 모양(모든 칸이 배경 또는 굵게)이면 잇고 'hd'(머리글 반복) (_continues).
 - 칸 선 'bd' (_strokes, _borders): 쪽에 실제로 그은 선(그은 선·얇게 칠한 사각형·테두리 사각형)에서 칸 네 변마다 선 이름(실선·
   점선·이중선)·굵기·색, 선이 없으면 None. find_tables 가 열린 표에 더한 선은 쓰지 않아 원본에 없는 바깥 선은 없음.
-  이중선 = 굵기·양 끝이 같은 선 둘이 1.2~4.5pt 떨어짐. 흰 선은 선 없음. 네 변이 다 보통 가는 검은 선이면 적지 않음(Word 기본선).
+  이중선 = 굵기·양 끝이 같은 선 둘이 1.2~4.5pt 떨어짐. 흰 선도 선(색 칸 사이 흰 구분선). 네 변이 다 보통 가는 검은 선이면 적지 않음(Word 기본선).
   쪽을 넘어 이은 자리의 잘린 변은 선이 없어도 보통 선 (_join).
 - 세로 정렬 'va' (_va_votes, _valign): 칸 글 위·아래 빈 곳에서 표 안 가장 작은 빈 곳을 뺀 나머지로 (모듈 함수 설명).
 - 확인(2026-12-10, 실제 공공기관 PDF 14건, 저장소에 넣지 않음): 쪽 글자 중 빠진 것 0.09% 이하, 두 번 나온 것 0.06% 이하.
@@ -220,7 +220,7 @@ def _dash_kind(dash, lw: float) -> str:
 def _strokes(page) -> tuple[list, list]:
     """쪽에 실제로 그은 선 (가로, 세로): [(위치, 시작, 끝, 굵기, 'RRGGBB', 선 이름, 그린 차례)] 위치 순.
     find_tables 가 열린 표에 더한 선(_edge·_hedge)은 없음 → 원본에 없는 바깥 선은 'bd' 에서 선 없음.
-    흰 선은 색 'FFFFFF' (그 위에 그은 선을 지운 것이라 선 없음으로 봄)"""
+    흰 선도 그대로: 실제 PDF 의 흰 선은 모두 칠한 칸 위의 구분선(남색 머리글 사이 등)이었고 다른 선을 지운 것은 없었음"""
     H, V = [], []
     for i, o in enumerate(page.lines):
         lw = float(o.get("linewidth") or 0)
@@ -256,8 +256,6 @@ def _side(lines: list, keys: list, pos: float, a: float, b: float, tol: float) -
     if not near or sum(min(s[2], b) - max(s[1], a) for s in near) < span * 0.5:
         return None
     best = max(near, key=lambda s: (min(s[2], b) - max(s[1], a) > span * 0.5, s[6]))   # 변을 덮는 것 중 나중에 그린 것
-    if best[4] == "FFFFFF":
-        return None
     kind, lw = best[5], best[3]
     # 이중선: 굵기·양 끝이 같은 다른 선 (굵기·길이가 다른 선이 가까이 있는 것은 다른 표·상자의 선)
     if any(1.2 <= abs(s[0] - best[0]) <= 4.5 and abs(s[3] - lw) <= max(lw, s[3]) * 0.25 and s[4] == best[4]

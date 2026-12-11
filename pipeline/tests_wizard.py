@@ -1533,7 +1533,7 @@ class PdfLayoutTests(SimpleTestCase):
         self.assertEqual(cells["9"].get("al"), "r")
 
     def test_cell_borders(self):
-        """칸 선 'bd' [왼, 위, 오른, 아래]: 굵은 선·점선·이중선(두 줄로 그은 것)·흰 선(= 선 없음). 보통 가는 선뿐인 칸은 'bd' 없음.
+        """칸 선 'bd' [왼, 위, 오른, 아래]: 굵은 선·점선·이중선(두 줄로 그은 것)·흰 선(칠한 칸 사이 구분선이라 흰 실선). 보통 가는 선뿐인 칸은 'bd' 없음.
         열린 표의 바깥 변은 find_tables 가 더한 선이 아니라 원본대로 선 없음"""
         from .docs import layout
         x0, mid, x1 = 100, 300, 500
@@ -1542,14 +1542,14 @@ class PdfLayoutTests(SimpleTestCase):
                 ("line", x0, 660, x1, 660),                           # 2·3행 사이: 보통 선
                 ("line", x0, 640, x1, 640, 0.6), ("line", x0, 637.3, x1, 637.3, 0.6),   # 아래: 이중선
                 ("line", x0, 700, x0, 637.3), ("line", x1, 700, x1, 637.3), ("line", mid, 700, mid, 637.3),
-                ("line", mid, 700, mid, 680, 0.5, None, 1),           # 1행 가운데 세로선을 흰 선으로 지움
+                ("line", mid, 700, mid, 680, 0.5, None, 1),           # 1행 가운데 세로선 위에 흰 선 (나중에 그은 것)
                 ("text", x0 + 5, 686, "A"), ("text", mid + 5, 686, "B"), ("text", x0 + 5, 666, "C"),
                 ("text", mid + 5, 666, "D"), ("text", x0 + 5, 646, "E"), ("text", mid + 5, 646, "F")]
         (line,) = [x for x in self.layout([page]) if x.startswith("[[표]]")]
         cells = {c["t"]: c for c in layout.decode(line)["cells"]}
         thin = ["single", 0.5, "000000"]
-        self.assertEqual(cells["A"]["bd"], [thin, ["single", 1.5, "000000"], None, ["dashed", 0.5, "000000"]])
-        self.assertEqual(cells["B"]["bd"][0], None)
+        self.assertEqual(cells["A"]["bd"], [thin, ["single", 1.5, "000000"], ["single", 0.5, "FFFFFF"], ["dashed", 0.5, "000000"]])
+        self.assertEqual(cells["B"]["bd"][0], ["single", 0.5, "FFFFFF"])
         self.assertEqual(cells["C"]["bd"], [thin, ["dashed", 0.5, "000000"], thin, thin])
         self.assertEqual(cells["E"]["bd"][3][0], "double")
         plain = [x for x in self.layout([open_table(700, [("Name", "Value"), ("A", "1")])]) if x.startswith("[[표]]")]
