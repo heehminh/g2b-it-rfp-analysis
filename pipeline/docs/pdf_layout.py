@@ -18,6 +18,9 @@
   점선·이중선)·굵기·색, 선이 없으면 None. find_tables 가 열린 표에 더한 선은 쓰지 않아 원본에 없는 바깥 선은 없음.
   이중선 = 굵기·양 끝이 같은 선 둘이 1.2~4.5pt 떨어짐. 흰 선도 선(색 칸 사이 흰 구분선). 네 변이 다 보통 가는 검은 선이면 적지 않음(Word 기본선).
   쪽을 넘어 이은 자리의 잘린 변은 선이 없어도 보통 선 (_join).
+- 칸 안 부분 모양 'rn' (_extract, _char_look, _underlined): 칸 글을 Table.extract 와 같은 방식(낱말 → 줄)으로 직접 만들며
+  글자마다 굵게·기울임(글꼴 이름 또는 기울인 글자 행렬)·밑줄·색·크기. 모양이 둘 이상이면 'rn', 칸 글 대부분이 기울임·밑줄이면
+  칸 키 'i'·'u'. 밑줄 = 글자 바로 아래 0.2pt 이상·2pt 넘게 긴 가로 선 (칸 변 자리와 칸 양 끝에 닿는 선, 글자 모양을 그린 가는 선 조각은 뺌).
 - 세로 정렬 'va' (_va_votes, _valign): 칸 글 위·아래 빈 곳에서 표 안 가장 작은 빈 곳을 뺀 나머지로 (모듈 함수 설명).
 - 확인(2026-12-10, 실제 공공기관 PDF 14건, 저장소에 넣지 않음): 쪽 글자 중 빠진 것 0.09% 이하, 두 번 나온 것 0.06% 이하.
   보통 쪽당 0.2~0.3초.
@@ -142,37 +145,126 @@ def grid(bboxes: list[tuple]) -> tuple[int, int, list[dict], list[float], list[f
     return max(len(ys) - 1, 0), max(len(xs) - 1, 0), cells, xs, ys
 
 
-def _tables(t) -> list[dict]:
+def _tables(t, H: list = ()) -> list[dict]:
     """pdfplumber Table → [{'nr','nc','cells','xs','ys','bbox','top','bottom'}] (칸 글, 칸 'bb' = 칸 bbox 는 잠시).
     선이 바깥 표와 이어진 칸 안의 표는 pdfplumber 가 큰 칸과 그 안의 작은 칸을 함께 돌려줌(글이 두 번) →
     큰 칸 안의 칸들은 따로 표로 떼어 냄 (_nest 가 그 칸의 안쪽 표로 넣음)"""
-    boxes = []
-    for row, words in zip(t.rows, t.extract()):
-        for b, text in zip(row.cells, words):
-            if b is not None:
-                boxes.append((tuple(b), _clean(text or "")))
-    inner = {i for i, (b, _) in enumerate(boxes)
-             if any(j != i and _inside(b, o, 1) and not _inside(o, b, 1) for j, (o, _) in enumerate(boxes))}
+    boxes = _extract(t, H)
+    inner = {i for i, (b, *_) in enumerate(boxes)
+             if any(j != i and _inside(b, o, 1) and not _inside(o, b, 1) for j, (o, *_) in enumerate(boxes))}
     groups = [[x for i, x in enumerate(boxes) if i not in inner]]
-    for i, (b, _) in enumerate(boxes):   # 칸을 품은 큰 칸마다 그 안의 칸들
+    for i, (b, *_) in enumerate(boxes):   # 칸을 품은 큰 칸마다 그 안의 칸들
         if i not in inner:
             sub = [x for j, x in enumerate(boxes) if j in inner and _inside(x[0], b, 1)]
             if sub:
                 groups.append(sub)
     out = []
     for group in groups:
-        nr, nc, cells, xs, ys = grid([b for b, _ in group])
+        nr, nc, cells, xs, ys = grid([x[0] for x in group])
         if not cells or nr * nc > MAX_CELLS:
             continue
         for c in cells:
-            c["bb"], c["t"] = group[c.pop("i")]
+            c["bb"], c["t"], rn, slant = group[c.pop("i")]
+            c.update(slant)
+            if rn:
+                c["rn"] = rn
         box = (xs[0], ys[0], xs[-1], ys[-1])
         out.append({"nr": nr, "nc": nc, "cells": cells, "xs": xs, "ys": ys, "bbox": box, "top": box[1], "bottom": box[3]})
     return out
 
 
 BOLD_FONT = re.compile(r"bold|black|heavy|extrabold|demibold|semibold", re.I)
+ITALIC_FONT = re.compile(r"italic|oblique", re.I)
 FONT_SIZES = (4.0, 40.0)
+
+
+def _extract(t, H: list = ()) -> list[tuple]:
+    """pdfplumber Table → 칸마다 (bbox, 칸 글, 'rn' 부분 모양 또는 None). 칸 글은 Table.extract 와 같게 만듦
+    (칸 가운데 점이 든 글자 → 낱말 → 줄. pdfplumber extract_text 의 layout 없는 방식) — 글자마다 모양을 알기 위해 직접 함.
+    H = 쪽의 가로 선(_strokes): 칸 안에서 글자 바로 아래 그은 짧은 선 = 밑줄 (_underlined)"""
+    from pdfplumber.utils.text import DEFAULT_Y_TOLERANCE, WordExtractor, cluster_objects, get_line_cluster_key
+
+    def inside(ch, bb):
+        v, h = (ch["top"] + ch["bottom"]) / 2, (ch["x0"] + ch["x1"]) / 2
+        return bb[0] <= h < bb[2] and bb[1] <= v < bb[3]
+
+    chars = t.page.chars
+    # 밑줄 후보: 표 안 가로 선 중 2pt 넘게 길고(그림을 그린 선 조각 수천 개는 빠짐) 칸 위·아래 변 자리(± 1pt)가 아니고
+    # 흰색이 아닌 것 (표마다 한 번)
+    from bisect import bisect_left
+    edges = sorted({round(y, 1) for b in t.cells for y in (b[1], b[3])})
+    box = t.bbox
+    H = [s for s in H if box[1] < s[0] < box[3] and s[2] > box[0] and s[1] < box[2] and s[4] != "FFFFFF" and s[2] - s[1] > 2 and s[3] >= 0.2
+         and not any(abs(s[0] - e) <= 1.0 for e in edges[max(bisect_left(edges, s[0] - 1.0) - 1, 0):bisect_left(edges, s[0] + 1.0) + 1])]
+    hk = [s[0] for s in H]
+    out = []
+    for row in t.rows:
+        row_chars = [ch for ch in chars if inside(ch, row.bbox)]
+        for b in row.cells:
+            if b is None:
+                continue
+            mine = [ch for ch in row_chars if inside(ch, b)]
+            if not mine:
+                out.append((tuple(b), "", None, {}))
+                continue
+            under = _underlined(mine, b, H, hk) if H else set()
+            ex = WordExtractor()
+            words = ex.extract_words(mine, return_chars=True)
+            lines = cluster_objects(words, get_line_cluster_key(ex.line_dir), DEFAULT_Y_TOLERANCE)
+            pieces: list[tuple] = []
+            for i, line in enumerate(lines):
+                if i:
+                    pieces.append(("\n", None))
+                for j, w in enumerate(line):
+                    if j:
+                        pieces.append((" ", None))
+                    if "".join(ch["text"] for ch in w["chars"]) == w["text"]:
+                        pieces += [(ch["text"], _char_look(ch, id(ch) in under)) for ch in w["chars"]]
+                    else:   # 합자를 풀어 쓴 낱말 등: 낱말 전체를 첫 글자 모양으로
+                        pieces.append((w["text"], _char_look(w["chars"][0], id(w["chars"][0]) in under) if w["chars"] else None))
+            text = _clean("".join(x[0] for x in pieces))
+            looks = [x[1] for x in pieces if x[1] is not None]
+            slant = {k: 1 for k in ("i", "u") if sum(1 for lk in looks if lk.get(k)) * 2 > len(looks)}   # 칸 대표 기울임·밑줄
+            out.append((tuple(b), text, layout.make_runs(pieces, text), slant))
+    return out
+
+
+def _underlined(chars: list, bb, H: list, hk: list) -> set:
+    """밑줄 그은 글자 id: 글자 아래쪽(글자 bottom 위 0.3·아래 0.25 글자 크기 안)에 글자 너비 반 넘게 겹치는 가로 선.
+    H = 밑줄 후보 선(칸 변 자리 선은 _extract 가 뺌), hk = 그 위치. 칸 양 끝에 닿는 선은 칸 선이라 뺌"""
+    from bisect import bisect_left, bisect_right
+    lines = [s for s in H[bisect_right(hk, bb[1]):bisect_left(hk, bb[3])] if s[2] > bb[0] and s[1] < bb[2]
+             and not (s[1] <= bb[0] + 1.5 and s[2] >= bb[2] - 1.5)]
+    if not lines:
+        return set()
+    keys = [s[0] for s in lines]
+    out = set()
+    for ch in chars:
+        size, w = ch["size"], ch["x1"] - ch["x0"]
+        if any(min(s[2], ch["x1"]) - max(s[1], ch["x0"]) > w * 0.5
+               for s in lines[bisect_left(keys, ch["bottom"] - 0.3 * size):bisect_right(keys, ch["bottom"] + 0.25 * size)]):
+            out.add(id(ch))
+    return out
+
+
+def _char_look(ch, under: bool = False) -> dict:
+    """글자 하나의 모양 (layout.RUN_KEYS 중 b·i·u·fg·sz): 칸 대표 모양(_style)과 같은 기준.
+    기울임 = 글꼴 이름(Italic·Oblique) 또는 글자 행렬이 기울어짐(한글 PDF 는 글꼴을 비스듬히 그려 기울임)"""
+    look = {}
+    if ch.get("dup") or BOLD_FONT.search(ch.get("fontname") or ""):
+        look["b"] = 1
+    m = ch.get("matrix") or (1, 0, 0, 1, 0, 0)
+    if ITALIC_FONT.search(ch.get("fontname") or "") or (m[3] and abs(m[1]) < 0.01 and abs(m[2] / m[3]) > 0.1):
+        look["i"] = 1
+    if under:
+        look["u"] = 1
+    fg = _hex(ch.get("non_stroking_color"))
+    if fg and fg != "000000":
+        look["fg"] = fg
+    sz = round(ch["size"] * 2) / 2
+    if FONT_SIZES[0] <= sz <= FONT_SIZES[1]:
+        look["sz"] = sz
+    return look
 
 
 def _hex(color) -> str | None:
@@ -392,6 +484,7 @@ def _nest(tables: list[dict], chars: list[dict]) -> list[dict]:
                 start = k["bottom"]
             parts.append(_clean(extract_text([ch for ch in own if _center(ch)[1] >= start])))
             c["t"] = "\n".join(p for p in parts if p)
+            c.pop("rn", None)   # 글을 안쪽 표 줄로 다시 만들었으므로 부분 모양은 맞지 않음
             if tb:
                 c["tb"] = tb
     return sorted(top_level, key=lambda t: t["top"])
@@ -538,9 +631,10 @@ def pdf_layout(path: Path) -> str:
                 pages.append((page.height, _fast_lines(reader.pages[i], page.height)))
                 continue
             page = _dedupe(page)
-            raw = [x for t in find_tables(page) for x in _tables(t)]
+            found = find_tables(page)
+            H, V = _strokes(page) if found else ([], [])
+            raw = [x for t in found for x in _tables(t, H)]
             fills = _fills(page)
-            H, V = _strokes(page) if raw else ([], [])
             strokes = (H, V, [s[0] for s in H], [s[0] for s in V])
             for t in raw:   # 서식은 안쪽 표로 옮기기 전에 (안쪽 표는 _nest 가 그때 글로 바꿈)
                 _style(t, page.chars, fills, [o["bbox"] for o in raw if o is not t and _inside(o["bbox"], t["bbox"])],

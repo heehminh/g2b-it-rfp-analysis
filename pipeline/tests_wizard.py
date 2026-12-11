@@ -1350,6 +1350,7 @@ class RebuildLayoutTests(TestCase):
 def make_pdf(pages: list[list[str]]) -> bytes:
     """시험용 아주 작은 PDF (A4, Helvetica). pages = 쪽마다 그리기 명령 목록.
     ('line', x0, y0, x1, y1) 선 / ('text', x, y, 글) 글자 / ('bold', x, y, 글) 굵은 글자(Helvetica-Bold) /
+    ('italic', x, y, 글) 글자 행렬을 기울인 글자(한글 PDF 의 기울임) /
     ('fill', x0, y0, x1, y1, 회색 0~1) 칠한 사각형. 좌표는 PDF 식(왼쪽 아래가 0).
     선 뒤에 굵기·점선 무늬('[3 2] 0')·선 회색(1 = 흰색)을 더 줄 수 있음: ('line', x0, y0, x1, y1, 1.5, '[3 2] 0', 1)"""
     objs = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
@@ -1365,6 +1366,8 @@ def make_pdf(pages: list[list[str]]) -> bytes:
                 ops.append(f"0.5 w {c[1]} {c[2]} m {c[3]} {c[4]} l S")
             elif c[0] == "fill":
                 ops.append(f"{c[5]} g {c[1]} {c[2]} {c[3] - c[1]} {c[4] - c[2]} re f 0 g")
+            elif c[0] == "italic":
+                ops.append(f"BT /F1 10 Tf 1 0 0.33 1 {c[1]} {c[2]} Tm ({c[3]}) Tj ET")
             else:
                 ops.append(f"BT /{'F2' if c[0] == 'bold' else 'F1'} 10 Tf {c[1]} {c[2]} Td ({c[3]}) Tj ET")
         stream = "\n".join(ops)
@@ -1559,6 +1562,25 @@ class PdfLayoutTests(SimpleTestCase):
         closed = open_table(700, [("Name", "Value"), ("A", "1")]) + [("line", 100, 700, 100, 660), ("line", 500, 700, 500, 660)]
         line = [x for x in self.layout([closed]) if x.startswith("[[표]]")][0]
         self.assertFalse(any("bd" in c for c in layout.decode(line)["cells"]))   # 보통 표 → Word 기본선
+
+    def test_cell_runs(self):
+        """칸 안 부분 모양 'rn': 굵은 낱말·기울인 글자(글자 행렬)·밑줄(글자 바로 아래 짧은 선)이 섞이면 부분마다.
+        칸 글 전체가 기울임이면 'rn' 없이 칸 키 'i'. 칸 아래 변(칸 선)에 붙은 글은 밑줄이 아님"""
+        from .docs import layout
+        x0, mid, x1 = 100, 300, 500
+        page = [("line", x0, y, x1, y) for y in (700, 670, 640)] + [("line", x, 700, x, 640) for x in (x0, mid, x1)]
+        # 아래 변은 이중선: 안쪽 선(642.7)은 칸 안에 들어오고 두 토막이라 칸 양 끝에 닿지 않음 → 칸 변 자리라서 밑줄이 아님
+        page += [("line", x0, 642.7, 200, 642.7), ("line", 200, 642.7, x1, 642.7)]
+        page += [("text", 105, 682, "Plain"), ("bold", 140, 682, "Bold"),
+                 ("italic", 305, 682, "Slant"), ("text", 340, 682, "Line"), ("line", 340, 680.5, 359, 680.5),
+                 ("text", 105, 645, "Low"),            # 이중선 안쪽 선에 거의 붙은 글
+                 ("italic", 305, 652, "All")]
+        (line,) = [x for x in self.layout([page]) if x.startswith("[[표]]")]
+        cells = {c["t"]: c for c in layout.decode(line)["cells"]}
+        self.assertEqual(cells["Plain Bold"]["rn"], [{"t": "Plain ", "sz": 10.0}, {"t": "Bold", "b": 1, "sz": 10.0}])
+        self.assertEqual(cells["Slant Line"]["rn"], [{"t": "Slant ", "i": 1, "sz": 10.0}, {"t": "Line", "u": 1, "sz": 10.0}])
+        self.assertEqual((cells["All"].get("i"), cells["All"].get("rn")), (1, None))
+        self.assertEqual((cells["Low"].get("u"), cells["Low"].get("rn")), (None, None))
 
     def test_cell_vertical_align(self):
         """칸 세로 정렬 'va': 글 위·아래 빈 곳에서 표 안 가장 작은 빈 곳(글이 칸을 채운 칸)을 빼고 봄.
