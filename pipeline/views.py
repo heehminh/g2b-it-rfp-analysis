@@ -617,7 +617,11 @@ def draft_names(request, pk):
             except ValueError:
                 key = None
             spot = next((sp for sp in spots if sp["key"] == key), None)
-            if action == "reset":
+            if action == "unkeep":   # '바꾸지 않기' 한 이름을 다시 보기
+                name = request.POST.get("name", "")
+                draft.name_skips = [k for k in draft.name_skips if k != name]
+                draft.save(update_fields=["name_skips", "updated"])
+            elif action == "reset":
                 draft.name_skips = []
                 draft.save(update_fields=["name_skips", "updated"])
             elif action == "all" and spot:
@@ -641,15 +645,24 @@ def draft_names(request, pk):
             elif action == "skip":
                 draft.name_skips = [*draft.name_skips, spot["key"]]
                 draft.save(update_fields=["name_skips", "updated"])
+            elif action == "keep":   # 이 이름은 어디서든 바꾸지 않음 (앞으로 새로 나오는 곳도)
+                draft.name_skips = [*draft.name_skips, spot["old"]]
+                draft.save(update_fields=["name_skips", "updated"])
+                messages.info(request, f"'{spot['old']}'은(는) 바꾸지 않습니다.")
         return redirect("pipeline:draft_names", pk=draft.pk)
-    spots = _name_spots(draft)
+    pairs = _rename_pairs(draft)
+    spots = rfpdoc.name_spots(draft.sections or [], pairs, draft.name_skips)
+    every = rfpdoc.name_spots(draft.sections or [], pairs)   # 건너뛴 곳까지
     left = {}
     for sp in spots:
         left[sp["old"]] = left.get(sp["old"], 0) + 1
     cur = spots[0] if spots else None
+    kept = [k for k in draft.name_skips if isinstance(k, str)]
+    n_skipped = len(every) - len(spots)
     return render(request, "pipeline/draft_names.html", {
         "draft": draft, "spot": cur, "key": json.dumps(cur["key"], ensure_ascii=False) if cur else "",
-        "n_left": len(spots), "n_skipped": len(draft.name_skips), "same_left": left.get(cur["old"], 0) if cur else 0,
+        "n_left": len(spots), "n_skipped": n_skipped, "same_left": left.get(cur["old"], 0) if cur else 0,
+        "kept": [(k, sum(1 for sp in every if sp["old"] == k)) for k in kept],
         "left": sorted(left.items(), key=lambda kv: -kv[1]), **_collab_ctx(request, draft, role)})
 
 

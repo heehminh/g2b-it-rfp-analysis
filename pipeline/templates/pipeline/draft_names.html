@@ -17,16 +17,22 @@
     <input type="text" id="new" name="new" value="{{ spot.new }}" maxlength="300">
     <button type="submit" name="action" value="replace" id="replace-btn">바꾸고 다음</button>
     <button type="submit" name="action" value="skip" class="light">건너뛰고 다음</button>
+    <button type="submit" name="action" value="keep" class="light">'{{ spot.old }}' 바꾸지 않기{% if same_left > 1 %} (남은 {{ same_left }}곳 모두){% endif %}</button>
     {% if same_left > 1 %}<button type="submit" name="action" value="all" class="light"
       onclick="return confirm('\'{{ spot.old|escapejs }}\' 남은 {{ same_left }}곳을 모두 바꿀까요?')">'{{ spot.old }}' 남은 {{ same_left }}곳 모두 바꾸기</button>{% endif %}
   </form>
 </div>
+<p class="muted">'건너뛰고 다음'은 이 한 곳만, '바꾸지 않기'는 이 이름이 나오는 곳 전부를 원문 그대로 둡니다.</p>
 <details class="page"><summary>남은 이름 ({{ left|length }}가지)</summary>
   <ul>{% for old, n in left %}<li>{{ old }} {{ n }}곳</li>{% endfor %}</ul>
 </details>
 {% else %}
 <p>바꿀 곳이 더 없습니다.{% if n_skipped %} 건너뛴 {{ n_skipped }}곳은 원문 그대로 둡니다.{% endif %}</p>
 {% endif %}
+{% if kept %}<form method="post" class="page">{% csrf_token %}<input type="hidden" name="action" value="unkeep">
+  <p><b>바꾸지 않는 이름</b></p>
+  <ul>{% for name, n in kept %}<li>{{ name }} {{ n }}곳 <button type="submit" name="name" value="{{ name }}" class="light small">다시 바꾸기</button></li>{% endfor %}</ul>
+</form>{% endif %}
 
 <p>
   <a class="btn light" href="{% url 'pipeline:draft_detail' draft.pk %}">초안으로 돌아가기</a>

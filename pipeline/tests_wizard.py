@@ -351,6 +351,10 @@ class OutlineTests(SimpleTestCase):
         cell = layout.decode(secs[3]["body"].split("\n")[-1])["cells"][1]["t"]
         self.assertEqual(cell, "우리 새공사 새공사")
         self.assertEqual(len(rfpdoc.name_spots(secs, pairs, [spots[0]["key"]])), 2)
+        # 이름(글)으로 건너뛰면 그 이름은 어디서든 나오지 않음, 한 곳 주소와 섞여도 됨
+        left = rfpdoc.name_spots(secs, pairs, ["옛공사", spots[1]["key"]])
+        self.assertEqual([sp["old"] for sp in left], [])
+        self.assertEqual(rfpdoc.after_replace(["옛공사"], spots[1]["key"], "새 ERP", pairs), ["옛공사"])
 
     def test_no_outline_falls_back_to_standard(self):
         secs, note = rfpdoc.from_document("목차 없는 글")
@@ -521,6 +525,27 @@ class TemplateWizardTests(WizardTests):
         self.assertEqual(body.count("옛공사 본사"), 2)
         self.assertNotIn("본사 본사", body)
         self.assertEqual(self.client.get(url).context["spot"]["old"], "옛 ERP 구축")   # 바꾼 곳은 다시 안 나옴
+
+    def test_names_keep_name_everywhere(self):
+        d0 = self.old_doc()
+        self.create(dict(TYPE, source="db", doc=str(d0.pk), title="새 ERP 고도화", org="새공사"))
+        d = Draft.objects.get()
+        url = f"/drafts/{d.pk}/names/"
+        r = self.client.get(url)
+        self.assertEqual(r.context["spot"]["old"], "옛공사")
+        self.client.post(url, {"action": "keep", "key": r.context["key"]})   # '옛공사'는 어디서든 그대로
+        r = self.client.get(url)
+        self.assertContains(r, "남은 곳 1곳")
+        self.assertEqual(r.context["spot"]["old"], "옛 ERP 구축")
+        self.assertEqual(r.context["kept"], [("옛공사", 2)])
+        self.assertContains(self.client.get(f"/drafts/{d.pk}/"), "바꿀 옛 이름이 1곳")
+        self.client.post(url, {"action": "replace", "key": r.context["key"], "new": "새 ERP 고도화"})
+        r = self.client.get(url)
+        self.assertContains(r, "바꿀 곳이 더 없습니다")
+        d.refresh_from_db()
+        self.assertEqual(d.sections[2]["body"].count("옛공사"), 2)
+        self.client.post(url, {"action": "unkeep", "name": "옛공사"})       # 다시 바꾸기
+        self.assertContains(self.client.get(url), "남은 곳 2곳")
 
     def test_names_review_needs_editor(self):
         d0 = self.old_doc()

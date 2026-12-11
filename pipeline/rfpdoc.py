@@ -303,6 +303,7 @@ def from_document(text: str) -> tuple[list[dict], dict]:
 
 # ---------------------------------------------------------------- 옛 이름 하나씩 바꾸기
 # 바꿀 곳의 주소(key): [장 번호, 줄 번호, 칸 번호(표가 아니면 -1), 글자 위치, 옛 값]
+# 건너뛸 것(skips): 주소 목록이면 그 한 곳, 글(옛 값)이면 그 이름이 나오는 곳 전부 ('이 이름은 바꾸지 않기')
 
 def rename_pairs(pairs) -> list[tuple[str, str]]:
     """[(옛 값, 새 값)] 정리: 빈 값·같은 값 빼고, 옛 값이 어느 새 값 안에 들어 있으면 뺌(바꾼 글이 또 걸리지 않게).
@@ -338,7 +339,9 @@ def _one_line(text: str) -> str:
 def name_spots(sections: list[dict], pairs: list[tuple[str, str]], skips=()) -> list[dict]:
     """원문 유지 장에서 옛 값이 나온 곳을 문서 순서대로 (건너뛴 곳 제외).
     [{key, title, table, old, new, before, after}]. 겹치면 긴 옛 값 하나만"""
-    skip = {tuple(k) for k in skips or []}
+    skip = {tuple(k) for k in skips or [] if isinstance(k, list)}
+    keep = {k for k in skips or [] if isinstance(k, str)}
+    pairs = [(o, n) for o, n in pairs if o not in keep]
     out = []
     for si, li, ci, text in _segments(sections):
         taken, hits = [], []
@@ -391,7 +394,8 @@ def after_replace(skips: list, key, new: str, pairs) -> list:
     새 값 안에 옛 값이 들어 있으면 ('옛공사' → '옛공사 본사') 그 자리를 건너뛰게 함 (같은 곳이 또 걸리지 않게)"""
     si, li, ci, at, old = key
     delta = len(new) - len(old)
-    out = [[a, b, c, p + delta if (a, b, c) == (si, li, ci) and p > at else p, o] for a, b, c, p, o in skips]
+    out = [k if isinstance(k, str) else
+           [k[0], k[1], k[2], k[3] + delta if tuple(k[:3]) == (si, li, ci) and k[3] > at else k[3], k[4]] for k in skips]
     for o, _ in pairs:
         j = new.find(o)
         while j >= 0:

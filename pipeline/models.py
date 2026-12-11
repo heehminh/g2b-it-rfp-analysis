@@ -258,7 +258,8 @@ class Draft(models.Model):
                                  help_text="[[옛 값, title|org]] 원문 유지 장에서 이 초안의 사업명(title)·발주기관(org)으로 바꿀 값. "
                                            "초안을 만들 때 양식 문서에서 떼어 둠 (양식 문서가 지워져도 남음)")
     name_skips = models.JSONField("이름 바꾸기에서 건너뛴 곳", default=list, blank=True,
-                                  help_text="[[장, 줄, 칸(-1: 표 아님), 글자 위치, 옛 값]] 원문 유지 장에서 바꾸지 않기로 한 옛 이름")
+                                  help_text="원문 유지 장에서 바꾸지 않기로 한 옛 이름. [장, 줄, 칸(-1: 표 아님), 글자 위치, 옛 값] 은 그 한 곳, "
+                                            "글(옛 값)은 그 이름이 나오는 곳 전부")
     style_ref = models.CharField("문체 기준", max_length=300, blank=True,
                                  help_text="이 제안요청서의 말투·고유번호·글머리를 따라 씁니다")
     created = models.DateTimeField(auto_now_add=True)
