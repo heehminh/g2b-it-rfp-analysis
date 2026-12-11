@@ -444,6 +444,9 @@ td a { text-decoration:none; } td a:hover { text-decoration:underline; }
 .wiz legend { font-weight:bold; padding:0 6px; }
 .wiz-opt { display:inline-flex; align-items:center; gap:6px; margin:4px 18px 4px 0; cursor:pointer; }
 .wiz-crit .wiz-opt { display:flex; margin:6px 0; }
+.wiz-find { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2) var(--s3); margin:0 0 var(--s3); }
+.wiz-find input[type=text] { width:auto; flex:0 1 360px; min-width:220px; }
+.wiz-find button { white-space:nowrap; }
 .wiz table th, .wiz table td { padding:8px 10px; vertical-align:top; }
 .wiz table td:first-child { width:32px; text-align:center; }
 .wiz details .doc { margin-top:6px; }
