@@ -1350,7 +1350,7 @@ class RebuildLayoutTests(TestCase):
 def make_pdf(pages: list[list[str]]) -> bytes:
     """시험용 아주 작은 PDF (A4, Helvetica). pages = 쪽마다 그리기 명령 목록.
     ('line', x0, y0, x1, y1) 선 / ('text', x, y, 글) 글자 / ('bold', x, y, 글) 굵은 글자(Helvetica-Bold) /
-    ('italic', x, y, 글) 글자 행렬을 기울인 글자(한글 PDF 의 기울임) /
+    ('italic', x, y, 글) 글자 행렬을 기울인 글자(한글 PDF 의 기울임) / 글자 뒤에 자간 pt 를 더 줄 수 있음 ('text', x, y, 글, -0.5) /
     ('fill', x0, y0, x1, y1, 회색 0~1) 칠한 사각형. 좌표는 PDF 식(왼쪽 아래가 0).
     선 뒤에 굵기·점선 무늬('[3 2] 0')·선 회색(1 = 흰색)을 더 줄 수 있음: ('line', x0, y0, x1, y1, 1.5, '[3 2] 0', 1)"""
     objs = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
@@ -1369,7 +1369,9 @@ def make_pdf(pages: list[list[str]]) -> bytes:
             elif c[0] == "italic":
                 ops.append(f"BT /F1 10 Tf 1 0 0.33 1 {c[1]} {c[2]} Tm ({c[3]}) Tj ET")
             else:
-                ops.append(f"BT /{'F2' if c[0] == 'bold' else 'F1'} 10 Tf {c[1]} {c[2]} Td ({c[3]}) Tj ET")
+                tc = f"{c[4]} Tc " if len(c) > 4 else ""
+                ops.append(f"BT /{'F2' if c[0] == 'bold' else 'F1'} 10 Tf {tc}{c[1]} {c[2]} Td ({c[3]}) Tj ET"
+                           + (" BT 0 Tc ET" if tc else ""))   # 자간은 그래픽 상태라 다음 글에 남음 → 되돌림
         stream = "\n".join(ops)
         objs.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
         objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {len(objs)} 0 R "
@@ -1581,6 +1583,38 @@ class PdfLayoutTests(SimpleTestCase):
         self.assertEqual(cells["Slant Line"]["rn"], [{"t": "Slant ", "i": 1, "sz": 10.0}, {"t": "Line", "u": 1, "sz": 10.0}])
         self.assertEqual((cells["All"].get("i"), cells["All"].get("rn")), (1, None))
         self.assertEqual((cells["Low"].get("u"), cells["Low"].get("rn")), (None, None))
+
+    def test_cell_letter_spacing(self):
+        """자간 'ls': 낱말 안 글자 사이 간격(PDF 의 Tc). 칸 전체가 같으면 칸 키 'ls', 부분마다 다르면 'rn'. 보통 글은 자간 없음"""
+        from .docs import layout
+        page = [("line", 100, y, 500, y) for y in (700, 670)] + [("line", x, 700, x, 670) for x in (100, 300, 500)]
+        page += [("text", 105, 682, "Tight", -0.5),
+                 ("text", 305, 682, "Wide", 1.0), ("text", 360, 682, "Normal")]
+        (line,) = [x for x in self.layout([page]) if x.startswith("[[표]]")]
+        cells = {c["t"]: c for c in layout.decode(line)["cells"]}
+        self.assertEqual((cells["Tight"].get("ls"), cells["Tight"].get("rn")), (-0.5, None))
+        self.assertEqual(cells["Wide Normal"]["rn"], [{"t": "Wide ", "sz": 10.0, "ls": 1.0}, {"t": "Normal", "sz": 10.0}])
+        self.assertNotIn("ls", cells["Wide Normal"])
+
+    def test_word_spacing_snaps_and_fills(self):
+        """낱말 자간: 칸 간격을 0.13pt 넘게 벌어진 곳에서 무리로 나누고 낱말은 가까운 무리 평균(한글 PDF 는 위치를 0.12pt 단위로
+        찍어 같은 자간이 -0.6·-0.72 로 흔들림). 한글 칸에서 한글 없는 낱말·글자 하나짜리·기울인 낱말은 앞 낱말 값. 0.08pt 미만은 없음"""
+        from .docs.pdf_layout import _word_spacing
+
+        def word(gaps, text="가", skew=False):
+            chars, x = [], 0.0
+            for g in [0.0] + list(gaps):
+                x += g
+                chars.append({"text": text, "x0": x, "x1": x + 10, "matrix": (1, 0, 0.3 if skew else 0, 1, 0, 0)})
+                x += 10
+            return {"chars": chars}
+        # 실제 한글 PDF 간격 -0.6·-0.72 (평균 -0.64 → -0.65). 따로 반올림하면 -0.6·-0.7 로 나뉨. 기울인 낱말은 상자가 넓어 -3.9
+        ws = [word([-0.6, -0.72, -0.6]), word([-0.72]), word([]), word([-3.9, -3.9], skew=True), word([0.03, 0.04], "a"),
+              word([-1.5, -1.5])]
+        got = _word_spacing(ws)
+        self.assertEqual([got[id(w)] for w in ws], [-0.65, -0.65, -0.65, -0.65, -0.65, -1.5])
+        latin = [word([0.03, 0.04], "a"), word([0.02], "b")]   # 한글 없는 칸: 모든 간격, 0.08pt 미만은 없음
+        self.assertEqual(set(_word_spacing(latin).values()), {0})
 
     def test_cell_vertical_align(self):
         """칸 세로 정렬 'va': 글 위·아래 빈 곳에서 표 안 가장 작은 빈 곳(글이 칸을 채운 칸)을 빼고 봄.

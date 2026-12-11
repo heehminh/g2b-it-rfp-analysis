@@ -21,6 +21,7 @@
 - 칸 안 부분 모양 'rn' (_extract, _char_look, _underlined): 칸 글을 Table.extract 와 같은 방식(낱말 → 줄)으로 직접 만들며
   글자마다 굵게·기울임(글꼴 이름 또는 기울인 글자 행렬)·밑줄·색·크기. 모양이 둘 이상이면 'rn', 칸 글 대부분이 기울임·밑줄이면
   칸 키 'i'·'u'. 밑줄 = 글자 바로 아래 0.2pt 이상·2pt 넘게 긴 가로 선 (칸 변 자리와 칸 양 끝에 닿는 선, 글자 모양을 그린 가는 선 조각은 뺌).
+  자간 'ls' 는 낱말 안 이웃 글자 사이 간격 (_word_spacing).
 - 세로 정렬 'va' (_va_votes, _valign): 칸 글 위·아래 빈 곳에서 표 안 가장 작은 빈 곳을 뺀 나머지로 (모듈 함수 설명).
 - 확인(2026-12-10, 실제 공공기관 PDF 14건, 저장소에 넣지 않음): 쪽 글자 중 빠진 것 0.09% 이하, 두 번 나온 것 0.06% 이하.
   보통 쪽당 0.2~0.3초.
@@ -164,7 +165,7 @@ def _tables(t, H: list = ()) -> list[dict]:
         if not cells or nr * nc > MAX_CELLS:
             continue
         for c in cells:
-            c["bb"], c["t"], rn, slant = group[c.pop("i")]
+            c["bb"], c["t"], rn, slant = group[c.pop("i")]   # slant: 칸 대표 기울임·밑줄·자간
             c.update(slant)
             if rn:
                 c["rn"] = rn
@@ -211,6 +212,7 @@ def _extract(t, H: list = ()) -> list[tuple]:
             ex = WordExtractor()
             words = ex.extract_words(mine, return_chars=True)
             lines = cluster_objects(words, get_line_cluster_key(ex.line_dir), DEFAULT_Y_TOLERANCE)
+            spacing = _word_spacing([w for line in lines for w in line])
             pieces: list[tuple] = []
             for i, line in enumerate(lines):
                 if i:
@@ -218,15 +220,72 @@ def _extract(t, H: list = ()) -> list[tuple]:
                 for j, w in enumerate(line):
                     if j:
                         pieces.append((" ", None))
+                    ls = spacing.get(id(w))
+                    look = lambda ch: {**_char_look(ch, id(ch) in under), **({"ls": ls} if ls else {})}
                     if "".join(ch["text"] for ch in w["chars"]) == w["text"]:
-                        pieces += [(ch["text"], _char_look(ch, id(ch) in under)) for ch in w["chars"]]
+                        pieces += [(ch["text"], look(ch)) for ch in w["chars"]]
                     else:   # 합자를 풀어 쓴 낱말 등: 낱말 전체를 첫 글자 모양으로
-                        pieces.append((w["text"], _char_look(w["chars"][0], id(w["chars"][0]) in under) if w["chars"] else None))
+                        pieces.append((w["text"], look(w["chars"][0]) if w["chars"] else None))
             text = _clean("".join(x[0] for x in pieces))
             looks = [x[1] for x in pieces if x[1] is not None]
             slant = {k: 1 for k in ("i", "u") if sum(1 for lk in looks if lk.get(k)) * 2 > len(looks)}   # 칸 대표 기울임·밑줄
+            common = Counter(lk.get("ls") for lk in looks).most_common(1)
+            if common and common[0][0] and common[0][1] * 2 > len(looks):   # 칸 대표 자간 (부분 모양이 없을 때 Word 가 씀)
+                slant["ls"] = common[0][0]
             out.append((tuple(b), text, layout.make_runs(pieces, text), slant))
     return out
+
+
+LS_STEP = 0.05     # 자간 단위 (Word 는 1/20 pt)
+LS_MIN = 0.08      # 이보다 작은 간격은 자간 없음 (라틴 글자 커닝·좌표 반올림 흔들림 ±0.05)
+
+
+def _word_spacing(words: list) -> dict:
+    """칸 낱말마다 자간 pt {id(낱말): 값, 0 이면 없음}. PDF 글자 상자 너비는 글자 폭뿐이라(자간 Tc 는 다음 글자 위치에 더해짐)
+    낱말 안 이웃 글자 사이 간격(다음 x0 - 이 x1)이 곧 자간.
+    - 칸에 한글끼리 간격이 있으면 그것만 셈(고정 폭·커닝 없음. 한글 문서 자간도 한글 값). 한글 없는 낱말('1.'·숫자·영문)은 이웃 값.
+      한글이 없는 칸은 모든 간격.
+    - 한글 PDF 는 글자 위치를 약 0.12pt 단위로 찍어 같은 자간 -0.64 가 -0.6·-0.6·-0.72 로 나옴 → 칸의 간격을 무리로 나누고
+      (0.13pt 넘게 벌어진 곳에서) 낱말은 그 평균에 가장 가까운 무리의 평균 (부분이 낱말마다 잘게 나뉘지 않게).
+    - 0.05pt(Word 단위)로 반올림, 0.08pt 미만은 없음. 기울인 글자(상자가 기운 만큼 넓음) 사이는 셈하지 않음.
+    간격이 없는 낱말(글자 하나 등)은 앞 낱말(맨 앞이면 처음 정한 낱말) 값"""
+    def hangul(c):
+        return "가" <= c <= "힣"
+
+    pairs = {id(w): [(w["chars"][i], w["chars"][i + 1]) for i in range(len(w["chars"]) - 1)
+                     if not (_skewed(w["chars"][i]) or _skewed(w["chars"][i + 1]))] for w in words}
+    gap = lambda a, b: b["x0"] - a["x1"]
+    han = {k: [gap(a, b) for a, b in v if hangul(a["text"]) and hangul(b["text"])] for k, v in pairs.items()}
+    use = han if any(han.values()) else {k: [gap(a, b) for a, b in v] for k, v in pairs.items()}
+    every = [g for v in use.values() for g in v]
+    if not every:
+        return {}
+    # 간격 무리: 정렬해 0.13pt 넘게 벌어진 곳에서 나눔 (같은 자간의 0.12pt 흔들림은 한 무리). 낱말은 가장 가까운 무리 평균으로
+    every.sort()
+    groups = [[every[0]]]
+    for g in every[1:]:
+        if g - groups[-1][-1] > 0.13:
+            groups.append([])
+        groups[-1].append(g)
+    centers = [sum(x) / len(x) for x in groups]
+
+    def step(v):
+        v = round(v / LS_STEP) * LS_STEP
+        return 0 if abs(v) < LS_MIN else round(v, 2)
+    out = {}
+    for w in words:
+        g = use.get(id(w))
+        if g:
+            mean = sum(g) / len(g)
+            out[id(w)] = step(min(centers, key=lambda c: abs(c - mean)))
+    last = None
+    for w in words:   # 간격 없는 낱말: 앞 낱말 값
+        if id(w) in out:
+            last = out[id(w)]
+        elif last is not None:
+            out[id(w)] = last
+    first = next((out[id(w)] for w in words if id(w) in out), 0)
+    return {id(w): out.get(id(w), first) for w in words}
 
 
 def _underlined(chars: list, bb, H: list, hk: list) -> set:
@@ -247,14 +306,19 @@ def _underlined(chars: list, bb, H: list, hk: list) -> set:
     return out
 
 
+def _skewed(ch) -> bool:
+    """글자 행렬이 기울어짐 (한글 PDF 의 기울임: 글꼴을 비스듬히 그림)"""
+    m = ch.get("matrix") or (1, 0, 0, 1, 0, 0)
+    return bool(m[3]) and abs(m[1]) < 0.01 and abs(m[2] / m[3]) > 0.1
+
+
 def _char_look(ch, under: bool = False) -> dict:
     """글자 하나의 모양 (layout.RUN_KEYS 중 b·i·u·fg·sz): 칸 대표 모양(_style)과 같은 기준.
     기울임 = 글꼴 이름(Italic·Oblique) 또는 글자 행렬이 기울어짐(한글 PDF 는 글꼴을 비스듬히 그려 기울임)"""
     look = {}
     if ch.get("dup") or BOLD_FONT.search(ch.get("fontname") or ""):
         look["b"] = 1
-    m = ch.get("matrix") or (1, 0, 0, 1, 0, 0)
-    if ITALIC_FONT.search(ch.get("fontname") or "") or (m[3] and abs(m[1]) < 0.01 and abs(m[2] / m[3]) > 0.1):
+    if ITALIC_FONT.search(ch.get("fontname") or "") or _skewed(ch):
         look["i"] = 1
     if under:
         look["u"] = 1
