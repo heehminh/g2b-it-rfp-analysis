@@ -128,9 +128,12 @@ def topics(biz_type: str) -> tuple:
     return SKELETON.get(biz_type, ())
 
 
-def detail(topic: Topic, profile=None) -> str:
+def detail(topic: Topic, profile=None, values=None) -> str:
+    """기본 문구. values: 성능·보안 고르기 칸에서 정한 값 (Draft.meta["params"], reqparams) — 정한 칸만 문구에 넣음"""
+    from . import reqparams
     bullet, sub = (profile.bullet, profile.sub_bullet) if profile else ("○", "-")
-    return "\n".join(f"  {sub} {t}" if lv else f"{bullet} {t}" for lv, t in topic.lines)
+    lines = reqparams.apply(topic.key, topic.lines, values)
+    return "\n".join(f"  {sub} {t}" if lv else f"{bullet} {t}" for lv, t in lines)
 
 
 def _text(it) -> str:

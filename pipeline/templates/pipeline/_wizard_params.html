@@ -1,0 +1,19 @@
+{# 마법사 4단계: 성능·보안 고르기 칸 (reqparams). g = {"code", "label", "rows", "replaces", "topic_names"} #}
+<fieldset class="wiz-group"><legend>{{ g.label }} ({{ g.code }}) <span class="muted">몇 개만 고르면 요구사항 문장에 넣습니다</span></legend>
+  <p class="muted">하나라도 정하면 <b>{{ g.topic_names|join:"·" }}</b> 요구사항을 기본 문구에 고른 값을 넣어 만듭니다.
+    정하지 않은 칸은 '[발주기관 확정 필요: …]'로 남습니다.
+    {% if g.replaces %}<br>그 주제의 위 목록 후보는 대신 넣지 않습니다: {% for n in g.replaces %}<span class="tag">{{ n }}</span> {% endfor %}{% endif %}</p>
+  {% for row in g.rows %}{% with p=row.param %}
+  <fieldset class="field wiz-choice" id="param-{{ p.key }}" data-choice="id_param_{{ p.key }}_text">
+    <legend>{{ p.label }}</legend>
+    {% for v, why in row.rows %}<label class="wiz-opt"><input type="radio" name="param_{{ p.key }}" value="{{ v }}"{% if row.pick == v %} checked{% endif %}>
+      {{ forloop.counter }}. {{ v }} <span class="muted">({{ why }})</span></label>{% endfor %}
+    <label class="wiz-opt"><input type="radio" name="param_{{ p.key }}" value="__custom__"{% if row.pick == "__custom__" %} checked{% endif %}>
+      {{ row.rows|length|add:1 }}. 직접입력</label>
+    <label class="wiz-opt"><input type="radio" name="param_{{ p.key }}" value=""{% if not row.pick %} checked{% endif %}>
+      {{ row.rows|length|add:2 }}. 정하지 않음 <span class="muted">(나중에 초안에서)</span></label>
+    <input type="text" name="param_{{ p.key }}_text" id="id_param_{{ p.key }}_text" maxlength="100" value="{{ row.text }}"
+           aria-label="{{ p.label }} 직접입력"{% if p.help %} aria-describedby="param-{{ p.key }}-help"{% endif %}>
+    {% if p.help %}<div class="help" id="param-{{ p.key }}-help">{{ p.help }}</div>{% endif %}
+  </fieldset>{% endwith %}{% endfor %}
+</fieldset>

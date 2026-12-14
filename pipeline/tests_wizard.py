@@ -6,7 +6,7 @@ from docx.oxml.ns import qn
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from . import drafting, gaps, infopick, rfpdoc, style, wizard
+from . import drafting, gaps, infopick, reqparams, rfpdoc, skeleton, style, wizard
 from .models import Document, Draft, DraftMember, DraftRole, Notice, Project, Requirement, Source
 from .tests import StaffMixin
 
@@ -43,6 +43,38 @@ class InfoPickParseTests(SimpleTestCase):
         self.assertEqual(infopick.hangul_won(10_500_000), "일천오십만")
         self.assertEqual(infopick._quartiles([100_000_000, 200_000_000, 300_000_000, 400_000_000, 500_000_000]),
                          [200_000_000, 300_000_000, 400_000_000])
+
+
+class ReqParamsTests(SimpleTestCase):
+    """성능·보안 고르기 칸: 세부내용에서 값 뽑기, 골격 문구에 넣기, 다른 값 알림"""
+
+    def test_values_in(self):
+        resp, keep, fail, conc = (reqparams.BY_KEY[k] for k in ("resp", "keep", "fail", "conc"))
+        self.assertEqual(reqparams.values_in("○ 화면 응답시간 3초 이내\n○ 대량 조회 응답 10초 이내", resp), {"3초 이내"})
+        self.assertEqual(reqparams.values_in("접속기록은 12개월 이상 보관", keep), {"1년"})
+        self.assertEqual(reqparams.values_in("접속 기록을 6개월 이상 보관", keep), set())   # 법정 기준보다 짧음
+        self.assertEqual(reqparams.values_in("비밀번호 5회 이상 연속 실패 시 잠금", fail), {"5회"})
+        self.assertEqual(reqparams.values_in("로그인 실패가 3회 넘으면", fail), {"3회"})
+        self.assertEqual(reqparams.values_in("동시 접속자 1,500명 기준", conc), {"1,500명"})
+
+    def test_apply(self):
+        t = skeleton.TOPICS["access"]
+        self.assertEqual(skeleton.detail(t), skeleton.detail(t, None, {}))   # 정하지 않으면 예전 문구
+        self.assertIn("[발주기관 확정 필요: 보관 기간]", skeleton.detail(t))
+        got = skeleton.detail(t, None, {"keep": "2년", "fail": "5회", "mfa": "모든 사용자"})
+        self.assertIn("2년 이상 보관", got)
+        self.assertIn("로그인 5회 연속 실패 시 계정 잠금", got)
+        self.assertIn("모든 사용자에게 2단계 인증", got)
+        self.assertNotIn("발주기관 확정 필요", got)
+        self.assertNotIn("2단계 인증", skeleton.detail(t, None, {"mfa": "적용 안 함"}))
+        self.assertIn("1초 이내에 응답", skeleton.detail(skeleton.TOPICS["response"], None, {"resp": "1초 이내"}))
+
+    def test_param_warnings(self):
+        from .models import DraftItem
+        it = DraftItem(category="PER", name="성능", detail="○ 조회 화면 응답 3초 이내")
+        self.assertEqual(len(drafting.param_warnings(it, {"resp": "2초 이내"})), 1)
+        self.assertEqual(drafting.param_warnings(it, {"resp": "3초 이내"}), [])
+        self.assertEqual(drafting.param_warnings(it, {"keep": "2년"}), [])   # 다른 분류 칸은 안 봄
 
 
 TYPE = dict(seen1="1", system="ERP", biz_type="고도화", seen2="1", source="standard", seen3="1")
@@ -114,6 +146,32 @@ class WizardTests(StaffMixin, TestCase):
 
     def post(self, **data):
         return self.client.post("/drafts/wizard/", data)
+
+    def test_params_fill_skeleton(self):
+        """성능·보안 칸에서 정한 값: 골격 문구에 넣어 꼭 넣고, 같은 주제의 후보는 빼고, meta 에 남겨 빠진 요구사항 화면에서도 씀"""
+        for n in "ST":
+            self.mk(f"ERP 고도화 {n}", ["ERP"], "고도화", [("성능 요구사항", "PER-001", "응답 시간")])
+        base = dict(TYPE, title="우리 ERP 고도화", style_ref="")
+        r = self.post(**base, go="4")
+        self.assertContains(r, "성능 조건 (PER)")
+        self.assertContains(r, "보안 조건 (SER)")
+        self.assertContains(r, 'name="param_resp" value="3초 이내"')   # 흔한 기준 (데이터가 없어도)
+        self.assertContains(r, 'name="param_resp" value="" checked')   # 처음엔 정하지 않음
+        self.assertContains(r, '<span class="tag">응답 시간</span>')   # 대신 뺄 후보
+        picks = [row["key"] for _, _, rows in r.context["res"]["groups"] for row in rows if row["on"]]
+        r = self.post(**base, seen4="1", cats=r.context["cats"], sig=r.context["sig"], pick=picks, go="create",
+                      param_resp="2초 이내", param_keep=reqparams.CUSTOM, param_keep_text="3년", param_fail="")
+        d = Draft.objects.get()
+        self.assertEqual(d.meta["params"], {"resp": "2초 이내", "keep": "3년"})
+        names = [i.name for i in d.items.all()]
+        self.assertNotIn("응답 시간", names)   # 같은 주제 후보는 대신 뺌
+        resp = d.items.get(name="응답시간")
+        self.assertIn("2초 이내에 응답", resp.detail)
+        self.assertIn("3년 이상 보관", d.items.get(name="접근통제 및 인증").detail)
+        # 빠진 요구사항 화면에서 골격을 추가해도 정한 값
+        d.items.filter(name="응답시간").delete()
+        self.client.post(f"/drafts/{d.pk}/gaps/", {"skel": "response"})
+        self.assertIn("2초 이내에 응답", d.items.get(name="응답시간").detail)
 
     def info_projects(self):
         """비교 사업 3곳의 제안요청서 본문·공고에 사업기간·계약방법·금액을 넣음"""

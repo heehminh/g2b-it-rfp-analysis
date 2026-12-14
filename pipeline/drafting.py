@@ -491,7 +491,7 @@ def colloquial_lines(detail: str) -> list[str]:
     return out
 
 
-def lint(item, org_names: list[str] | None = None, biz_type: str = "") -> list[str]:
+def lint(item, org_names: list[str] | None = None, biz_type: str = "", params: dict | None = None) -> list[str]:
     final = item.detail or item.suggested_detail
     text = " ".join([item.name, item.definition, final])
     flat = re.sub(r"\s", "", text)
@@ -501,7 +501,24 @@ def lint(item, org_names: list[str] | None = None, biz_type: str = "") -> list[s
     for n in (org_names if org_names is not None else _org_names()):
         if n in flat and any(not _cited(x, m.start(), m.end()) for x in lines for m in re.finditer(re.escape(n), x)):
             warnings.append(f"다른 기관 이름: '{n}'")
-    return warnings + leftover_warnings(item, biz_type)
+    return warnings + leftover_warnings(item, biz_type) + param_warnings(item, params)
+
+
+def param_warnings(item, params: dict | None) -> list[str]:
+    """성능·보안 고르기 칸에서 정한 값(Draft.meta["params"])과 다른 수치가 세부내용에 있으면 알림
+    (다른 기관 제안요청서에서 가져온 '3초 이내'가 고른 '2초 이내'와 함께 들어간 경우)"""
+    from . import reqparams
+    out = []
+    text = item.detail or item.suggested_detail or ""
+    for key, chosen in (params or {}).items():
+        p = reqparams.BY_KEY.get(key)
+        if not p or p.pattern is None or item.category != p.category:
+            continue
+        want = reqparams.values_in(chosen if key != "resp" else f"응답 {chosen}", p) or {chosen}
+        other = sorted(reqparams.values_in(text, p) - want)
+        if other:
+            out.append(f"{p.label}을(를) '{chosen}'(으)로 정했는데 다른 값이 있음: {', '.join(other)}")
+    return out
 
 
 # 기관 이름 바로 앞뒤(같은 줄)에 지침·가이드를 가리키는 말이 있으면 다른 사업의 흔적이 아니라 인용.

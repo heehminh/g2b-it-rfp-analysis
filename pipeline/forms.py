@@ -228,9 +228,20 @@ class WizardCriteriaForm(forms.Form):
                                widget=forms.TextInput(attrs={"placeholder": "전자결재 연계, 모바일 조회"}))
 
     def __init__(self, *args, **kwargs):
+        from . import reqparams
         from .wizard import CRITERIA
         super().__init__(*args, **kwargs)
         self.fields["cats"].choices = [(c, f"{name} ({c})") for c, name, _ in CRITERIA]
+        # 성능·보안 고르기 칸 (reqparams): 4단계에선 라디오·입력 칸으로 따로 그리고, 다른 단계에선 숨은 칸으로 들고 다님
+        for p in reqparams.PARAMS:
+            self.fields[f"param_{p.key}"] = forms.CharField(required=False, max_length=100, widget=forms.HiddenInput)
+            self.fields[f"param_{p.key}_text"] = forms.CharField(required=False, max_length=100, widget=forms.HiddenInput)
+
+    def params(self, cats) -> dict:
+        """고른 분류(성능·보안)의 칸 중 정한 것만 {키: 값}"""
+        from . import reqparams
+        got = reqparams.picked(self.cleaned_data if self.is_bound and self.is_valid() else {})
+        return {k: v for k, v in got.items() if reqparams.BY_KEY[k].category in cats}
 
 
 class DraftItemForm(forms.ModelForm):

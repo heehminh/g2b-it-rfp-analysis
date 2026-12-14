@@ -10,7 +10,7 @@ import re
 
 from django.db import transaction
 
-from . import coverage, drafting, gaps, skeleton, stdreq, style
+from . import coverage, drafting, gaps, reqparams, skeleton, stdreq, style
 from .models import Assist, Draft, DraftItem, ReqCategory, Requirement, StdRequirement
 
 BIZ_TYPES = ("신규 구축", "고도화", "유지보수·운영", "ISP·컨설팅")
@@ -179,13 +179,19 @@ def _clean_name(name: str) -> str:
 
 
 @transaction.atomic
-def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], trend=(), skeleton_keys=()) -> Draft:
+def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], trend=(), skeleton_keys=(),
+                 params=None) -> Draft:
     """고른 후보(candidates 의 행)와 새로 만들 이름으로 초안을 만든다.
     info: title·system·biz_type·style_ref·meta. 번호는 분류마다 1부터 (빈 초안이라 겹치지 않음).
     세부내용: 표준 요구사항 사전(stdreq)에 있으면 여러 기관 공통 항목, 없으면 그 묶음의 실제 요구사항 한 건에서 가져옴
     (다른 기관들과 가장 많이 겹치는 것, stdreq.representative).
     trend: 마법사 '최근 늘어나는 요구사항'에서 고른 사전 항목 pk (동향 요구사항은 모든 항목이 선택이라 많은 순으로 넣음)
-    skeleton_keys: 후보에 없어 기본 문구로 새로 넣을 필수 골격 주제 (skeleton.TOPICS 키)"""
+    skeleton_keys: 후보에 없어 기본 문구로 새로 넣을 필수 골격 주제 (skeleton.TOPICS 키)
+    params: 성능·보안 고르기 칸에서 정한 값 (reqparams). meta["params"] 에 남기고, 값을 정한 주제는 골격 문구로 꼭 넣음"""
+    params = dict(params or {})
+    if params:
+        info = {**info, "meta": {**info.get("meta", {}), "params": params}}
+    force = reqparams.topics_of(params)
     draft = Draft.objects.create(owner=owner, title=info["title"], system=info["system"], biz_type=info["biz_type"],
                                  style_ref=info.get("style_ref", ""), meta=info.get("meta", {}),
                                  memo=info.get("memo", ""), template=info.get("template"),
@@ -242,9 +248,10 @@ def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], 
             add(entry.category, entry.name[:200], from_std(entry, optional=True), Assist.STD, entry)
     # 이미 들어간 요구사항의 세부내용에 그 주제가 있으면 넣지 않음 (필수 골격 문구끼리는 보지 않음: 응답시간 문구의 '동시 사용자 수')
     before = list(items)
-    for key in skeleton_keys:
+    for key in dict.fromkeys([*skeleton_keys, *sorted(force)]):
         t = skeleton.TOPICS.get(key)
-        if t and not any(it.category in t.search_cats() and t.matches(f"{it.name} {it.detail}") for it in before):
-            add(t.category, t.name, skeleton.detail(t, profile), Assist.SKELETON, output=t.output)
+        if t and (key in force or not any(it.category in t.search_cats() and t.matches(f"{it.name} {it.detail}")
+                                          for it in before)):
+            add(t.category, t.name, skeleton.detail(t, profile, params), Assist.SKELETON, output=t.output)
     DraftItem.objects.bulk_create(items)
     return draft

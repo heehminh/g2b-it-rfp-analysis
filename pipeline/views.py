@@ -32,7 +32,8 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
-from . import collab, coverage, drafting, gaps, hotterms, infopick, listing, rfpdoc, skeleton, stdreq, store, style, wizard
+from . import (collab, coverage, drafting, gaps, hotterms, infopick, listing, reqparams, rfpdoc, skeleton, stdreq, store,
+               style, wizard)
 from .classify.rules import OTHER as OTHER_FIELD
 from .forms import (META_FIELDS, DraftForm, DraftItemForm, ProfileForm, SearchForm, SignupForm, UploadForm,
                     WizardCriteriaForm, WizardInfoForm, WizardTemplateForm, WizardTypeForm)
@@ -493,6 +494,38 @@ def _old_names(doc: Document) -> list[list[str]]:
     return [x for x in names if (x[0] or "").strip()]
 
 
+def _replaced_by(row: dict, force: set) -> bool:
+    """마법사 후보가 성능·보안 조건으로 쓸 골격 주제와 같은 주제인지 (명칭으로)"""
+    for key in force:
+        t = skeleton.TOPICS[key]
+        if row["category"] in t.search_cats() and t.pattern and t.matches(row["name"]):
+            return True
+    return False
+
+
+PARAM_GROUP_LABELS = {"PER": "성능 조건", "SER": "보안 조건"}
+
+
+def _param_groups(system: str, biz: str, cats, f4, res) -> list[dict]:
+    """4단계 성능·보안 고르기 칸: [{"code", "label", "rows": [{"param", "rows", "pick", "text"}], "replaces": [후보 이름]}]"""
+    groups = {}
+    on_rows = [r for _, _, rows in res["groups"] for r in rows if r.get("on")]
+    for row in reqparams.choices(system, biz, cats):
+        p = row["param"]
+        row["pick"] = (f4[f"param_{p.key}"].value() or "") if f4.is_bound else ""
+        row["text"] = (f4[f"param_{p.key}_text"].value() or "") if f4.is_bound else ""
+        if row["pick"] and row["pick"] != reqparams.CUSTOM and row["pick"] not in {v for v, _ in row["rows"]}:
+            row["text"], row["pick"] = row["pick"], reqparams.CUSTOM   # 목록에 없는 값 (데이터가 바뀜) → 직접입력으로
+        g = groups.setdefault(p.category, {"code": p.category, "label": PARAM_GROUP_LABELS[p.category], "rows": [],
+                                           "topics": set()})
+        g["rows"].append(row)
+        g["topics"].add(p.topic)
+    for g in groups.values():
+        g["replaces"] = [r["name"] for r in on_rows if _replaced_by(r, g["topics"])]
+        g["topic_names"] = [skeleton.TOPICS[k].name for k in sorted(g["topics"])]
+    return list(groups.values())
+
+
 def _info_choices(system: str, biz: str, f3) -> dict:
     """3단계 짧은 칸의 후보 라디오: {칸 이름: {"rows": [(값, 설명)...], "pick": 지금 고른 값}}.
     처음 열 때는 '직접입력'. 후보가 없는 칸은 빠짐 (그냥 입력 칸)"""
@@ -591,11 +624,16 @@ def draft_wizard(request):
         skel_on = set(post.getlist("skel")) if post.get("skel_sig") == skel_sig else set(skel_keys)
         skel_rows = [{"topic": t, "on": t.key in skel_on} for t in res["skeleton"]]
         skel_picked = [t.key for t in res["skeleton"] if t.key in skel_on]
+        # 성능·보안 고르기 칸: 값을 하나라도 정한 주제는 기본 문구에 값을 넣어 꼭 넣고, 같은 주제의 후보는 대신 뺌
+        params = f4.params(cats)
+        param_groups = _param_groups(system, biz, cats, f4, res)
+        force = reqparams.topics_of(params)
+        replaced = [r for r in chosen if _replaced_by(r, force)]   # 만들 때만 뺌 (화면의 체크 수는 그대로)
         if step == 5:
             if picks is None:
                 step = 4
                 messages.info(request, "기준이 바뀌어 요구사항 목록을 다시 만들었습니다. 확인한 뒤 '초안 만들기'를 눌러 주세요.")
-            elif not chosen and not res["missing"] and not trend_picked and not skel_picked:
+            elif not chosen and not res["missing"] and not trend_picked and not skel_picked and not force:
                 step = 4
                 messages.error(request, "넣을 요구사항을 하나 이상 골라 주세요.")
             else:
@@ -612,8 +650,11 @@ def draft_wizard(request):
                     "title": d3["title"], "system": system, "biz_type": biz, "style_ref": d3["style_ref"] or "",
                     "meta": meta, "template": doc, "sections": sections, "old_names": _old_names(doc) if doc else [],
                     "memo": f"초안 만들기 마법사로 만듦: {res['pool_n']}개 비슷한 사업에 많이 나오는 요구사항에서 골랐습니다.",
-                }, chosen, res["missing"], trend=trend_picked, skeleton_keys=skel_picked)
+                }, [r for r in chosen if r not in replaced], res["missing"], trend=trend_picked, skeleton_keys=skel_picked, params=params)
                 messages.info(request, f"요구사항 {draft.items.count()}개로 초안을 만들었습니다. 내용을 확인하고 고쳐 주세요.")
+                if replaced:
+                    messages.info(request, "성능·보안 조건에서 정한 값으로 쓰려고 같은 주제의 후보는 넣지 않았습니다: "
+                                           + ", ".join(r["name"] for r in replaced))
                 if note.get("fallback"):
                     messages.warning(request, "양식 문서에서 목차를 찾지 못해 표준 양식을 썼습니다.")
                 n_spots = len(_name_spots(draft))
@@ -622,7 +663,7 @@ def draft_wizard(request):
                     return redirect("pipeline:draft_names", pk=draft.pk)
                 return redirect("pipeline:draft_detail", pk=draft.pk)
         ctx.update(res=res, sig=sig, n_chosen=len(chosen) + len(trend_picked) + len(skel_picked), cats=cats, keywords=keywords,
-                   skel_rows=skel_rows, skel_sig=skel_sig, categories=dict(ReqCategory.choices),
+                   skel_rows=skel_rows, skel_sig=skel_sig, categories=dict(ReqCategory.choices), param_groups=param_groups,
                    scope_kw=scope_kw[:wizard.MAX_KEYWORDS], scope_kw_more=scope_kw[wizard.MAX_KEYWORDS:],
                    n_must=sum(bool(r.get("must")) for _, _, rows in res["groups"] for r in rows),
                    trend=trend, news_terms=stdreq.news_candidates(),
@@ -724,7 +765,7 @@ def draft_detail(request, pk):
     orgs = drafting._org_names()
     for it in items:
         it.final = it.detail or it.suggested_detail
-        it.warnings = drafting.lint(it, orgs, draft.biz_type)
+        it.warnings = drafting.lint(it, orgs, draft.biz_type, (draft.meta or {}).get("params"))
         it.display_id = profile.req_id(it.category, it.seq)
     duplicates = drafting.duplicate_warnings(items)
     scope_gaps = coverage.scope_gaps(draft, items)
@@ -1115,7 +1156,8 @@ def draft_gaps(request, pk):
             # 필수 골격을 기본 문구로 추가 (확인 전 노란색)
             profile = style.get(draft.style_ref)
             it = DraftItem(draft=draft, category=topic.category, name=topic.name,
-                           detail=skeleton.detail(topic, profile), assist=Assist.SKELETON, output=topic.output,
+                           detail=skeleton.detail(topic, profile, (draft.meta or {}).get("params")),
+                           assist=Assist.SKELETON, output=topic.output,
                            last_editor=request.user)
             it.definition = drafting.default_definition(it, profile)
             _commit_item(draft, it, None, 0)

@@ -122,6 +122,8 @@
   </fieldset>
   {% endfor %}
 
+  {% for g in param_groups %}{% include "pipeline/_wizard_params.html" %}{% endfor %}
+
   {% if skel_rows or n_must %}
   <fieldset class="wiz-group"><legend>{{ biz_type }} 필수 골격 <span class="muted">어느 기관이든 {{ biz_type }} 사업이면 있어야 할 요구사항</span></legend>
     <input type="hidden" name="skel_sig" value="{{ skel_sig }}">
@@ -178,7 +180,7 @@
     if (!input || !custom) return;
     box.addEventListener('change', function (e) {
       if (e.target.type !== 'radio') return;
-      if (e.target === custom) input.focus(); else input.value = e.target.value;
+      if (e.target === custom) input.focus(); else if (e.target.value) input.value = e.target.value;
     });
     input.addEventListener('input', function () { custom.checked = true; });
   });
