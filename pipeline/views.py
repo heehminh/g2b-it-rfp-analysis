@@ -32,7 +32,7 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
-from . import collab, drafting, gaps, hotterms, listing, rfpdoc, stdreq, store, style, wizard
+from . import collab, coverage, drafting, gaps, hotterms, listing, rfpdoc, stdreq, store, style, wizard
 from .classify.rules import OTHER as OTHER_FIELD
 from .forms import (META_FIELDS, DraftForm, DraftItemForm, ProfileForm, SearchForm, SignupForm, UploadForm,
                     WizardCriteriaForm, WizardInfoForm, WizardTemplateForm, WizardTypeForm)
@@ -692,6 +692,7 @@ def draft_detail(request, pk):
         it.warnings = drafting.lint(it, orgs, draft.biz_type)
         it.display_id = profile.req_id(it.category, it.seq)
     duplicates = drafting.duplicate_warnings(items)
+    scope_gaps = coverage.scope_gaps(draft, items)
     n_check = sum(it.needs_check for it in items)
     problems = [(it.display_id, it.name, it.problem) for it in items if it.problem]
     _, parts = rfpdoc.overview_parts(draft)
@@ -704,7 +705,7 @@ def draft_detail(request, pk):
     foreign = rfpdoc.other_orgs(draft.sections or [], orgs, ours) if draft.sections and not ours else {}
     return render(request, "pipeline/draft_detail.html", {
         "draft": draft, "items": items, "problems": problems, "profile": profile, "n_check": n_check,
-        "duplicates": duplicates, "n_warned": sum(bool(it.warnings) for it in items),
+        "duplicates": duplicates, "n_warned": sum(bool(it.warnings) for it in items), "scope_gaps": scope_gaps,
         "check_assist": CHECK_ASSIST,
         "sections": rfpdoc.sections_of(draft), "kind_labels": rfpdoc.KIND_LABELS,
         "empty_parts": [t for t, text, _ in parts if not text],
@@ -1082,6 +1083,7 @@ def draft_gaps(request, pk):
             draft.save(update_fields=["dismissed_gaps"])
         return redirect("pipeline:draft_gaps", pk=draft.pk)
     res = gaps.find_gaps(draft)
+    scope_gaps = coverage.scope_gaps(draft)
     # 관리·안전 같은 공통 항목이 위를 차지하지 않게 분류별로 나눠 보여 줌 (기본: 기능 요구사항)
     counts = {}
     for g in res["items"]:
@@ -1091,5 +1093,6 @@ def draft_gaps(request, pk):
     res["items"] = [g for g in res["items"] if g["category"] == cat][:gaps.MAX_ITEMS]
     tabs = [(c, label, counts[c]) for c, label in ReqCategory.choices if c in counts]
     return render(request, "pipeline/draft_gaps.html", {"draft": draft, "res": res, "cat": cat, "tabs": tabs,
+                                                          "scope_gaps": scope_gaps,
                                                           "categories": dict(ReqCategory.choices),
                                                           "can_edit": collab.RANK[role] >= collab.RANK[collab.EDITOR]})

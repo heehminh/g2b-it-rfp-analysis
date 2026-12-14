@@ -1874,3 +1874,44 @@ class DraftLintTests(SimpleTestCase):
         self.assertIn("SFR-002 '세무관리' 안에 '연말정산'", w[0])
         self.assertIn("SFR-021", w[1])
         self.assertIn("SFR-024", w[1])
+
+
+class ScopeCoverageTests(SimpleTestCase):
+    """사업 범위·목표 글과 요구사항 대조 (2026-12-14 예시 초안 8번의 범위·목표)"""
+    def it(self, cat, name, detail):
+        from types import SimpleNamespace
+        return SimpleNamespace(category=cat, name=name, definition="", detail=detail, suggested_detail="")
+
+    def gaps(self, meta, items):
+        from types import SimpleNamespace
+
+        from . import coverage
+        return coverage.scope_gaps(SimpleNamespace(meta=meta), items)
+
+    def test_example_draft(self):
+        meta = {"scope": "재무회계, 관리회계, 예산관리 모듈 구축\r\n구매·자재·계약 모듈 구축\r\n"
+                         "전자결재·그룹웨어 등 내외부 시스템 연계\r\n기존 시스템 데이터 이관 및 검증",
+                "goal": "모바일 결재·조회 및 경영정보 대시보드 제공"}
+        items = [self.it("SFR", "결산/재무제표 관리", "◦ 손익계산서·원가보고서 조회 기능"),
+                 self.it("SFR", "예산편성 관리", "◦ 본예산 편성"),
+                 self.it("SFR", "구매관리", "◦ 구매 요청"),
+                 self.it("SFR", "전자결재", "◦ 결재처리\n◦ 급여 연계"),
+                 self.it("SFR", "급여 기준", "◦ 정규직, 계약직 급여 기준"),
+                 self.it("DAR", "데이터 표준", "◦ 데이터 값 검증")]
+        got = {g["name"]: g for g in self.gaps(meta, items)}
+        # 결산의 '원가보고서'는 관리회계가 아님, '계약직'은 계약이 아님, 기능의 '급여 연계'는 연계 요구사항이 아님
+        self.assertEqual(list(got), ["관리회계", "자재", "계약", "전자결재 연계", "그룹웨어 연계", "데이터 이관",
+                                     "모바일 결재", "경영정보 대시보드"])
+        self.assertEqual(got["전자결재 연계"]["category"], "SIR")
+        self.assertTrue(got["전자결재 연계"]["no_sir"])
+        self.assertEqual(got["데이터 이관"]["category"], "DAR")
+        self.assertEqual(got["데이터 이관"]["missing"], ["이관"])
+        self.assertEqual(got["모바일 결재"]["missing"], ["모바일"])
+
+    def test_covered(self):
+        meta = {"scope": "구매·자재 모듈 구축\r\n그룹웨어 연계", "goal": "모바일 결재 확대"}
+        items = [self.it("SFR", "자재관리", "◦ 입고·출고 관리"), self.it("SFR", "발주 관리", "◦ 발주서 작성"),
+                 self.it("SFR", "모바일 결재", "◦ 모바일 결재 기능"),
+                 self.it("SIR", "그룹웨어 연계", "◦ 그룹웨어와 조직 동기화")]
+        self.assertEqual(self.gaps(meta, items), [])
+        self.assertEqual(self.gaps({}, items), [])

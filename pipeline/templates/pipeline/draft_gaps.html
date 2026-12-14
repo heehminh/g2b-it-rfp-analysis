@@ -6,6 +6,25 @@
 <p class="muted"><a href="{% url 'pipeline:draft_detail' draft.pk %}">← 초안으로</a></p>
 
 <div class="page">
+<h2>사업 범위·목표에 있는데 요구사항에 없는 것</h2>
+{% if not draft.meta.scope and not draft.meta.goal %}<p class="muted">초안 정보에 사업 범위·목표가 없어 대조하지 않았습니다.</p>
+{% elif scope_gaps %}
+<p class="muted">기본정보에 적은 사업 범위·목표를 쉼표·가운뎃점으로 나눠, 그 말(같은 뜻 말 포함)이 어느 요구사항의 명칭·정의·세부내용에도 없는 것을 보여 줍니다.
+  '연계'가 든 줄은 연계 요구사항(SIR)에서만 찾습니다.</p>
+<table>
+<tr><th>빠진 것</th><th>적은 곳</th><th>넣을 분류</th><th></th></tr>
+{% for g in scope_gaps %}
+<tr>
+  <td><b>{{ g.name }}</b>{% if g.missing|length > 0 and g.missing|join:" " != g.name %} <span class="muted">— 없는 말: {{ g.missing|join:", " }}</span>{% endif %}</td>
+  <td>{{ g.source }}: <span class="muted">{{ g.line|truncatechars:50 }}</span></td>
+  <td>{{ categories|get_item:g.category }}{% if g.no_sir %} <span class="warn">(연계 요구사항이 하나도 없음)</span>{% endif %}</td>
+  <td>{% if can_edit %}<a class="btn small" href="{% url 'pipeline:item_new' draft.pk %}?name={{ g.name|urlencode }}&category={{ g.category }}">추가</a>{% endif %}</td>
+</tr>
+{% endfor %}
+</table>
+{% else %}<p>사업 범위·목표에 적은 말은 모두 요구사항에 있습니다.</p>{% endif %}
+
+<h2>비슷한 사업에는 있는데 초안에 없는 것</h2>
 <p>초안의 분야:
   {% for f in res.fields %}<span class="tag">{{ f }}</span> {% endfor %}
   <span class="muted">(대상 시스템 '{{ draft.system|default:"-" }}'과 사업명으로 판정)</span></p>
