@@ -547,6 +547,13 @@ def draft_wizard(request):
         cats = f4.cleaned_data.get("cats", []) if f4.is_bound else wizard.DEFAULT_CATS.get(biz, [])
         keywords = wizard.keywords_of(f4.cleaned_data.get("keywords", "") if f4.is_bound else "")
         title = f3.cleaned_data.get("title", "")
+        scope_kw = []
+        if not f4.is_bound:
+            # 4단계를 처음 열 때: 사업 범위·목표에 적었는데 처음 체크된 후보에 없는 기능을 '꼭 넣을 기능'에 미리 넣음
+            meta3 = {k: f3.cleaned_data.get(k, "") for k in ("scope", "goal")}
+            scope_kw = wizard.scope_keywords(wizard.candidates(system, biz, cats, [], title=title), meta3)
+            keywords = scope_kw[:wizard.MAX_KEYWORDS]
+            f4.initial["keywords"] = ", ".join(keywords)
         sig = wizard.signature(system, biz, sorted(cats), keywords, title)
         res = wizard.candidates(system, biz, cats, keywords, title=title)
         picks = set(post.getlist("pick")) if post.get("sig") == sig else None   # 기준이 바뀌면 처음 체크 상태로
@@ -598,6 +605,7 @@ def draft_wizard(request):
                 return redirect("pipeline:draft_detail", pk=draft.pk)
         ctx.update(res=res, sig=sig, n_chosen=len(chosen) + len(trend_picked) + len(skel_picked), cats=cats, keywords=keywords,
                    skel_rows=skel_rows, skel_sig=skel_sig, categories=dict(ReqCategory.choices),
+                   scope_kw=scope_kw[:wizard.MAX_KEYWORDS], scope_kw_more=scope_kw[wizard.MAX_KEYWORDS:],
                    n_must=sum(bool(r.get("must")) for _, _, rows in res["groups"] for r in rows),
                    trend=trend, news_terms=stdreq.news_candidates(),
                    n_std=sum(bool(r.get("std")) for _, _, rows in res["groups"] for r in rows),

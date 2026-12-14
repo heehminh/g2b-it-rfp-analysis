@@ -10,7 +10,7 @@ import re
 
 from django.db import transaction
 
-from . import drafting, gaps, skeleton, stdreq, style
+from . import coverage, drafting, gaps, skeleton, stdreq, style
 from .models import Assist, Draft, DraftItem, ReqCategory, Requirement, StdRequirement
 
 BIZ_TYPES = ("신규 구축", "고도화", "유지보수·운영", "ISP·컨설팅")
@@ -112,11 +112,20 @@ def candidates(system: str, biz_type: str, cats: list[str], keywords: list[str],
     kw_norm = [(k, gaps.normalize(k)) for k in keywords]
     matched_kw = set()
     by_cat = {c: [] for c in wanted}
-    for it in res["items"]:
-        # 묶음 대표(key)는 묶음의 첫 명칭이라 화면 이름(name)과 다를 수 있음 → 둘 다 봄
-        if it["category"] not in by_cat or is_vague(it["key"]) or is_vague(it["name"]):
-            continue
-        hit = [k for k, n in kw_norm if n and n in it["key"]]
+    pool = [it for it in res["items"]
+            # 묶음 대표(key)는 묶음의 첫 명칭이라 화면 이름(name)과 다를 수 있음 → 둘 다 봄
+            if it["category"] in by_cat and not is_vague(it["key"]) and not is_vague(it["name"])]
+    # '꼭 넣을 기능' 하나는 가장 잘 맞는 후보 하나에만 (짧은 말 '계약'이 '위탁계약관리'까지 모두 체크하지 않게, 2026-12-14):
+    # 명칭이 그 말로 시작 → 명칭이 짧음 → 사업 많음 순
+    best = {}
+    for k, n in kw_norm:
+        # 화면 이름으로만 찾음: 묶음 대표(key)가 화면 이름과 전혀 다른 묶음이 있음 ('수주자재재고…' 묶음의 이름이 '대출 관리')
+        hits = [it for it in pool if n and n in gaps.normalize(it["name"])]
+        if hits:
+            best[k] = min(hits, key=lambda it: (not gaps.normalize(it["name"]).startswith(n), len(it["name"]),
+                                                -it["n_projects"]))["key"]
+    for it in pool:
+        hit = [k for k, _ in kw_norm if best.get(k) == it["key"]]
         if it["n_projects"] < floor and not hit:
             continue
         matched_kw.update(hit)
@@ -142,6 +151,26 @@ def candidates(system: str, biz_type: str, cats: list[str], keywords: list[str],
     new_skeleton = skeleton.apply_to_candidates(biz_type, groups, wanted)
     return {**res, "groups": groups, "floor": floor, "near_n": len(near), "skeleton": new_skeleton,
             "missing": [k for k, _ in kw_norm if k not in matched_kw]}
+
+
+def scope_keywords(res: dict, meta: dict) -> list[str]:
+    """사업 범위·목표 조각 중 처음 체크된 후보 명칭에 없는 기능 → '꼭 넣을 기능' 후보 (4단계를 처음 열 때 미리 넣음).
+    연계 줄(연계 요구사항에서 다룸)과 이관·교육·보안·성능·인프라 조각(필수 골격·다른 분류에서 다룸)은 뺌.
+    짧은 말('인사')이 이미 체크된 후보('인사정보 관리')에 있으면 넣지 않음 — 넣으면 그 말이 든 후보가 모두 체크되므로"""
+    names = "\n".join(r["name"] for _, _, rows in res["groups"] for r in rows if r["checked"])
+    out = []
+    for key in ("scope", "goal"):
+        for line in (meta.get(key) or "").splitlines():
+            # 줄 전체가 다른 분류의 일이면 건너뜀 ('데이터 이관 및 검증'의 '검증', '교육 및 안정화 지원')
+            if coverage.LINK.search(line) or coverage._category("", [line]) != "SFR":
+                continue
+            for toks in coverage._chunks(line):
+                kw = " ".join(toks)
+                if kw in out or coverage._category("", toks) != "SFR":
+                    continue
+                if any(not coverage._found(t, names) for t in toks):
+                    out.append(kw)
+    return out
 
 
 def _clean_name(name: str) -> str:
@@ -197,6 +226,9 @@ def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], 
         # 목록에 없던 기능: 사전에서 이름으로 찾고, 없으면 한 건씩 비슷한 요구사항을 찾아 채움 (최대 MAX_KEYWORDS 건이라 몇 초 안)
         index = index or stdreq.Index(draft.system)
         entry = index.find(name, "SFR")
+        # 사전 명칭에 그 말이 통째로 있을 때만 ('관리회계'가 '일반회계-기준정보'로 잡히지 않게, 2026-12-14)
+        if entry and gaps.normalize(name) not in gaps.normalize(entry.name):
+            entry = None
         if entry and (detail := from_std(entry)):
             add("SFR", name[:200], detail, Assist.STD, entry)
             continue

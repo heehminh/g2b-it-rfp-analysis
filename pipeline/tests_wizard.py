@@ -115,7 +115,9 @@ class WizardTests(StaffMixin, TestCase):
         self.assertContains(r, "고도화 필수 골격")
         self.assertEqual(Draft.objects.count(), 0)   # 만들기 전에는 저장하지 않음
         cats = r.context["cats"]
-        r = self.post(**base, seen4="1", cats=cats, sig=sig, pick=picks, go="create")
+        keywords = r.context["keywords"]
+        self.assertEqual(keywords, ["모바일 결재"])   # 목표에서 미리 넣음 (후보에 없어 새 기능으로)
+        r = self.post(**base, seen4="1", cats=cats, sig=sig, pick=picks, keywords=", ".join(keywords), go="create")
         d = Draft.objects.get()
         self.assertRedirects(r, f"/drafts/{d.pk}/")
         self.assertEqual((d.biz_type, d.meta["org"], d.meta["period"]), ("고도화", "우리공사", "8개월"))
@@ -123,7 +125,8 @@ class WizardTests(StaffMixin, TestCase):
         self.assertIsNone(d.template)
         self.assertEqual([x["kind"] for x in d.sections][:5], ["overview", "common", "common", "common", "requirements"])
         items = list(d.items.all())
-        self.assertEqual(len(items), len(picks) + len(skel))
+        self.assertEqual(len(items), len(picks) + len(skel) + len(keywords))
+        self.assertTrue(any(i.name == "모바일 결재" for i in items))
         self.assertEqual(len({i.req_id for i in items}), len(items))
         sk = [i for i in items if i.assist == "skeleton"]
         self.assertEqual(sorted(i.name for i in sk), sorted(t.name for t in skel))
@@ -133,6 +136,29 @@ class WizardTests(StaffMixin, TestCase):
         self.assertIn("권한 변경 이력", auth.detail)
         self.assertTrue(auth.definition and auth.output)
         self.assertTrue(any(i.category == "SER" for i in items))   # 고도화 기본 분류에 보안이 있음
+
+    def test_scope_prefills_keywords(self):
+        """4단계를 처음 열면 범위·목표에 적었는데 처음 체크된 후보에 없는 기능을 '꼭 넣을 기능'에 미리 넣음"""
+        base = dict(TYPE, title="우리 ERP 고도화", org="우리공사", style_ref="",
+                    scope="통합 검색 고도화\n그룹웨어 연계\n기존 데이터 이관 및 검증", goal="모바일 결재·조회 제공")
+        r = self.post(**base, go="4")
+        # 통합 검색: 이미 체크됨, 연계 줄·이관 줄: 다른 분류, '조회': 흔한 말
+        self.assertEqual(r.context["scope_kw"], ["모바일 결재"])
+        self.assertContains(r, 'value="모바일 결재"')
+        self.assertEqual(r.context["res"]["missing"], ["모바일 결재"])
+        # 사용자가 지우고 다시 만들면 다시 넣지 않음
+        r = self.post(**base, seen4="1", cats=r.context["cats"], keywords="", go="4")
+        self.assertEqual(r.context["keywords"], [])
+        self.assertFalse(r.context["scope_kw"])
+
+    def test_keyword_checks_best_candidate_only(self):
+        """'꼭 넣을 기능' 하나는 가장 잘 맞는 후보 하나만 (짧은 말이 그 말이 든 후보를 모두 체크하지 않게)"""
+        for i in range(2):
+            self.mk(f"ERP 고도화 K{i}", ["ERP"], "고도화", [("기능 요구사항", "SFR-010", "위탁계약관리"),
+                                                         ("기능 요구사항", "SFR-011", "계약 관리")])
+        res = wizard.candidates("ERP", "고도화", [], ["계약"])
+        hit = [r["name"] for _, _, rows in res["groups"] for r in rows if r["matched"]]
+        self.assertEqual(hit, ["계약 관리"])
 
     def test_skeleton_can_be_unchecked(self):
         base = dict(TYPE, title="우리 ERP 고도화", org="우리공사", style_ref="")
@@ -1969,3 +1995,14 @@ class SkeletonTests(SimpleTestCase):
         self.assertIn("\n  - 이관 대상", d)
         w = drafting.leftover_warnings(self.it("DAR", t.name, d))
         self.assertTrue(any("자리표시" in x for x in w), w)
+
+
+class ScopeKeywordTests(SimpleTestCase):
+    def test_scope_keywords(self):
+        rows = [{"name": "구매관리", "checked": False}, {"name": "인사정보 관리", "checked": True},
+                {"name": "전표관리", "checked": True}]
+        res = {"groups": [("SFR", "기능", rows)]}
+        meta = {"scope": "재무회계, 관리회계 모듈 구축\r\n인사·구매자재 모듈\r\n전자결재 연계\r\n사용자 교육 및 안정화 지원",
+                "goal": "클라우드 기반 인프라\r\n경영정보 대시보드 제공"}
+        # 재무회계 ← 전표, 인사 ← 인사정보 (체크됨), 구매는 후보에 있어도 체크 안 됐으므로 넣음
+        self.assertEqual(wizard.scope_keywords(res, meta), ["관리회계", "구매", "자재", "경영정보 대시보드"])

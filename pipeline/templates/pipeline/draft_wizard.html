@@ -87,6 +87,9 @@
     {% for c, name, desc in criteria %}<label class="wiz-opt"><input type="checkbox" name="cats" value="{{ c }}"{% if c in cats %} checked{% endif %}> <b>{{ name }}</b> <span class="muted">{{ desc }}</span></label>{% endfor %}
   </fieldset>
   {% include "pipeline/_field.html" with f=f4.keywords %}
+  {% if scope_kw %}<p class="muted">3단계의 사업 범위·목표에 적었는데 처음 체크된 후보에 없는 기능을 '꼭 넣을 기능'에 미리 넣었습니다:
+    {% for k in scope_kw %}<span class="tag">{{ k }}</span> {% endfor %}— 필요 없으면 지우고 '기준대로 목록 다시 만들기'를 누르세요.
+    {% if scope_kw_more %}<br><span class="warn">최대 5개라 넣지 못한 것: {{ scope_kw_more|join:", " }} — 초안을 만든 뒤 직접 추가하세요.</span>{% endif %}</p>{% endif %}
   <p><button type="submit" name="go" value="4" class="light" data-busy="요구사항 후보를 다시 고르는 중입니다">기준대로 목록 다시 만들기</button>
     <span class="muted">기준을 바꾸면 체크가 처음 상태로 돌아갑니다.</span></p>
 
