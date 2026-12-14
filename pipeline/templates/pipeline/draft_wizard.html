@@ -14,7 +14,8 @@
 {% if step != 3 and "3" in seen %}{% for f in f3 %}{{ f.as_hidden }}{% endfor %}<input type="hidden" name="seen3" value="1">{% endif %}
 {% if step != 4 and "4" in seen %}{% for f in f4 %}{{ f.as_hidden }}{% endfor %}<input type="hidden" name="seen4" value="1">
   <input type="hidden" name="sig" value="{{ carry_sig }}">{% for k in carry_picks %}<input type="hidden" name="pick" value="{{ k }}">{% endfor %}
-  {% for k in carry_trend %}<input type="hidden" name="trend" value="{{ k }}">{% endfor %}{% endif %}
+  {% for k in carry_trend %}<input type="hidden" name="trend" value="{{ k }}">{% endfor %}
+  <input type="hidden" name="skel_sig" value="{{ carry_skel_sig }}">{% for k in carry_skel %}<input type="hidden" name="skel" value="{{ k }}">{% endfor %}{% endif %}
 
 {% if step == 1 %}
   <input type="hidden" name="seen1" value="1">
@@ -118,6 +119,20 @@
   </fieldset>
   {% endfor %}
 
+  {% if skel_rows or n_must %}
+  <fieldset class="wiz-group"><legend>{{ biz_type }} 필수 골격 <span class="muted">어느 기관이든 {{ biz_type }} 사업이면 있어야 할 요구사항</span></legend>
+    <input type="hidden" name="skel_sig" value="{{ skel_sig }}">
+    {% if n_must %}<p class="muted">위 목록에서 {{ n_must }}개를 필수 골격으로 체크했습니다 <span class="tag">필수</span>.</p>{% endif %}
+    {% if skel_rows %}<p>비교 사업 후보에 없어 <b>기본 문구</b>로 새로 넣습니다. 기관이 정할 값은 '[발주기관 확정 필요: …]'로 들어가니 초안에서 채우세요.</p>
+    <table>
+      {% for s in skel_rows %}<tr>
+        <td><input type="checkbox" name="skel" value="{{ s.topic.key }}" id="skel-{{ s.topic.key }}"{% if s.on %} checked{% endif %}></td>
+        <td><label for="skel-{{ s.topic.key }}"><b>{{ s.topic.name }}</b></label> <span class="muted">{{ categories|get_item:s.topic.category }}</span></td>
+      </tr>{% endfor %}
+    </table>{% endif %}
+  </fieldset>
+  {% endif %}
+
   {% if trend %}
   <fieldset class="wiz-group"><legend>최근 늘어나는 요구사항 (선택) <span class="muted">{{ trend|length }}개</span></legend>
     <p class="muted">제안요청서에 나오는 사업 비율이 반기마다 늘어나는 요구사항과, 생성형 AI 같은 새 기술 요구사항입니다. 처음에는 체크하지 않습니다 — 우리 사업에 필요한지 보고 고르세요.
@@ -155,7 +170,7 @@
 (function () {
   var form = document.querySelector('[data-wizard]'), out = form && form.querySelector('[data-count]');
   if (!out) return;
-  form.addEventListener('change', function () { out.textContent = form.querySelectorAll('input[name=pick]:checked, input[name=trend]:checked').length; });
+  form.addEventListener('change', function () { out.textContent = form.querySelectorAll('input[name=pick]:checked, input[name=trend]:checked, input[name=skel]:checked').length; });
 })();
 </script>
 {% endblock %}

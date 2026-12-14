@@ -71,6 +71,19 @@ class GapTests(StaffMixin, TestCase):
         self.assertIn(key, self.draft.dismissed_gaps)
         self.assertNotIn(key, [i["key"] for i in gaps.find_gaps(self.draft)["items"]])
 
+    def test_skeleton_add_from_gaps_page(self):
+        """필수 골격에서 빠진 것을 기본 문구로 추가 (확인 전, 분류 안 다음 번호)"""
+        self.draft.biz_type = "유지보수·운영"
+        self.draft.save()
+        r = self.client.get(f"/drafts/{self.draft.pk}/gaps/")
+        self.assertContains(r, "유지보수·운영 필수 골격에서 빠진 것")
+        self.assertContains(r, 'value="backup"')
+        self.client.post(f"/drafts/{self.draft.pk}/gaps/", {"skel": "backup"})
+        it = self.draft.items.get(name="백업 및 복구")
+        self.assertEqual((it.category, it.assist), ("SER", "skeleton"))
+        self.assertTrue(it.needs_check and it.definition and it.output)
+        self.assertNotContains(self.client.get(f"/drafts/{self.draft.pk}/gaps/"), 'value="backup"')
+
     def test_item_form_prefill(self):
         r = self.client.get(f"/drafts/{self.draft.pk}/items/new/?name=통합검색&category=SER")
         html = r.content.decode()

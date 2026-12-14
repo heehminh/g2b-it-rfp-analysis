@@ -110,6 +110,9 @@ class WizardTests(StaffMixin, TestCase):
         self.assertContains(r, "고도화 사업 <b>3개</b>")
         sig = r.context["sig"]
         picks = [row["key"] for _, _, rows in r.context["res"]["groups"] for row in rows if row["on"]]
+        skel = [s["topic"] for s in r.context["skel_rows"] if s["on"]]   # 후보에 없는 필수 골격 (처음엔 모두 체크)
+        self.assertTrue(skel)
+        self.assertContains(r, "고도화 필수 골격")
         self.assertEqual(Draft.objects.count(), 0)   # 만들기 전에는 저장하지 않음
         cats = r.context["cats"]
         r = self.post(**base, seen4="1", cats=cats, sig=sig, pick=picks, go="create")
@@ -120,13 +123,36 @@ class WizardTests(StaffMixin, TestCase):
         self.assertIsNone(d.template)
         self.assertEqual([x["kind"] for x in d.sections][:5], ["overview", "common", "common", "common", "requirements"])
         items = list(d.items.all())
-        self.assertEqual(len(items), len(picks))
+        self.assertEqual(len(items), len(picks) + len(skel))
         self.assertEqual(len({i.req_id for i in items}), len(items))
+        sk = [i for i in items if i.assist == "skeleton"]
+        self.assertEqual(sorted(i.name for i in sk), sorted(t.name for t in skel))
+        self.assertTrue(all(i.needs_check and i.output for i in sk))
         auth = next(i for i in items if i.name == "권한 관리")
         self.assertEqual((auth.req_id, auth.assist), ("SFR-001", "similar"))
         self.assertIn("권한 변경 이력", auth.detail)
         self.assertTrue(auth.definition and auth.output)
         self.assertTrue(any(i.category == "SER" for i in items))   # 고도화 기본 분류에 보안이 있음
+
+    def test_skeleton_can_be_unchecked(self):
+        base = dict(TYPE, title="우리 ERP 고도화", org="우리공사", style_ref="")
+        r = self.post(**base, go="4")
+        picks = [row["key"] for _, _, rows in r.context["res"]["groups"] for row in rows if row["on"]]
+        self.post(**base, seen4="1", cats=r.context["cats"], sig=r.context["sig"], pick=picks,
+                  skel_sig=r.context["skel_sig"], go="create")   # 필수 골격 체크를 모두 끔
+        self.assertFalse(Draft.objects.get().items.filter(assist="skeleton").exists())
+
+    def test_skeleton_checks_matching_candidate(self):
+        """필수 골격 주제에 맞는 후보가 있으면 새로 넣지 않고 그 후보를 체크 ('필수' 표시)"""
+        from unittest import mock
+        with mock.patch.object(wizard, "PRESELECT_SCORE", 2.0), mock.patch.object(wizard, "MIN_PICK", 0):
+            res = wizard.candidates("ERP", "고도화", ["SER"], [])
+        ser = {r["name"]: r for c, _, rows in res["groups"] if c == "SER" for r in rows}
+        self.assertTrue(ser["개인정보 보호"]["checked"] and ser["개인정보 보호"]["must"])
+        keys = [t.key for t in res["skeleton"]]
+        self.assertNotIn("privacy", keys)
+        self.assertIn("access", keys)
+        self.assertNotIn("response", keys)   # 성능 분류를 고르지 않음
 
     def test_standard_template_follows_biz_type(self):
         """표준 양식: 고도화는 구축 양식, ISP·컨설팅은 컨설팅 양식 (화면 이름과 만든 초안의 장 본문)"""
@@ -1915,3 +1941,31 @@ class ScopeCoverageTests(SimpleTestCase):
                  self.it("SIR", "그룹웨어 연계", "◦ 그룹웨어와 조직 동기화")]
         self.assertEqual(self.gaps(meta, items), [])
         self.assertEqual(self.gaps({}, items), [])
+
+
+class SkeletonTests(SimpleTestCase):
+    def it(self, cat, name, detail=""):
+        from types import SimpleNamespace
+        return SimpleNamespace(category=cat, name=name, definition="", detail=detail, suggested_detail="")
+
+    def test_missing(self):
+        from . import skeleton
+        items = [self.it("DAR", "자료이관"), self.it("SIR", "그룹웨어 연계"), self.it("SER", "보안", "◦ 개인정보 암호화"),
+                 self.it("PER", "오류 응답시간"), self.it("SFR", "교육계획 수립", "◦ 사용자 교육")]
+        got = [t.key for t in skeleton.missing("신규 구축", items)]
+        self.assertNotIn("migration", got)
+        self.assertNotIn("interface", got)
+        self.assertNotIn("privacy", got)
+        self.assertIn("response", got)    # 오류 응답시간은 화면 응답시간이 아님
+        self.assertIn("education", got)   # 교육은 프로젝트 지원(PSR)에서 찾음
+        self.assertEqual(skeleton.missing("모를 때", items), [])
+        self.assertEqual([t.key for t in skeleton.missing("ISP·컨설팅", [])], ["asis", "tobe", "roadmap", "privacy", "project"])
+
+    def test_detail_and_slots_flagged(self):
+        from . import skeleton
+        t = skeleton.TOPICS["migration"]
+        d = skeleton.detail(t, style.DEFAULT)
+        self.assertTrue(d.startswith(style.DEFAULT.bullet + " "))
+        self.assertIn("\n  - 이관 대상", d)
+        w = drafting.leftover_warnings(self.it("DAR", t.name, d))
+        self.assertTrue(any("자리표시" in x for x in w), w)

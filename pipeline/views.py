@@ -32,13 +32,13 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
-from . import collab, coverage, drafting, gaps, hotterms, listing, rfpdoc, stdreq, store, style, wizard
+from . import collab, coverage, drafting, gaps, hotterms, listing, rfpdoc, skeleton, stdreq, store, style, wizard
 from .classify.rules import OTHER as OTHER_FIELD
 from .forms import (META_FIELDS, DraftForm, DraftItemForm, ProfileForm, SearchForm, SignupForm, UploadForm,
                     WizardCriteriaForm, WizardInfoForm, WizardTemplateForm, WizardTypeForm)
 from .models import (Document, Draft, DraftItem, DraftMember, DraftRole, Notice, Project, ReqCategory,
                      Requirement, Run)
-from .models import CHECK_ASSIST
+from .models import CHECK_ASSIST, Assist
 
 
 def _terms(q: str) -> list[str]:
@@ -520,6 +520,7 @@ def draft_wizard(request):
            "biz_types": wizard.BIZ_TYPES, "min_biz": wizard.MIN_BIZ_POOL, "wiz_labels": WIZ_LABELS,
            "carry_sig": post.get("sig", ""), "carry_picks": post.getlist("pick") if post else [],
            "carry_trend": post.getlist("trend") if post else [],
+           "carry_skel": post.getlist("skel") if post else [], "carry_skel_sig": post.get("skel_sig", ""),
            "std_kind": rfpdoc.template_kind(biz), "std_label": f"표준 양식({rfpdoc.TEMPLATE_LABELS[rfpdoc.template_kind(biz)]})",
            "std_source": rfpdoc.TEMPLATE_SOURCES[rfpdoc.template_kind(biz)],
            "kind_labels": rfpdoc.KIND_LABELS}
@@ -559,11 +560,17 @@ def draft_wizard(request):
         for t in trend:
             t["on"] = str(t["pk"]) in trend_on
         trend_picked = [t["pk"] for t in trend if t["on"]]
+        # 필수 골격 중 후보에 없어 기본 문구로 넣을 것: 처음엔 모두 체크, 기준이 바뀌면 다시 모두 체크
+        skel_keys = [t.key for t in res["skeleton"]]
+        skel_sig = wizard.signature(sig, skel_keys)
+        skel_on = set(post.getlist("skel")) if post.get("skel_sig") == skel_sig else set(skel_keys)
+        skel_rows = [{"topic": t, "on": t.key in skel_on} for t in res["skeleton"]]
+        skel_picked = [t.key for t in res["skeleton"] if t.key in skel_on]
         if step == 5:
             if picks is None:
                 step = 4
                 messages.info(request, "기준이 바뀌어 요구사항 목록을 다시 만들었습니다. 확인한 뒤 '초안 만들기'를 눌러 주세요.")
-            elif not chosen and not res["missing"] and not trend_picked:
+            elif not chosen and not res["missing"] and not trend_picked and not skel_picked:
                 step = 4
                 messages.error(request, "넣을 요구사항을 하나 이상 골라 주세요.")
             else:
@@ -580,7 +587,7 @@ def draft_wizard(request):
                     "title": d3["title"], "system": system, "biz_type": biz, "style_ref": d3["style_ref"] or "",
                     "meta": meta, "template": doc, "sections": sections, "old_names": _old_names(doc) if doc else [],
                     "memo": f"초안 만들기 마법사로 만듦: {res['pool_n']}개 비슷한 사업에 많이 나오는 요구사항에서 골랐습니다.",
-                }, chosen, res["missing"], trend=trend_picked)
+                }, chosen, res["missing"], trend=trend_picked, skeleton_keys=skel_picked)
                 messages.info(request, f"요구사항 {draft.items.count()}개로 초안을 만들었습니다. 내용을 확인하고 고쳐 주세요.")
                 if note.get("fallback"):
                     messages.warning(request, "양식 문서에서 목차를 찾지 못해 표준 양식을 썼습니다.")
@@ -589,7 +596,9 @@ def draft_wizard(request):
                     messages.info(request, f"원문 유지 장에 옛 사업명·기관명이 {n_spots}곳 있습니다. 한 곳씩 보며 바꿔 주세요.")
                     return redirect("pipeline:draft_names", pk=draft.pk)
                 return redirect("pipeline:draft_detail", pk=draft.pk)
-        ctx.update(res=res, sig=sig, n_chosen=len(chosen) + len(trend_picked), cats=cats, keywords=keywords,
+        ctx.update(res=res, sig=sig, n_chosen=len(chosen) + len(trend_picked) + len(skel_picked), cats=cats, keywords=keywords,
+                   skel_rows=skel_rows, skel_sig=skel_sig, categories=dict(ReqCategory.choices),
+                   n_must=sum(bool(r.get("must")) for _, _, rows in res["groups"] for r in rows),
                    trend=trend, news_terms=stdreq.news_candidates(),
                    n_std=sum(bool(r.get("std")) for _, _, rows in res["groups"] for r in rows),
                    n_rows=sum(len(rows) for _, _, rows in res["groups"]),
@@ -693,6 +702,7 @@ def draft_detail(request, pk):
         it.display_id = profile.req_id(it.category, it.seq)
     duplicates = drafting.duplicate_warnings(items)
     scope_gaps = coverage.scope_gaps(draft, items)
+    skel_missing = skeleton.missing(draft.biz_type, items)
     n_check = sum(it.needs_check for it in items)
     problems = [(it.display_id, it.name, it.problem) for it in items if it.problem]
     _, parts = rfpdoc.overview_parts(draft)
@@ -705,7 +715,7 @@ def draft_detail(request, pk):
     foreign = rfpdoc.other_orgs(draft.sections or [], orgs, ours) if draft.sections and not ours else {}
     return render(request, "pipeline/draft_detail.html", {
         "draft": draft, "items": items, "problems": problems, "profile": profile, "n_check": n_check,
-        "duplicates": duplicates, "n_warned": sum(bool(it.warnings) for it in items), "scope_gaps": scope_gaps,
+        "duplicates": duplicates, "n_warned": sum(bool(it.warnings) for it in items), "scope_gaps": scope_gaps, "skel_missing": skel_missing,
         "check_assist": CHECK_ASSIST,
         "sections": rfpdoc.sections_of(draft), "kind_labels": rfpdoc.KIND_LABELS,
         "empty_parts": [t for t, text, _ in parts if not text],
@@ -1074,6 +1084,17 @@ def draft_gaps(request, pk):
     """초안에 없는 요구사항 점검 (비슷한 다른 사업에는 많이 있는 것)"""
     draft, role = _draft(request, pk, collab.EDITOR if request.method == "POST" else collab.VIEWER)
     if request.method == "POST":
+        topic = skeleton.TOPICS.get(request.POST.get("skel", ""))
+        if topic:
+            # 필수 골격을 기본 문구로 추가 (확인 전 노란색)
+            profile = style.get(draft.style_ref)
+            it = DraftItem(draft=draft, category=topic.category, name=topic.name,
+                           detail=skeleton.detail(topic, profile), assist=Assist.SKELETON, output=topic.output,
+                           last_editor=request.user)
+            it.definition = drafting.default_definition(it, profile)
+            _commit_item(draft, it, None, 0)
+            messages.info(request, f"'{topic.name}'을(를) 기본 문구로 추가했습니다. '[발주기관 확정 필요]' 값을 채우고 확인해 주세요.")
+            return redirect("pipeline:draft_gaps", pk=draft.pk)
         key = request.POST.get("dismiss", "")
         if key and key not in draft.dismissed_gaps:
             draft.dismissed_gaps = [*draft.dismissed_gaps, key]
@@ -1084,6 +1105,7 @@ def draft_gaps(request, pk):
         return redirect("pipeline:draft_gaps", pk=draft.pk)
     res = gaps.find_gaps(draft)
     scope_gaps = coverage.scope_gaps(draft)
+    skel_missing = skeleton.missing(draft.biz_type, draft.items.all())
     # 관리·안전 같은 공통 항목이 위를 차지하지 않게 분류별로 나눠 보여 줌 (기본: 기능 요구사항)
     counts = {}
     for g in res["items"]:
@@ -1093,6 +1115,6 @@ def draft_gaps(request, pk):
     res["items"] = [g for g in res["items"] if g["category"] == cat][:gaps.MAX_ITEMS]
     tabs = [(c, label, counts[c]) for c, label in ReqCategory.choices if c in counts]
     return render(request, "pipeline/draft_gaps.html", {"draft": draft, "res": res, "cat": cat, "tabs": tabs,
-                                                          "scope_gaps": scope_gaps,
+                                                          "scope_gaps": scope_gaps, "skel_missing": skel_missing,
                                                           "categories": dict(ReqCategory.choices),
                                                           "can_edit": collab.RANK[role] >= collab.RANK[collab.EDITOR]})

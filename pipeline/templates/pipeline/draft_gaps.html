@@ -24,6 +24,19 @@
 </table>
 {% else %}<p>사업 범위·목표에 적은 말은 모두 요구사항에 있습니다.</p>{% endif %}
 
+<h2>{{ draft.biz_type|default:"사업유형" }} 필수 골격에서 빠진 것</h2>
+{% if not draft.biz_type %}<p class="muted">사업유형이 정해지지 않아 보지 않았습니다.</p>
+{% elif skel_missing %}
+<p class="muted">{{ draft.biz_type }} 사업이면 어느 기관이든 있어야 할 요구사항입니다. '기본 문구로 추가'는 표준 문구를 넣고, 기관이 정할 값은 '[발주기관 확정 필요: …]'로 둡니다.</p>
+<table>
+<tr><th>빠진 것</th><th>분류</th><th></th></tr>
+{% for t in skel_missing %}
+<tr><td><b>{{ t.name }}</b></td><td>{{ categories|get_item:t.category }}</td>
+  <td>{% if can_edit %}<form method="post" style="display:inline">{% csrf_token %}<button class="small" name="skel" value="{{ t.key }}">기본 문구로 추가</button></form>{% endif %}</td></tr>
+{% endfor %}
+</table>
+{% else %}<p>필수 골격이 모두 있습니다.</p>{% endif %}
+
 <h2>비슷한 사업에는 있는데 초안에 없는 것</h2>
 <p>초안의 분야:
   {% for f in res.fields %}<span class="tag">{{ f }}</span> {% endfor %}

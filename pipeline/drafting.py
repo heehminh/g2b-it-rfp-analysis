@@ -507,7 +507,7 @@ def lint(item, org_names: list[str] | None = None, biz_type: str = "") -> list[s
 # 사람이 고칠 곳을 알려 주기만 함 (글은 바꾸지 않음). 규칙은 2026-12-14 예시 초안(차세대 통합 ERP)의 검토 의견에서.
 
 _BULLET_HEAD = re.compile(r"^\s*(?:[◦○￮❍•·■□◯●▪-]|ㅇ(?=\s))\s*")
-_SLOT = re.compile(r"\[(?:수치|작성 필요|OO|○○)[^\]]*\]")
+_SLOT = re.compile(r"\[(?:수치|작성 필요|발주기관 확정 필요|OO|○○)[^\]]*\]")
 _NESTED_BULLET = re.compile(r"^\s*(?:[◦○￮❍•·■□◯●]|ㅇ(?=\s))\s*-\s")
 # 다음 장·절 제목이 줄 끝에 붙음: '... 이행하여야 함 바. 운영 및 유지보수 요구사항', 줄 전체가 '프로젝트 지원 요구사항'
 _TAIL_HEAD = re.compile(r"(?:^|\s)(?:[가-하]\.|\d+\.|[IVX]+\.)\s*[가-힣·/ ]{2,30}(?:요구사항|요건)\s*$")

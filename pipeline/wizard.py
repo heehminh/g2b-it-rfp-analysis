@@ -10,7 +10,7 @@ import re
 
 from django.db import transaction
 
-from . import drafting, gaps, stdreq, style
+from . import drafting, gaps, skeleton, stdreq, style
 from .models import Assist, Draft, DraftItem, ReqCategory, Requirement, StdRequirement
 
 BIZ_TYPES = ("신규 구축", "고도화", "유지보수·운영", "ISP·컨설팅")
@@ -139,7 +139,8 @@ def candidates(system: str, biz_type: str, cats: list[str], keywords: list[str],
                 r["more"] = False
         groups.append((c, labels[c], rows))
     stdreq.attach([r for _, _, rows in groups for r in rows], system)
-    return {**res, "groups": groups, "floor": floor, "near_n": len(near),
+    new_skeleton = skeleton.apply_to_candidates(biz_type, groups, wanted)
+    return {**res, "groups": groups, "floor": floor, "near_n": len(near), "skeleton": new_skeleton,
             "missing": [k for k, _ in kw_norm if k not in matched_kw]}
 
 
@@ -148,12 +149,13 @@ def _clean_name(name: str) -> str:
 
 
 @transaction.atomic
-def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], trend=()) -> Draft:
+def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], trend=(), skeleton_keys=()) -> Draft:
     """고른 후보(candidates 의 행)와 새로 만들 이름으로 초안을 만든다.
     info: title·system·biz_type·style_ref·meta. 번호는 분류마다 1부터 (빈 초안이라 겹치지 않음).
     세부내용: 표준 요구사항 사전(stdreq)에 있으면 여러 기관 공통 항목, 없으면 그 묶음의 실제 요구사항 한 건에서 가져옴
     (다른 기관들과 가장 많이 겹치는 것, stdreq.representative).
-    trend: 마법사 '최근 늘어나는 요구사항'에서 고른 사전 항목 pk (동향 요구사항은 모든 항목이 선택이라 많은 순으로 넣음)"""
+    trend: 마법사 '최근 늘어나는 요구사항'에서 고른 사전 항목 pk (동향 요구사항은 모든 항목이 선택이라 많은 순으로 넣음)
+    skeleton_keys: 후보에 없어 기본 문구로 새로 넣을 필수 골격 주제 (skeleton.TOPICS 키)"""
     draft = Draft.objects.create(owner=owner, title=info["title"], system=info["system"], biz_type=info["biz_type"],
                                  style_ref=info.get("style_ref", ""), meta=info.get("meta", {}),
                                  memo=info.get("memo", ""), template=info.get("template"),
@@ -162,12 +164,12 @@ def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], 
     std = StdRequirement.objects.in_bulk([p["std"] for p in picked if p.get("std")] + list(trend))
     seqs, items = {}, []
 
-    def add(category, name, detail, assist, entry=None):
+    def add(category, name, detail, assist, entry=None, output=""):
         seqs[category] = seqs.get(category, 0) + 1
         it = DraftItem(draft=draft, category=category, seq=seqs[category], name=name, detail=detail,
                        assist=assist if detail.strip() else "", last_editor=owner)
         it.definition = (stdreq.useful_definition(entry) if entry else "") or drafting.default_definition(it, profile)
-        it.output = (profile.outputs.get(category) or (", ".join(entry.outputs[:3]) if entry else "")
+        it.output = (output or profile.outputs.get(category) or (", ".join(entry.outputs[:3]) if entry else "")
                      or drafting.DEFAULT_OUTPUT.get(category, ""))
         items.append(it)
 
@@ -205,5 +207,11 @@ def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], 
         entry = std.get(pk)
         if entry and gaps.normalize(entry.name) not in taken:
             add(entry.category, entry.name[:200], from_std(entry, optional=True), Assist.STD, entry)
+    # 이미 들어간 요구사항의 세부내용에 그 주제가 있으면 넣지 않음 (필수 골격 문구끼리는 보지 않음: 응답시간 문구의 '동시 사용자 수')
+    before = list(items)
+    for key in skeleton_keys:
+        t = skeleton.TOPICS.get(key)
+        if t and not any(it.category in t.search_cats() and t.matches(f"{it.name} {it.detail}") for it in before):
+            add(t.category, t.name, skeleton.detail(t, profile), Assist.SKELETON, output=t.output)
     DraftItem.objects.bulk_create(items)
     return draft

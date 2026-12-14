@@ -307,10 +307,11 @@ class Assist(models.TextChoices):
     AI = "ai", "AI 보조"
     STD = "std", "표준 요구사항 사전"
     MANUAL = "manual", "직접 작성"
+    SKELETON = "skeleton", "필수 골격 기본 문구"
 
 
 # 자동으로 채워 사람이 확인해야 하는 세부내용 출처 (규칙 변환은 사람이 쓴 '하고 싶은 것'을 바꾼 것이라 빼고, 직접 작성도 뺌)
-CHECK_ASSIST = ("std", "similar", "ai")
+CHECK_ASSIST = ("std", "similar", "ai", "skeleton")
 
 
 class DraftItem(models.Model):
