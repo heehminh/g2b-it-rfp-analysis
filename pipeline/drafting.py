@@ -497,10 +497,22 @@ def lint(item, org_names: list[str] | None = None, biz_type: str = "") -> list[s
     flat = re.sub(r"\s", "", text)
     warnings = [f"말투 정리 안 된 문장: '{t}'" for t in colloquial_lines(final)]
     warnings += [f"측정하기 어려운 표현: '{w}'" for w in VAGUE_WORDS if w in text]
+    lines = [re.sub(r"\s", "", x) for x in text.splitlines()]
     for n in (org_names if org_names is not None else _org_names()):
-        if n in flat:
+        if n in flat and any(not _cited(x, m.start(), m.end()) for x in lines for m in re.finditer(re.escape(n), x)):
             warnings.append(f"다른 기관 이름: '{n}'")
     return warnings + leftover_warnings(item, biz_type)
+
+
+# 기관 이름 바로 앞뒤(같은 줄)에 지침·가이드를 가리키는 말이 있으면 다른 사업의 흔적이 아니라 인용.
+# 뒤: '행정안전부 「소프트웨어 개발보안 가이드」', '행정안전부에서 발간한', '정보통신산업진흥원(NIPA) SW사업정보저장소'
+# 앞: 준수 표준 표의 '… 웹 접근성 지침 │ 한국지능정보사회진흥원'. 2026-12-14 오탐: 시큐어코딩 요구사항의 행정안전부
+_CITE = re.compile(r"「|『|」|』|가이드|지침|고시|훈령|예규|기준|규정|표준|발간|배포|제정|매뉴얼|안내서|인증|저장소|나라장터|홈택스")
+CITE_WINDOW = 15   # 띄어쓰기를 뺀 글자 수
+
+
+def _cited(line: str, start: int, end: int) -> bool:
+    return bool(_CITE.search(line[end:end + CITE_WINDOW]) or _CITE.search(line[max(0, start - CITE_WINDOW):start]))
 
 
 # ---------------------------------------------------------------- 초안 점검 (다른 제안요청서에서 가져온 글의 찌꺼기)

@@ -408,6 +408,28 @@ class DraftingRuleTests(TestCase):
         self.assertTrue(any("신속한" in x for x in w))
         self.assertTrue(any("OO공사" in x for x in w))
 
+    def test_lint_org_citation_not_flagged(self):
+        """기관 이름이 지침·가이드를 인용하는 자리면 다른 기관 흔적으로 보지 않음"""
+        from types import SimpleNamespace
+
+        from .drafting import lint
+        orgs = ["행정안전부"]
+        for ok in ("○ 행정안전부 「소프트웨어 개발보안 가이드」에 따라 개발하여야 함",
+                   "○ 행정안전부에서 발간한 개발보안 가이드를 준용하여야 함",
+                   "○ 행정안전부 고시 제2026-1호를 준수하여야 함",
+                   "웹사이트 품질관리 지침 │ 행정안전부"):   # 준수 표준 표: 지침 이름 뒤에 기관
+            it = SimpleNamespace(name="시큐어코딩", definition="", detail=ok, suggested_detail="")
+            self.assertFalse([x for x in lint(it, orgs) if "다른 기관" in x], ok)
+        it = SimpleNamespace(name="연계", definition="", detail="○ 행정안전부 업무포털 사용자 정보를 연계하여야 함",
+                             suggested_detail="")
+        self.assertTrue([x for x in lint(it, orgs) if "다른 기관" in x])
+        # 앞 줄의 '지침'은 보지 않음 (줄마다 봄)
+        it.detail = "○ 개발보안 지침을 준수하여야 함\n○ 행정안전부 업무포털 연계"
+        self.assertTrue([x for x in lint(it, orgs) if "다른 기관" in x])
+        # 한 곳은 인용이어도 다른 곳이 흔적이면 알림
+        it.detail = "○ 행정안전부 「가이드」 준수\n○ 행정안전부 업무포털 연계"
+        self.assertTrue([x for x in lint(it, orgs) if "다른 기관" in x])
+
 
 class UploadNamingTests(StaffMixin, TestCase):
     def test_reupload_after_original_deleted(self):
