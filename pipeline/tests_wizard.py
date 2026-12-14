@@ -6,7 +6,7 @@ from docx.oxml.ns import qn
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from . import drafting, gaps, rfpdoc, style, wizard
+from . import drafting, gaps, infopick, rfpdoc, style, wizard
 from .models import Document, Draft, DraftMember, DraftRole, Notice, Project, Requirement, Source
 from .tests import StaffMixin
 
@@ -17,6 +17,32 @@ class DetailBlocksTests(SimpleTestCase):
     def test_inline_bullets_split(self):
         got = drafting.detail_blocks("ㅇ 성능 개발 방안 제시 ㅇ 성능테스트 실시 ○ 결과 보고", style.DEFAULT)
         self.assertEqual(got, ["○ 성능 개발 방안 제시", "○ 성능테스트 실시", "○ 결과 보고"])
+
+
+class InfoPickParseTests(SimpleTestCase):
+    """기본정보 짧은 칸 후보: 본문에서 사업기간 뽑기, 계약방식 맞추기, 금액 한글 표기"""
+
+    def test_period(self):
+        self.assertEqual(infopick.period_of("1. 사업명 : OO\n2. 사업기간 : 계약일로부터 약 5개월\n"), "계약일로부터 5개월")
+        self.assertEqual(infopick.period_of("사업기간: 계약 체결일로부터 8개월(2026년 1월1일부터)"), "계약일로부터 8개월")
+        self.assertEqual(infopick.period_of("사업기간 : 착수일로부터 10개월"), "착수일로부터 10개월")
+        self.assertEqual(infopick.period_of("사업 기간 : 계약일로부터 180일"), "계약일로부터 180일")
+        self.assertEqual(infopick.period_of("사업기간 산정 46\n계약일로부터 6개월"), "")   # 다음 줄은 안 봄 (목차 등)
+        self.assertEqual(infopick.period_of("사업기간 : 2026. 1. 1. ~ 12. 31."), "")
+
+    def test_contract(self):
+        self.assertEqual(infopick.contract_of("제한경쟁", "낙찰자 결정방법: 협상에 의한 계약"), "제한경쟁입찰, 협상에 의한 계약")
+        self.assertEqual(infopick.contract_of("일반경쟁", "적격심사 기준"), "일반경쟁입찰, 적격심사")
+        self.assertEqual(infopick.contract_of("수의계약", "협상에 의한 계약"), "수의계약")
+        self.assertEqual(infopick.contract_of("", "협상에 의한 계약"), "협상에 의한 계약")
+        self.assertEqual(infopick.contract_of("", "본문"), "")
+
+    def test_budget_text(self):
+        self.assertEqual(infopick.budget_text(1_000_000_000), "금 일십억원정(₩1,000,000,000)")
+        self.assertEqual(infopick.hangul_won(1_250_000_000), "일십이억오천만")
+        self.assertEqual(infopick.hangul_won(10_500_000), "일천오십만")
+        self.assertEqual(infopick._quartiles([100_000_000, 200_000_000, 300_000_000, 400_000_000, 500_000_000]),
+                         [200_000_000, 300_000_000, 400_000_000])
 
 
 TYPE = dict(seen1="1", system="ERP", biz_type="고도화", seen2="1", source="standard", seen3="1")
@@ -88,6 +114,38 @@ class WizardTests(StaffMixin, TestCase):
 
     def post(self, **data):
         return self.client.post("/drafts/wizard/", data)
+
+    def info_projects(self):
+        """비교 사업 3곳의 제안요청서 본문·공고에 사업기간·계약방법·금액을 넣음"""
+        for i, p in enumerate(Project.objects.filter(biz_type="고도화").order_by("pk")):
+            p.amount = (i + 1) * 100_000_000
+            p.save()
+            Notice.objects.filter(project=p).update(contract_method="제한경쟁")
+            Document.objects.filter(notice__project=p).update(
+                text=f"사업기간 : 계약일로부터 {6 if i < 2 else 9}개월\n낙찰자 결정: 협상에 의한 계약")
+
+    def test_info_choices_shown(self):
+        self.info_projects()
+        r = self.post(seen1="1", system="ERP", biz_type="고도화", seen2="1", source="standard", go="3")
+        self.assertContains(r, "1. 계약일로부터 6개월")
+        self.assertNotContains(r, "계약일로부터 9개월")   # 한 곳뿐
+        self.assertContains(r, "1. 제한경쟁입찰, 협상에 의한 계약")
+        self.assertContains(r, "금 이억원정(₩200,000,000)")
+        self.assertContains(r, 'name="period_pick" value="__custom__" checked')   # 처음엔 직접입력
+        self.assertContains(r, "2. 직접입력")   # 후보 1개 + 직접입력
+        self.assertNotContains(r, 'type="hidden" name="period_pick"')   # 라디오와 같은 이름의 숨은 칸이 겹치지 않게
+
+    def test_info_pick_saved(self):
+        """후보를 고르면 (스크립트가 꺼져 칸이 비어도) 그 값, 직접입력이면 칸에 적은 값"""
+        self.info_projects()
+        base = dict(TYPE, title="우리 ERP 고도화", style_ref="", period="", period_pick="계약일로부터 6개월",
+                    contract_method="협상에 의한 계약", contract_method_pick=infopick.CUSTOM)
+        r = self.post(**base, go="3")
+        self.assertContains(r, 'value="계약일로부터 6개월" checked')   # 3단계로 돌아와도 고른 것 유지
+        self.create(base)
+        d = Draft.objects.get()
+        self.assertEqual((d.meta["period"], d.meta["contract_method"]), ("계약일로부터 6개월", "협상에 의한 계약"))
+        self.assertNotIn("period_pick", d.meta)
 
     def create(self, base: dict):
         """4단계를 열어 처음 체크 상태 그대로 초안 만들기"""

@@ -32,7 +32,7 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
-from . import collab, coverage, drafting, gaps, hotterms, listing, rfpdoc, skeleton, stdreq, store, style, wizard
+from . import collab, coverage, drafting, gaps, hotterms, infopick, listing, rfpdoc, skeleton, stdreq, store, style, wizard
 from .classify.rules import OTHER as OTHER_FIELD
 from .forms import (META_FIELDS, DraftForm, DraftItemForm, ProfileForm, SearchForm, SignupForm, UploadForm,
                     WizardCriteriaForm, WizardInfoForm, WizardTemplateForm, WizardTypeForm)
@@ -493,6 +493,22 @@ def _old_names(doc: Document) -> list[list[str]]:
     return [x for x in names if (x[0] or "").strip()]
 
 
+def _info_choices(system: str, biz: str, f3) -> dict:
+    """3단계 짧은 칸의 후보 라디오: {칸 이름: {"rows": [(값, 설명)...], "pick": 지금 고른 값}}.
+    처음 열 때는 '직접입력'. 후보가 없는 칸은 빠짐 (그냥 입력 칸)"""
+    found = infopick.choices(system, biz)
+    out = {}
+    for name in WizardInfoForm.PICKED:
+        rows = found.get(name) or []
+        if not rows:
+            continue
+        pick = (f3[f"{name}_pick"].value() or "") if f3.is_bound else ""
+        if pick not in {v for v, _ in rows}:
+            pick = infopick.CUSTOM
+        out[name] = {"rows": rows, "pick": pick}
+    return out
+
+
 @login_required
 def draft_wizard(request):
     """초안 만들기 마법사. 단계마다 POST 로 앞 단계 값을 숨은 칸으로 들고 다니고, 마지막 '초안 만들기'에서만 초안을 저장
@@ -541,6 +557,8 @@ def draft_wizard(request):
         ctx["flat_tables"] = bool(doc) and not ctx["layout_pending"] and not store.layout_text(doc)
         ctx["outline"], ctx["outline_note"] = (rfpdoc.from_document(_template_text(doc), biz) if doc
                                                else (rfpdoc.standard(biz), {}))
+    if step == 3:
+        ctx["info_choices"] = _info_choices(f1.cleaned_data["system"], f1.cleaned_data["biz_type"], f3)
     if step >= 4:
         system, biz = f1.cleaned_data["system"], f1.cleaned_data["biz_type"]
         f4.is_valid()

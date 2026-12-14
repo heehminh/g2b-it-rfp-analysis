@@ -1,0 +1,11 @@
+{% load ui %}{# 마법사 3단계: 짧은 칸을 '1. 후보 / 2. 후보 / 3. 후보 / 직접입력' 중에서 고름 (infopick). c = {"rows", "pick"} #}
+<fieldset class="field wiz-choice" id="field-{{ f.name }}" data-choice="{{ f.auto_id }}">
+  <legend>{{ f.label }}</legend>
+  {% for v, why in c.rows %}<label class="wiz-opt"><input type="radio" name="{{ f.name }}_pick" value="{{ v }}"{% if c.pick == v %} checked{% endif %}>
+    {{ forloop.counter }}. {{ v }} <span class="muted">({{ why }})</span></label>{% endfor %}
+  <label class="wiz-opt"><input type="radio" name="{{ f.name }}_pick" value="__custom__"{% if c.pick == "__custom__" %} checked{% endif %}>
+    {{ c.rows|length|add:1 }}. 직접입력</label>
+  {% field_widget f "" True %}
+  <div class="help" id="{{ f.auto_id }}_help">{% if f.name == "budget" %}비슷한 사업의 공고 금액(주로 추정가격, 부가세 별도일 수 있음)입니다. {% endif %}후보를 고르면 아래 칸에 채워지고, 고쳐 쓰면 '직접입력'으로 바뀝니다.</div>
+  {% if f.errors %}<div id="{{ f.auto_id }}_err">{{ f.errors }}</div>{% endif %}
+</fieldset>

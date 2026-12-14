@@ -72,7 +72,7 @@
     {% if layout_pending %}<p class="muted">올린 PDF 에서 표 모양을 읽는 중입니다(그림이 많은 PDF 는 1~2분). 목차는 표 모양을 다 읽은 뒤 정해지므로 다음 단계에서 확인해 주세요. 끝나기 전에 초안을 만들면 원문 유지 장의 표가 '칸 | 칸' 줄로 들어갑니다.</p>
     {% else %}{% include "pipeline/_wizard_outline.html" %}{% endif %}</div>
   <p class="muted">사업명만 필수입니다. 추진 배경·사업 목표·사업 범위는 <b>적은 그대로</b> 사업 개요에 들어갑니다. 나중에 '초안 정보 수정'에서 채우거나 고칠 수 있습니다.</p>
-  {% for f in f3 %}{% include "pipeline/_field.html" with f=f %}{% endfor %}
+  {% for f in f3 %}{% if f.is_hidden %}{# 고른 후보는 아래 라디오가 보냄 #}{% elif f.name in info_choices %}{% include "pipeline/_wizard_choice.html" with f=f c=info_choices|get_item:f.name %}{% else %}{% include "pipeline/_field.html" with f=f %}{% endif %}{% endfor %}
   <div class="page-actions"><button type="submit" name="go" value="4" data-busy="요구사항 후보를 고르는 중입니다|같은 분야·같은 유형 사업의 요구사항을 모아 셉니다.">다음</button>
     <button type="submit" name="go" value="2" class="light" formnovalidate>이전</button></div>
 
@@ -168,6 +168,19 @@
   form.addEventListener('change', function (e) {
     if (e.target.name === 'file' && e.target.files.length) pick('upload');
     if (e.target.name === 'doc') pick('db');
+  });
+})();
+(function () {
+  // 기본정보 단계: 후보를 고르면 칸에 채우고, 칸을 고쳐 쓰면 '직접입력'으로
+  document.querySelectorAll('[data-choice]').forEach(function (box) {
+    var input = document.getElementById(box.getAttribute('data-choice'));
+    var custom = box.querySelector('input[type=radio][value="__custom__"]');
+    if (!input || !custom) return;
+    box.addEventListener('change', function (e) {
+      if (e.target.type !== 'radio') return;
+      if (e.target === custom) input.focus(); else input.value = e.target.value;
+    });
+    input.addEventListener('input', function () { custom.checked = true; });
   });
 })();
 (function () {

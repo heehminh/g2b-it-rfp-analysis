@@ -6,7 +6,7 @@ from django.contrib.auth.forms import UserCreationForm
 from django.core.validators import RegexValidator
 from django.conf import settings
 
-from . import style
+from . import infopick, style
 from .classify.rules import DRAFT_FIELDS
 from .models import Document, Draft, DraftItem, Profile, Project, ReqCategory, Requirement, Source
 
@@ -156,6 +156,7 @@ class WizardTypeForm(forms.Form):
 
 
 class WizardInfoForm(forms.Form):
+    PICKED = ("period", "budget", "contract_method")   # 후보를 고를 수 있는 칸
     title = forms.CharField(label="사업명", max_length=300)
     org = forms.CharField(label="발주기관", max_length=100, required=False)
     period = forms.CharField(label="사업기간", max_length=100, required=False,
@@ -177,6 +178,11 @@ class WizardInfoForm(forms.Form):
                                widget=forms.Textarea(attrs={"rows": 2}), help_text="비워 두면 '작성 필요'로 표시합니다")
     effect = forms.CharField(label="기대 효과", required=False, max_length=2000,
                              widget=forms.Textarea(attrs={"rows": 2}), help_text="비워 두면 '작성 필요'로 표시합니다")
+    # 사업기간·사업예산·계약방식에서 고른 후보 (infopick). 빈 값·'직접입력'이면 칸에 적은 그대로.
+    # 3단계 화면에선 라디오로 그리고, 다른 단계에선 숨은 칸으로 들고 다님
+    period_pick = forms.CharField(required=False, max_length=100, widget=forms.HiddenInput)
+    budget_pick = forms.CharField(required=False, max_length=100, widget=forms.HiddenInput)
+    contract_method_pick = forms.CharField(required=False, max_length=100, widget=forms.HiddenInput)
     style_ref = StyleChoiceField(help_text="이 제안요청서의 말투·고유번호·글머리를 따라 씁니다")
 
     def __init__(self, *args, **kwargs):
@@ -184,6 +190,14 @@ class WizardInfoForm(forms.Form):
         self.initial.setdefault("style_ref", settings.STYLE_REF)
         if settings.OUR_ORG:
             self.initial.setdefault("org", settings.OUR_ORG)
+
+    def clean(self):
+        data = super().clean()
+        for name in self.PICKED:
+            pick = (data.get(f"{name}_pick") or "").strip()
+            if pick and pick != infopick.CUSTOM:
+                data[name] = pick   # 후보를 고르면 그 값 (스크립트가 꺼져 칸이 비어 있어도)
+        return data
 
 
 class WizardTemplateForm(forms.Form):
