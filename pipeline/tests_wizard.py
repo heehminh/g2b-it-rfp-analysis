@@ -64,6 +64,20 @@ class WizardTests(StaffMixin, TestCase):
         self.assertEqual(res["groups"][0][2][0]["name"], "통합 검색")   # 꼭 넣을 기능이 맨 위
         self.assertEqual(res["missing"], ["전자결재 연계"])
 
+    def test_chosen_category_gets_min_picks(self):
+        """고른 분류에 점수 기준을 넘는 후보가 없어도 0건이 되지 않게 많이 나오는 것부터 MIN_PICK 개 체크"""
+        self.mk("ERP 고도화 S", ["ERP"], "고도화", [("성능 요구사항", "PER-001", "응답 시간")])
+        self.mk("ERP 고도화 T", ["ERP"], "고도화", [("성능 요구사항", "PER-001", "응답 시간")])
+        from unittest import mock
+        with mock.patch.object(wizard, "PRESELECT_SCORE", 2.0):   # 아무것도 기준을 못 넘게
+            res = wizard.candidates("ERP", "고도화", ["SER", "PER"], [])
+        groups = {c: rows for c, _, rows in res["groups"]}
+        self.assertFalse(any(r["checked"] for r in groups["SFR"]))   # 기능은 보장하지 않음
+        for c in ("SER", "PER"):
+            self.assertTrue(groups[c] and all(r["checked"] and r["min_pick"] for r in groups[c][:wizard.MIN_PICK]), c)
+        res = wizard.candidates("ERP", "고도화", ["SER"], [])   # 기준을 넘는 것이 있으면 표시 없음
+        self.assertFalse(any(r.get("min_pick") for _, _, rows in res["groups"] for r in rows))
+
     def test_vague_names_dropped_and_small_biz_pool_widens(self):
         self.mk("ERP 고도화 X", ["ERP"], "고도화", [("기능 요구사항", "SFR-009", "일반사항")])
         self.mk("ERP 고도화 Y", ["ERP"], "고도화", [("기능 요구사항", "SFR-009", "일반사항")])
@@ -1808,3 +1822,55 @@ class ConfirmHighlightTests(StaffMixin, TestCase):
         other = __import__("django.contrib.auth.models", fromlist=["User"]).User.objects.create_user("v1", password="pw-test-only")
         self.client.force_login(other)
         self.assertEqual(self.client.post(f"/drafts/{self.d.pk}/items/{self.auto.pk}/confirm/", {"undo": "1"}).status_code, 404)
+
+
+class DraftLintTests(SimpleTestCase):
+    """초안 점검: 다른 제안요청서에서 가져온 글의 찌꺼기·중복 (2026-12-14 예시 초안의 실제 문구)"""
+    def item(self, name, detail, category="SFR", definition="", output="", seq=1, pk=None):
+        from types import SimpleNamespace
+        return SimpleNamespace(name=name, detail=detail, suggested_detail="", category=category, definition=definition,
+                               output=output, seq=seq, pk=pk or seq)
+
+    def warns(self, *a, biz="신규 구축", **kw):
+        return " / ".join(drafting.leftover_warnings(self.item(*a, **kw), biz))
+
+    def test_leftovers(self):
+        self.assertIn("자리표시", self.warns("기준정보", "◦ 근로세액 세율([수치]%)\n◦ 계좌 관리"))
+        self.assertIn("잘린 채", self.warns("연말정산", "◦ 관련 정보(세율, 공제요건\n◦ 관련 정보(세율, 공제요건 등)의 업데이트"))
+        self.assertIn("다른 장 제목", self.warns("품질보증", "◦ 지시를 이행하여야 함 바. 운영 및 유지보수 요구사항", "QUR"))
+        self.assertIn("다른 장 제목", self.warns("프로젝트 관리", "◦ 보고체계를 수행하여야 함\n◦ 프로젝트 지원 요구사항", "PMR"))
+        # 아래 하위 줄이 있는 '○○ 요구사항'은 묶음 제목
+        self.assertNotIn("다른 장 제목", self.warns("포탈", "◦ 포탈 요구사항\n  - 메뉴 추가 설정"))
+        self.assertIn("글머리가 겹친", self.warns("인력", "◦ - 추진조직 구성방안\n  - 사전 승인", "PMR"))
+        self.assertIn("목록이 없음", self.warns("표준 준수", "◦ 아래와 같은 표준을 준수하여야 함\n◦ 보안 지침", "COR"))
+        self.assertIn("한 줄뿐", self.warns("구매관리", "◦ 구매관리"))
+        self.assertEqual(self.warns("구매관리", "◦ 구매관리", "PSR"), "")
+
+    def test_foreign_project(self):
+        w = self.warns("시스템 구성", "◦ 수량 : 사용자 라이선스(그룹웨어 포함) 70명\n◦ 타 클라우드 서버에 구축", "ECR")
+        self.assertIn("'70명'", w)
+        self.assertIn("타 클라우드", w)
+        self.assertIn("장비 구매", self.warns("하자보수", "◦ 하자 발생 시 장비 신품 교체\n◦ 1년", "PSR"))
+        self.assertNotIn("장비 구매", self.warns("하자보수", "◦ 하자 발생 시 장비 신품 교체\n◦ 1년", "PSR", biz="장비 구매"))
+
+    def test_mismatch(self):
+        self.assertIn("명칭과 정의", self.warns("회계관리 프로세스 관리", "◦ 자산등록\n◦ 감가상각",
+                                           definition="유·무형 자산의 등록, 변동 및 감가상각을 관리하는 기능"))
+        self.assertNotIn("명칭과 정의", self.warns("전자결재", "◦ 결재처리\n◦ 결재선", definition="문서 기안, 결재선 관리 기능"))
+        self.assertIn("PSR", self.warns("교육계획 수립", "◦ 교육계획서 제출\n◦ 사용자 교육 실시"))
+        self.assertIn("산출정보", self.warns("하자보수", "◦ 무상 하자보증 1년\n◦ 결함 보수", "PSR",
+                                          output="교육계획서, 교육결과서, 사용자/운영자 매뉴얼"))
+        self.assertNotIn("산출정보", self.warns("데이터 표준", "◦ 표준 수립\n◦ 표준 준수", "DAR",
+                                             output="데이터 구조관리 방안(매뉴얼, 가이드 등)"))
+
+    def test_duplicates(self):
+        items = [self.item("세무관리", "◦ 원천세 신고\n  - 신고서 작성\n◦ 연말정산\n  - 세액 계산", seq=2),
+                 self.item("사회보험 관리", "◦ 사회보험관리", seq=21),
+                 self.item("4대보험 관리", "◦ 등급 관리\n◦ 현황", seq=24),
+                 self.item("연말정산", "◦ 온라인 신청\n◦ 시뮬레이션", seq=29),
+                 self.item("프로젝트 관리", "◦ 일정 관리\n◦ 보고", "PMR", seq=1, pk=99)]
+        w = drafting.duplicate_warnings(items)
+        self.assertEqual(len(w), 2, w)
+        self.assertIn("SFR-002 '세무관리' 안에 '연말정산'", w[0])
+        self.assertIn("SFR-021", w[1])
+        self.assertIn("SFR-024", w[1])

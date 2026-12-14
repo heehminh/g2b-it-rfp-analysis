@@ -114,7 +114,7 @@
       {% for r in rows %}{% if r.more %}{% include "pipeline/_wizard_pick.html" %}{% endif %}{% endfor %}
     </table>
     </details>{% endif %}{% endwith %}
-    {% else %}<p class="muted">비교 사업에 자주 나오는 {{ label }}이(가) 없습니다.</p>{% endif %}
+    {% else %}<p class="warn">비교 사업에 자주 나오는 {{ label }} 요구사항이 없어 이 분류는 초안에 0건으로 들어갑니다. 초안을 만든 뒤 초안 화면에서 직접 추가하세요.</p>{% endif %}
   </fieldset>
   {% endfor %}
 

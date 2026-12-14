@@ -491,7 +491,7 @@ def colloquial_lines(detail: str) -> list[str]:
     return out
 
 
-def lint(item, org_names: list[str] | None = None) -> list[str]:
+def lint(item, org_names: list[str] | None = None, biz_type: str = "") -> list[str]:
     final = item.detail or item.suggested_detail
     text = " ".join([item.name, item.definition, final])
     flat = re.sub(r"\s", "", text)
@@ -500,7 +500,133 @@ def lint(item, org_names: list[str] | None = None) -> list[str]:
     for n in (org_names if org_names is not None else _org_names()):
         if n in flat:
             warnings.append(f"다른 기관 이름: '{n}'")
-    return warnings
+    return warnings + leftover_warnings(item, biz_type)
+
+
+# ---------------------------------------------------------------- 초안 점검 (다른 제안요청서에서 가져온 글의 찌꺼기)
+# 사람이 고칠 곳을 알려 주기만 함 (글은 바꾸지 않음). 규칙은 2026-12-14 예시 초안(차세대 통합 ERP)의 검토 의견에서.
+
+_BULLET_HEAD = re.compile(r"^\s*(?:[◦○￮❍•·■□◯●▪-]|ㅇ(?=\s))\s*")
+_SLOT = re.compile(r"\[(?:수치|작성 필요|OO|○○)[^\]]*\]")
+_NESTED_BULLET = re.compile(r"^\s*(?:[◦○￮❍•·■□◯●]|ㅇ(?=\s))\s*-\s")
+# 다음 장·절 제목이 줄 끝에 붙음: '... 이행하여야 함 바. 운영 및 유지보수 요구사항', 줄 전체가 '프로젝트 지원 요구사항'
+_TAIL_HEAD = re.compile(r"(?:^|\s)(?:[가-하]\.|\d+\.|[IVX]+\.)\s*[가-힣·/ ]{2,30}(?:요구사항|요건)\s*$")
+_LONE_HEAD = re.compile(r"^[가-힣·/ ]{2,25}(?:요구사항|요건)$")
+_SEE_BELOW = re.compile(r"(?:아래와|다음과)\s*같(?:은|이)")
+# 다른 사업 규모 흔적: '사용자 라이선스 ... 70명', '타 클라우드'
+_HEADCOUNT = re.compile(r"(?:라이선스|사용자|user|유저)[^\n]{0,40}?(\d[\d,]*)\s*(?:명|copy|카피|user|유저|개)", re.I)
+_FOREIGN_SETUP = ["타 클라우드", "타클라우드", "임차 서버", "기존 장비 재활용"]
+# 장비 구매 사업에서 온 표현 (SW 개발 사업에는 맞지 않음)
+_PURCHASE = re.compile(r"신품\s*(?:으로\s*)?교체|시스템\s*구입|구입\s*(?:완료|시스템|한\s*시스템)|납품\s*장비")
+SW_BIZ = {"신규 구축", "고도화", "유지보수·운영", "ISP·컨설팅"}
+# 기능(SFR)에 들어오면 안 되는 일: 이름 → 맞는 분류
+_NOT_FUNCTION = [(re.compile(r"교육\s*(?:계획|훈련|실시|결과)|매뉴얼|하자\s*보수|기술\s*지원"), "프로젝트 지원(PSR)"),
+                 (re.compile(r"보안\s*(?:관리\s*)?(?:지침|서약|교육)"), "보안(SER)"),
+                 (re.compile(r"산출물|사업수행계획|투입\s*인력|인력\s*교체"), "프로젝트 관리(PMR)")]
+_OUTPUT_TOPICS = ["교육", "매뉴얼"]
+_NAME_SUFFIX = re.compile(r"(?:관리|기능|처리|업무|지원|시스템|요구사항|요건)+$")
+_NAME_GENERIC = {"기능", "관리", "시스템", "공통", "일반", "기본", "업무", "정보", "처리", "지원", "서비스", "요구사항"}
+# 같은 것을 다르게 부르는 이름 (중복 찾기용)
+_SYNONYMS = [("4대보험", "사회보험"), ("휴가", "연차"), ("퇴직금", "퇴직"), ("결재", "전자결재")]
+
+
+def _lines(text: str) -> list[str]:
+    return [x for x in (text or "").splitlines() if x.strip()]
+
+
+def _bare(line: str) -> str:
+    return _BULLET_HEAD.sub("", line).strip()
+
+
+def _core(name: str) -> str:
+    """중복 비교용 이름: 띄어쓰기·끝의 '관리/기능'을 떼고 같은 뜻 이름을 하나로"""
+    s = re.sub(r"[\s·,/()]", "", name or "")
+    for a, b in _SYNONYMS:
+        s = s.replace(a, b)
+    return _NAME_SUFFIX.sub("", s) or s
+
+
+def leftover_warnings(item, biz_type: str = "") -> list[str]:
+    final = item.detail or item.suggested_detail
+    category = getattr(item, "category", "")
+    lines = _lines(final)
+    out = []
+    slots = _SLOT.findall(final)
+    if slots:
+        out.append(f"채우지 않은 자리표시 {len(slots)}곳: '{slots[0]}'")
+    bare = [_bare(x) for x in lines]
+    for i, b in enumerate(bare):
+        # 괄호가 안 닫힌 채 끝난 줄이 다른 줄의 앞부분이면 잘린 채 되풀이된 것
+        if b.count("(") > b.count(")") and any(o != b and o.startswith(b) for o in bare):
+            out.append(f"잘린 채 한 번 더 나온 줄: '{b[:30]}'")
+        elif b.count("(") > b.count(")") and i == len(bare) - 1:
+            out.append(f"끝이 잘린 줄: '{b[:30]}'")
+    for i, x in enumerate(lines):
+        if _NESTED_BULLET.match(x):
+            out.append(f"글머리가 겹친 줄: '{x.strip()[:30]}'")
+        b = _bare(x)
+        # 줄 전체가 '○○ 요구사항'이면 아래 하위 줄이 없을 때만 (하위 줄이 있으면 그 묶음의 제목)
+        has_child = i + 1 < len(lines) and lines[i + 1].startswith((" ", "\t"))
+        m = _TAIL_HEAD.search(b)
+        if m or (_LONE_HEAD.match(b) and not has_child):
+            out.append(f"다른 장 제목이 섞임: '{(m.group(0) if m else b).strip()}'")
+    for i, x in enumerate(lines):
+        if _SEE_BELOW.search(x) and len(lines) - i - 1 < 2:
+            out.append("'아래와 같은' 뒤에 목록이 없음")
+    if len(lines) <= 1 and category == "SFR":
+        out.append("세부내용이 한 줄뿐 — 기능을 더 적어야 함")
+    m = _HEADCOUNT.search(final)
+    if m:
+        out.append(f"사용자·라이선스 수 '{m.group(0).split()[-1]}' — 다른 사업의 규모일 수 있음")
+    out += [f"다른 사업의 구축 방식: '{w}'" for w in _FOREIGN_SETUP if w in final]
+    if biz_type in SW_BIZ:
+        m = _PURCHASE.search(final)
+        if m:
+            out.append(f"장비 구매 사업 표현: '{m.group(0)}'")
+    if category == "SFR":
+        for pat, where in _NOT_FUNCTION:
+            if pat.search(item.name):
+                out.append(f"기능 요구사항이 아님 — {where}으로 옮길 것")
+                break
+    # 명칭의 낱말이 정의에 하나도 없으면 다른 요구사항의 정의가 붙은 것 ('회계관리 프로세스' ↔ 자산 정의)
+    words = [w for w in re.findall(r"[가-힣A-Za-z0-9]{2,}", item.name or "") if w not in _NAME_GENERIC]
+    words = [_NAME_SUFFIX.sub("", w) or w for w in words]
+    defin = re.sub(r"\s", "", item.definition or "")
+    grams = {w[i:i + 2] for w in words for i in range(len(w) - 1)}
+    if grams and defin and re.sub(r"\s", "", item.name) not in defin and not any(g in defin for g in grams):
+        out.append(f"명칭과 정의가 맞지 않음: 정의 '{item.definition[:30]}'")
+    # 산출정보가 내용과 맞지 않음 ('하자보수'·'기술지원'에 교육계획서·매뉴얼). 분류마다 같은 산출정보를 붙여 생김.
+    # 품질·성능처럼 산출정보 이름이 내용 낱말과 달라도 맞는 경우가 많아, 교육·매뉴얼만 봄
+    topics = [t for t in _OUTPUT_TOPICS if t in re.sub(r"\([^)]*\)", "", getattr(item, "output", "") or "")]
+    body = " ".join([item.name, item.definition, final])
+    if topics and not any(t in body for t in _OUTPUT_TOPICS):
+        out.append(f"산출정보가 내용과 맞지 않음: '{item.output[:30]}'")
+    return list(dict.fromkeys(out))
+
+
+def duplicate_warnings(items) -> list[str]:
+    """같은 분류 안에서 겹치는 요구사항. items 에 display_id 가 있으면 그것으로 표시"""
+    def label(it):
+        return getattr(it, "display_id", "") or f"{it.category}-{it.seq:03d}"
+    from . import gaps
+    out, seen = [], set()
+    for a in items:
+        ca = _core(a.name)
+        heads = {_core(_bare(x)): _bare(x) for x in _lines(a.detail or a.suggested_detail)
+                 if not x.startswith((" ", "\t")) and len(_bare(x)) <= 15}
+        for b in items:
+            if b is a or b.category != a.category or (b.pk, a.pk) in seen:
+                continue
+            cb = _core(b.name)
+            if len(cb) < 2:
+                continue
+            if ca == cb or (len(ca) >= 3 and gaps.similarity(ca, cb) >= 0.8):
+                seen.add((a.pk, b.pk))
+                out.append(f"{label(a)} '{a.name}'와 {label(b)} '{b.name}'이 겹침 — 하나로 합칠 것")
+            elif cb in heads:
+                seen.add((a.pk, b.pk))
+                out.append(f"{label(a)} '{a.name}' 안에 '{heads[cb]}'이 있어 {label(b)} '{b.name}'과 겹침")
+    return out
 
 
 # ---------------------------------------------------------------- 자동 완성 (필수값 → 나머지 칸)

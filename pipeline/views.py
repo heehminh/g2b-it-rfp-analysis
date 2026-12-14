@@ -689,8 +689,9 @@ def draft_detail(request, pk):
     orgs = drafting._org_names()
     for it in items:
         it.final = it.detail or it.suggested_detail
-        it.warnings = drafting.lint(it, orgs)
+        it.warnings = drafting.lint(it, orgs, draft.biz_type)
         it.display_id = profile.req_id(it.category, it.seq)
+    duplicates = drafting.duplicate_warnings(items)
     n_check = sum(it.needs_check for it in items)
     problems = [(it.display_id, it.name, it.problem) for it in items if it.problem]
     _, parts = rfpdoc.overview_parts(draft)
@@ -703,6 +704,7 @@ def draft_detail(request, pk):
     foreign = rfpdoc.other_orgs(draft.sections or [], orgs, ours) if draft.sections and not ours else {}
     return render(request, "pipeline/draft_detail.html", {
         "draft": draft, "items": items, "problems": problems, "profile": profile, "n_check": n_check,
+        "duplicates": duplicates, "n_warned": sum(bool(it.warnings) for it in items),
         "check_assist": CHECK_ASSIST,
         "sections": rfpdoc.sections_of(draft), "kind_labels": rfpdoc.KIND_LABELS,
         "empty_parts": [t for t, text, _ in parts if not text],

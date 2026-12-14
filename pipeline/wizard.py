@@ -47,6 +47,9 @@ MIN_SHARE = 0.05        # 비교 사업의 이 비율 이상에 나와야 목록
 # 사업명에 특징 낱말이 없으면('2027년 ERP 고도화 사업') 비교 사업 비율만 봄. 2026-12-11 eval_wizard 로 정함:
 # 예전(비율 0.25 이상 + 분류마다 위에서 N 개는 무조건) 체크 정밀도 33~40% → 41~50%. 위에서 N 개 무조건 체크는 23~26% 라 뺌
 PRESELECT_SCORE = 0.30
+# 고른 분류(기능 빼고)에 처음 체크가 하나도 없으면 점수 높은 순으로 이만큼은 체크 (2026-12-14: 연계·성능을 골랐는데
+# 최고 점수가 0.296·0.22 라 0건으로 초안이 만들어진 일). 분류를 고른 것 자체가 그 분류가 필요하다는 뜻이므로
+MIN_PICK = 2
 NEAR_K = 10
 # 사업명 비교에서 빼는 흔한 낱말 (사업 성격이 아니라 어느 사업에나 붙는 말)
 _GENERIC = re.compile(r"20\d\d|\d+차|년도?|사업|용역|구축|고도화|개발|시스템|정보|유지보수|유지관리|운영|통합|및|위탁|긴급|재공고|"
@@ -130,6 +133,10 @@ def candidates(system: str, biz_type: str, cats: list[str], keywords: list[str],
         for i, r in enumerate(rows):
             r["more"] = i >= show and not r["matched"]
             r["checked"] = bool(r["matched"]) or (not r["more"] and r["score"] >= PRESELECT_SCORE)
+        if c != "SFR" and not any(r["checked"] for r in rows):
+            for r in sorted(rows, key=lambda r: -r["score"])[:MIN_PICK]:
+                r["checked"] = r["min_pick"] = True
+                r["more"] = False
         groups.append((c, labels[c], rows))
     stdreq.attach([r for _, _, rows in groups for r in rows], system)
     return {**res, "groups": groups, "floor": floor, "near_n": len(near),

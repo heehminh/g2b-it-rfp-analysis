@@ -31,9 +31,14 @@
   {% if flat_tables %}<p class="warn">이 양식 문서는 원본 파일이 남아 있지 않거나 표를 읽지 못해 표가 '칸 | 칸' 줄로 들어갑니다. 원래 표 모양이 필요하면 원본 파일(HWP·HWPX 가 가장 정확, PDF 는 선이 그어진 표만)을 마법사에서 다시 올려 양식으로 쓰세요.</p>{% endif %}
 </details>
 
+{% if n_warned or duplicates %}
+<details class="page noprint draft-lint" open><summary><b>초안 점검</b> <span class="muted">· 고칠 곳 {{ n_warned }}개 요구사항{% if duplicates %}, 겹침 {{ duplicates|length }}건{% endif %} — 다른 제안요청서에서 가져온 글의 찌꺼기·중복을 규칙으로 찾았습니다. 글은 바꾸지 않았으니 요구사항을 열어 고치세요.</span></summary>
+{% for d in duplicates %}<div class="warn">{{ d }}</div>{% endfor %}
 {% for it in items %}{% if it.warnings %}
-  <div class="warn">{{ it.display_id }}: {% for w in it.warnings %}{{ w }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>
+  <div class="warn"><a href="#item-{{ it.pk }}">{{ it.display_id }}</a> {{ it.name }}: {% for w in it.warnings %}{{ w }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>
 {% endif %}{% endfor %}
+</details>
+{% endif %}
 
 <div id="rfp-tables">
 {% for it in items %}
