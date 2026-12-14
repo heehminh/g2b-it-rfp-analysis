@@ -253,17 +253,28 @@ def majority_key(mine: list, std: dict, name: str, std_names: dict | None = None
     """후보의 요구사항들이 가장 많이 든 분야 묶음 키. 사전 항목이 있는 묶음만 세지 않음 (2026-12-14):
     예전엔 사전 있는 묶음끼리만 세어 소수가 이김 — '보안관리지침 준수' 후보(96% 가 같은 이름 묶음, 사전 없음)에 4% 뿐인
     '하도급 관리' 항목이 붙어 그 세부내용이 들어감. 전체 후보의 45/668 건이 이랬음.
-    가장 많은 묶음이 여럿(동률)이면 사전 항목이 있고 그 항목 이름(std_names: 키 → 이름, 없으면 키)이 후보와 비슷한(gaps.HAVE 이상) 것.
-    키가 아니라 항목 이름으로 봄: 키 '품질관리…' 묶음의 항목 이름이 '형상관리'인 경우가 있음"""
+    가장 많은 묶음이 여럿(동률)이면 사전 항목이 있고 그 항목 이름(std_names: 키 → 이름, 없으면 키)이 후보와 정말 비슷한 것
+    (_close: 양쪽 겹침 gaps.HAVE 이상이거나 한쪽이 다른 쪽에 그대로 들어감). gaps.similarity 의 '한쪽 포함'은 글자 순서를 안 봐서
+    '시스템관리' 후보가 '전자문서관리시스템' 요구사항을 끌어와 'ECM 전자문서 관리 시스템' 항목과 동률이 됨 (2026-12-14)"""
     votes = Counter(mine)
     top = max(votes.values())
     tied = [k for k, n in votes.items() if n == top]
     if len(tied) == 1:
         return tied[0]
     norm = gaps.normalize(name)
-    good = [(gaps.similarity(norm, gaps.normalize((std_names or {}).get(k, k))), k) for k in tied if k in std]
-    good = [x for x in good if x[0] >= gaps.HAVE]
+    good = [(gaps.similarity(norm, n), k) for k in tied if k in std
+            if _close(norm, n := gaps.normalize((std_names or {}).get(k, k)))]
     return max(good)[1] if good else None
+
+
+def _close(a: str, b: str) -> bool:
+    """두 정규화 이름이 같은 요구사항으로 볼 만큼 비슷한지: 글자 두 개씩 양쪽 겹침(자카드) gaps.HAVE 이상, 또는 한쪽이 다른 쪽 안에 그대로"""
+    if not a or not b:
+        return False
+    if a in b or b in a:
+        return True
+    ga, gb = gaps._bigrams(a), gaps._bigrams(b)
+    return bool(ga and gb) and len(ga & gb) / len(ga | gb) >= gaps.HAVE
 
 
 def attach(rows, field: str) -> None:

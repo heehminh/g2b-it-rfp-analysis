@@ -375,9 +375,11 @@ class MajorityKeyTests(SimpleTestCase):
         self.assertEqual(stdreq.majority_key(["하도급관리"] * 3 + ["기타"], std, "하도급 관리"), "하도급관리")
 
     def test_tie_needs_similar_entry_name(self):
-        std = {"보안준수사항": 1, "형상관리": 2}
-        names = {"보안준수사항": "보안준수 사항", "형상관리": "형상관리"}
-        self.assertEqual(stdreq.majority_key(["개발보안준수", "보안준수사항"], std, "개발보안 준수", names), "보안준수사항")
+        std = {"장애복구테스트": 1, "전자문서관리시스템": 2}
+        names = {"장애복구테스트": "장애 복구 테스트", "전자문서관리시스템": "ECM 전자문서 관리 시스템"}
+        self.assertEqual(stdreq.majority_key(["장애복구", "장애복구테스트"], std, "장애복구", names), "장애복구테스트")
+        # 글자 쌍이 들어 있어도 순서가 다르면(시스템관리 ↔ 관리시스템) 같은 요구사항 아님
+        self.assertIsNone(stdreq.majority_key(["시스템관리", "전자문서관리시스템"], std, "시스템관리", names))
         # 키는 비슷해도 항목 이름이 다르면 붙이지 않음
         self.assertIsNone(stdreq.majority_key(["품질관리", "형상관리"], {"품질관리": 3}, "품질 관리",
                                               {"품질관리": "형상관리 계획"}))
