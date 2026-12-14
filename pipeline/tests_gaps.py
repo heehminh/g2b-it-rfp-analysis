@@ -15,6 +15,19 @@ class NormalizeTests(SimpleTestCase):
         self.assertGreaterEqual(gaps.similarity(gaps.normalize("통합검색 기능"), gaps.normalize("통합 검색")), gaps.SAME)
         self.assertLess(gaps.similarity(gaps.normalize("통합검색"), gaps.normalize("전자결재")), 0.3)
 
+    def test_containment_needs_order(self):
+        # 글자 조각이 다 들어 있어도 순서가 다르면 같은 이름으로 보지 않음
+        self.assertLess(gaps.similarity("시스템관리", "전자문서관리시스템"), gaps.SAME)
+        # 순서대로 들어 있으면 예전처럼 같은 이름
+        self.assertGreaterEqual(gaps.similarity("보안지침준수", "보안관리지침준수"), gaps.SAME)
+
+    def test_cluster_rows_order(self):
+        names = ["전자문서관리시스템", "시스템관리", "보안지침준수", "보안관리지침준수"]
+        rows = [{"project_id": i, "name": n, "category": "기능 요구사항", "req_id": f"SFR-00{i}", "detail": ""}
+                for i, n in enumerate(names, 1)]
+        groups = sorted(sorted(c["names"]) for c in gaps.cluster_rows(rows))
+        self.assertEqual(groups, [["보안관리지침준수", "보안지침준수"], ["시스템관리"], ["전자문서관리시스템"]])
+
 
 class GapTests(StaffMixin, TestCase):
     def mk(self, name, fields, reqs):

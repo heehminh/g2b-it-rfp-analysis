@@ -39,8 +39,32 @@ def _bigrams(s: str) -> set:
     return {s[i:i + 2] for i in range(len(s) - 1)} if len(s) > 1 else ({s} if s else set())
 
 
+def _ordered_common(a: str, b: str, cap: int) -> int:
+    """두 이름의 글자 두 개씩을 같은 순서로 몇 개 공유하는지 (bigram 열의 최장 공통 부분열). 최대 cap"""
+    sa = [a[i:i + 2] for i in range(len(a) - 1)]
+    sb = [b[i:i + 2] for i in range(len(b) - 1)]
+    prev = [0] * (len(sb) + 1)
+    for x in sa:
+        cur = [0]
+        for j, y in enumerate(sb):
+            cur.append(prev[j] + 1 if x == y else max(prev[j + 1], cur[j]))
+        prev = cur
+    return min(prev[-1], cap)
+
+
+def _contain(a: str, b: str, inter: int, la: int, lb: int) -> float:
+    """한쪽 포함 점수: 짧은 쪽 bigram 중 긴 쪽과 겹치는 비율 × 0.9 (둘 다 4글자 이상일 때만).
+    겹치는 bigram 을 **같은 순서로** 셈 (2026-12-14): 예전엔 순서를 안 봐 '시스템관리'(시스·스템·관리)가
+    '전자문서관리시스템'과 0.675 로 같은 요구사항이 됨 → 이제 같은 순서는 시스·스템 2개라 0.45"""
+    if min(len(a), len(b)) < 4:
+        return 0.0
+    if inter * 0.9 / min(la, lb) >= HAVE:   # 기준을 넘을 수 있는 것만 순서를 봄 (느린 계산이라)
+        inter = _ordered_common(a, b, inter)
+    return inter / min(la, lb) * 0.9
+
+
 def similarity(a: str, b: str) -> float:
-    """정규화한 두 명칭의 유사도 (bigram 자카드, 한쪽이 다른 쪽에 포함되면 높게)"""
+    """정규화한 두 명칭의 유사도 (bigram 자카드, 한쪽이 다른 쪽에 같은 순서로 포함되면 높게)"""
     if not a or not b:
         return 0.0
     if a == b:
@@ -50,8 +74,7 @@ def similarity(a: str, b: str) -> float:
     if not inter:
         return 0.0
     jac = inter / len(ba | bb)
-    contain = inter / min(len(ba), len(bb))
-    return max(jac, contain * 0.9 if min(len(a), len(b)) >= 4 else 0.0)
+    return max(jac, _contain(a, b, inter, len(ba), len(bb)))
 
 
 def category_of(req: Requirement) -> str:
@@ -107,7 +130,9 @@ def cluster_rows(rows) -> list[dict]:
                 break
             i = inter[k]
             lb, m = sizes[k]
-            sim = max(i / (la + lb - i), i / min(la, lb) * 0.9 if min(n, m) >= 4 else 0.0)
+            jac = i / (la + lb - i)
+            # 한쪽 포함은 similarity 와 같은 계산 (순서까지 봄). 자카드로 이미 넘으면 볼 필요 없음
+            sim = jac if jac >= SAME else max(jac, _contain(norm, clusters[k]["rep"], i, la, lb))
             if sim >= SAME:
                 hit = k
                 break
@@ -150,7 +175,7 @@ def _clusters(pks) -> list[dict]:
     # 다른 프로세스(import_rfps 등)에서 다시 파싱하면 이 서버의 버전 번호는 안 바뀌므로 명칭 길이 합도 같이 봄
     agg = qs.aggregate(n=Count("id"), top=Max("id"), chars=Sum(Length("name")))
     sig = f"{sorted(pks)}|{agg['n']}|{agg['top']}|{agg['chars']}|{cache.get(_VERSION_KEY, 0)}"
-    key = "gaps:clusters:v3:" + hashlib.sha1(sig.encode()).hexdigest()
+    key = "gaps:clusters:v4:" + hashlib.sha1(sig.encode()).hexdigest()   # v4: 한쪽 포함을 순서까지 봄 (2026-12-14)
     got = cache.get(key)
     if got is None:
         got = cluster_rows(qs.values("id", "project_id", "name", "category", "req_id", "detail").iterator(chunk_size=5000))
