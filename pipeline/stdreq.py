@@ -228,6 +228,21 @@ class Index:
         return StdRequirement.objects.get(pk=best) if best else None
 
 
+def rename_rows(rows) -> None:
+    """사전에서 이름을 고친 항목(검토 완료·Claude 정리)이면 마법사 후보 이름을 그 이름으로 (원래 이름은 r['orig_name']).
+    수집한 제안요청서 원문(Requirement.name)은 그대로 둠 — 검색·동향·사업 화면은 실제 문구.
+    후보가 그 사전 항목의 묶음 자체(정규화 이름 = 묶음 키)일 때만: attach 가 다른 요구사항 묶음에 사전 항목을 붙이는 경우가 있어
+    ('구성관리' 후보에 '예산편성 관리' 항목) 이름까지 바꾸면 다른 요구사항이 사라짐. 2026-12-14 '품질관리(기술부문) 요구사항 명세'"""
+    rows = [r for r in rows if r.get("std")]
+    named = {pk: (key, name) for pk, key, name in StdRequirement.objects.filter(
+        pk__in={r["std"] for r in rows},
+        status__in=[StdRequirement.Status.REVIEWED, StdRequirement.Status.DRAFTED]).values_list("pk", "key", "name")}
+    for r in rows:
+        key, name = named.get(r["std"], (None, None))
+        if name and gaps.normalize(r["name"]) == key and gaps.normalize(name) != key:
+            r["orig_name"], r["name"] = r["name"], name
+
+
 def member_keys(field: str) -> dict:
     """요구사항 id → 그 분야의 명칭 묶음 대표 (build_std_reqs 와 같은 묶음, gaps 캐시를 씀)"""
     res = gaps.common([field], "", min_biz=gaps.MIN_POOL)

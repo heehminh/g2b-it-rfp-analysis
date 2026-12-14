@@ -148,6 +148,7 @@ def candidates(system: str, biz_type: str, cats: list[str], keywords: list[str],
                 r["more"] = False
         groups.append((c, labels[c], rows))
     stdreq.attach([r for _, _, rows in groups for r in rows], system)
+    stdreq.rename_rows([r for _, _, rows in groups for r in rows])
     new_skeleton = skeleton.apply_to_candidates(biz_type, groups, wanted)
     return {**res, "groups": groups, "floor": floor, "near_n": len(near), "skeleton": new_skeleton,
             "missing": [k for k, _ in kw_norm if k not in matched_kw]}

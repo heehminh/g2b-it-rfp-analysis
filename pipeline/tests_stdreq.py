@@ -341,3 +341,24 @@ class ApplyDraftsTests(TestCase):
                                                                 "common": "출퇴근 관리", "optional": ""})
         self.assertRedirects(r, f"/manage/std-reqs/{other.pk}/")   # Claude 정리도 다음 대상
         self.assertContains(self.client.get("/manage/std-reqs/"), "검토 진행: <b>1 / 2</b>")
+
+
+class RenameRowsTests(TestCase):
+    """사전에서 고친 이름을 마법사 후보 이름으로 (그 항목의 묶음 자체일 때만, 원문 요구사항은 그대로)"""
+    def test_rename_rows(self):
+        from .models import StdRequirement as S
+        from . import stdreq
+        mk = lambda key, name, st: S.objects.create(field="ERP", key=key, name=name, category="QUR", status=st).pk  # noqa: E731
+        fixed = mk("품질관리요구사항명세", "결함 분석 및 개선", S.Status.DRAFTED)
+        auto = mk("품질보증", "품질 보증 활동", S.Status.AUTO)
+        same = mk("데이터표준관리", "데이터 표준 관리", S.Status.REVIEWED)
+        rows = [{"name": "품질관리(기술부문) 요구사항 명세", "std": fixed},
+                {"name": "구성관리", "std": fixed},              # 다른 묶음에 붙은 항목 → 이름 안 바꿈
+                {"name": "품질보증", "std": auto},               # 자동 생성 → 안 바꿈
+                {"name": "데이터 표준 관리", "std": same},        # 이름을 고치지 않음
+                {"name": "일정관리", "std": None}]
+        stdreq.rename_rows(rows)
+        self.assertEqual([r["name"] for r in rows],
+                         ["결함 분석 및 개선", "구성관리", "품질보증", "데이터 표준 관리", "일정관리"])
+        self.assertEqual(rows[0]["orig_name"], "품질관리(기술부문) 요구사항 명세")
+        self.assertNotIn("orig_name", rows[1])
