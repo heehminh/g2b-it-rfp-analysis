@@ -11,6 +11,7 @@
 AI 를 쓰지 않으므로 모든 항목에 '몇 곳에서 나왔는지' 근거가 남는다.
 
 쓰는 곳: 마법사 초안(공통 항목), 요구사항 편집 화면의 체크 목록(공통·선택), 동향 요구사항(THEMES, 아래)
+- representative: 사전이 없는 요구사항을 한 건에서 가져올 때 어느 것에서 가져올지 (마법사)
 - Index: 분야의 사전에서 명칭이 가장 비슷한 것 찾기 (쓰지 않음 hidden 은 빼고, 검토 완료를 먼저)
 - 반기별 비율(series)·늘어나는지(rising): 사업의 처음 확인일(first_seen) 반기마다, 그 요구사항이 있는 사업 / 그 반기 사업
 - 동향 요구사항(build_themes): 주제(생성형 AI 등) 말이 이름에 든 요구사항을 분야 가리지 않고 모아 하나로. 새 기능이라 기관마다
@@ -135,6 +136,41 @@ def build_entry(req_ids, org_names=(), exclude_projects=(), option_share=OPTION_
         "items": keep,
         "n_projects": len(projects), "n_orgs": len(orgs_all), "n_with_detail": n,
     }
+
+
+def representative(req_ids, render) -> int | None:
+    """명칭 묶음에서 세부내용을 가져올 요구사항 한 건: 다른 기관들과 겹치는 항목이 가장 많은 것.
+    render(세부내용) → 초안에 실제로 들어갈 글 (뒤가 잘리므로 잘린 글로 비교).
+    점수 = 정밀(그 글의 항목마다 다른 기관 중 같은 항목이 있는 비율의 평균)과 재현(묶음의 공통 정도 중 그 글이 담은 몫)의 조화평균.
+    겹치는 것이 하나도 없으면(한 기관뿐 등) None"""
+    reqs = [r for r in Requirement.objects.filter(pk__in=list(req_ids)).order_by("pk")
+            .values("id", "project_id", "detail") if r["detail"].strip()]
+    org_of = {pk: normalize_org(demand or org) or f"사업{pk}" for pk, org, demand in
+              Project.objects.filter(pk__in={r["project_id"] for r in reqs}).values_list("pk", "org", "demand_org")}
+    others = len(set(org_of.values())) - 1
+    if others < 1:
+        return None
+    keys, rows = {}, []
+    for r in reqs:
+        items = (gaps.normalize(t) for t, _ in split_items(render(r["detail"])))
+        keys[r["id"]] = [k for k in dict.fromkeys(items) if len(k) >= 4]
+        rows += [{"id": None, "project_id": org_of[r["project_id"]], "name": k, "category": "", "req_id": "",
+                  "detail": ""} for k in keys[r["id"]]]
+    clusters = gaps.cluster_rows(rows)
+    support = {name: c["projects"] for c in clusters for name in c["names"]}
+    best, score = None, 0.0
+    for r in reqs:
+        me, mine = org_of[r["project_id"]], keys[r["id"]]
+        if not mine:
+            continue
+        shares = [len(support.get(k, set()) - {me}) / others for k in mine]
+        precision = sum(shares) / len(shares)
+        total = sum(len(c["projects"] - {me}) / others for c in clusters) or 1
+        recall = min(sum(shares) / total, 1.0)
+        f = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+        if f > score:
+            best, score = r["id"], f
+    return best
 
 
 def render(entry: dict, optional: bool = False, bullet: str = "○", sub_bullet: str = "-") -> str:

@@ -5,6 +5,7 @@
     python manage.py eval_wizard --field ERP --biz-type 고도화
     python manage.py eval_wizard --keep-same-org      # 같은 기관의 다른 사업(작년 사업 등)도 비교 대상에 남김
     python manage.py eval_wizard --detail             # 세부내용도 비교: 지금(제안요청서 한 건) vs 표준 요구사항 사전(stdreq)
+    python manage.py eval_wizard --draft              # 마법사가 실제로 만드는 초안의 세부내용을 정답과 비교
 
 하는 일 (사업 하나마다)
 1. 그 사업과, 같은 문서를 가진 사업, 같은 기관의 사업(기본)을 비교 대상에서 뺀다 (정답이 새어 들지 않게)
@@ -15,26 +16,36 @@
    - 목록: 화면에 보여 준 것 전체 → 재현율 (사용자가 다 골라도 닿을 수 있는 한계)
    - 비교 사업: 비교 사업 두 곳 이상에 있는 요구사항 전체 → 재현율. 여기에도 없으면 그 기관에만 있는 요구사항
 결과: 화면 요약 + 05_산출물/검증/ 아래 CSV 세 개 (사업별, 놓친 요구사항, 정답에 드문 체크 요구사항)
-초안(Draft)은 만들지 않는다.
+초안(Draft)은 남기지 않는다.
 
 --detail: 정답 요구사항 중 마법사 목록과 사전(분야 전체, 정답 사업·같은 기관은 빼고 그때그때 만듦) 둘 다에 있는 것마다,
 정답 세부 항목(stdreq.split_items)과 아래 둘을 항목 단위로 맞춰 봄 (명칭 묶기와 같은 유사도 gaps.SAME 이상이면 같은 항목)
   - 지금: 마법사가 넣는 것 = 비슷한 요구사항 한 건의 세부내용 (drafting.detail_blocks 앞 AUTO_ITEMS 묶음)
   - 사전 공통 / 사전 공통+선택: stdreq.build_entry
 항목 정밀도(넣은 항목 중 정답에 있는 것), 항목 재현율(정답 항목 중 넣은 것), 넣은 항목 수, 다른 기관 이름이 든 항목, 표 찌꺼기('│')
+
+--draft: 마법사가 처음 체크한 후보 그대로 wizard.create_draft 를 불러 초안을 만들고(트랜잭션을 되돌려 남기지 않음), 초안 요구사항 중
+정답과 명칭이 맞는 것의 세부내용을 항목 단위로 비교. 아래 넷을 같은 요구사항끼리 비교
+  - 실제 초안: 저장된 사전 그대로 (사용자가 받는 것). 사전이 정답 사업까지 넣고 만든 것이라 점수가 높게 나옴
+  - 정답 빼고 만든 사전: 같은 사전 항목을 정답 사업·같은 기관을 빼고 다시 만들어 넣음 (공정한 값)
+  - 전체로 만든 자동 사전: 'Claude 정리' 글의 효과만 보려고, 정답을 빼지 않고 자동으로 다시 만든 것
+  - 사전 없이 (한 건): 모든 요구사항을 사전이 없는 것처럼 비슷한 요구사항 한 건에서 채운 것 (고르는 방법은 stdreq.representative)
 """
 import csv
 import random
+import re
 import time
 from collections import Counter, defaultdict
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
+from django.db import transaction
 from django.db.models import Q
 
 from pipeline import drafting, gaps, stdreq, style, wizard
 from pipeline.classify.rules import DRAFT_FIELDS
-from pipeline.models import Document, Project, Requirement
+from pipeline.models import Assist, Document, Project, Requirement, StdRequirement
 
 LEVELS = ("checked", "visible", "shown", "pool")
 LEVEL_NAME = {"checked": "체크", "visible": "보이는 목록", "shown": "목록(더 보기 포함)", "pool": "비교 사업"}
@@ -171,13 +182,17 @@ def evaluate_detail(r: dict, org_re, org_names=()) -> list[dict]:
     """세부내용 비교 (--detail). r = evaluate 결과. 정답 요구사항마다 방법별 {n, hit, covered, truth_n, org, table}
     (hit_s·covered_s 는 strict 유사도). 마지막에 {"cover": (마법사가 채울 수 있는 수, 그중 사전에도 있는 수)}"""
     lib = gaps.common([r["field"]], "", min_biz=gaps.MIN_POOL, exclude=r["ex"])["items"]
-    details = dict(Requirement.objects.filter(pk__in=[x["rid"] for x in r["shown"] if x.get("rid")])
-                   .values_list("pk", "detail"))
+    def one(row):   # 마법사가 한 건에서 가져오는 글 (wizard.create_draft 와 같음)
+        render = lambda d: "\n".join(drafting.detail_blocks(d, style.DEFAULT)[:drafting.AUTO_ITEMS])   # noqa: E731
+        rid = stdreq.representative(row.get("members", ()), render) or row.get("rid")
+        raw = Requirement.objects.filter(pk=rid).values_list("detail", flat=True).first() if rid else ""
+        return render(raw) if raw else ""
+
     out, fillable, in_lib = [], 0, 0
     for t in r["truth"]:
         tkeys = _item_keys(t["detail"])
         cand = _best(t["key"], r["shown"])
-        if len(tkeys) < 2 or not cand or not details.get(cand.get("rid")):
+        if len(tkeys) < 2 or not cand or not (single := one(cand)):
             continue
         fillable += 1
         entry_row = _best(t["key"], lib)
@@ -185,7 +200,6 @@ def evaluate_detail(r: dict, org_re, org_names=()) -> list[dict]:
         if not entry or not any(x["common"] for x in entry["items"]):
             continue
         in_lib += 1
-        single = "\n".join(drafting.detail_blocks(details[cand["rid"]], style.DEFAULT)[:drafting.AUTO_ITEMS])
         texts = {DETAIL_WAYS[0]: single, DETAIL_WAYS[1]: stdreq.render(entry),
                  DETAIL_WAYS[2]: stdreq.render(entry, optional=True)}
         row = {"category": t["category"]}
@@ -201,6 +215,80 @@ def evaluate_detail(r: dict, org_re, org_names=()) -> list[dict]:
         out.append(row)
     out.append({"cover": (fillable, in_lib)})
     return out
+
+
+DRAFT_WAYS = ("실제 초안", "정답 빼고 만든 사전", "사전 없이 (한 건)", "전체로 만든 자동 사전")
+_RAIL = re.compile("철도공사|코레일")   # 'Claude 정리' 글은 철도공사 제안요청서 문장을 바탕으로 함
+
+
+def _rebuild_std(picked, members, org_names, exclude) -> list[dict]:
+    """고른 후보의 사전 항목을 요구사항에서 다시 만들어 DB에 덮어씀 (부른 쪽 트랜잭션에서 되돌림).
+    exclude 로 빼고 나면 만들 수 없는 것(기관 부족·공통 항목 없음)은 사전이 없는 후보가 됨 (build_std_reqs 와 같은 기준)"""
+    objs = StdRequirement.objects.in_bulk([p["std"] for p in picked if p.get("std")])
+    ok = set()
+    for pk, obj in objs.items():
+        e = stdreq.build_entry(members.get((obj.field, obj.key), ()), org_names, exclude_projects=exclude)
+        if e and any(x["common"] for x in e["items"]):
+            StdRequirement.objects.filter(pk=pk).update(items=e["items"], outputs=e["outputs"],
+                                                        definition=e["definition"][:500])
+            ok.add(pk)
+    return [{**p, "std": p.get("std") if p.get("std") in ok else None} for p in picked]
+
+
+def wizard_draft(project, picked) -> list[tuple]:
+    """마법사가 만드는 그대로의 초안 → picked 차례대로 [(세부내용, 출처)]. 트랜잭션은 부른 쪽에서 되돌림"""
+    owner, _ = get_user_model().objects.get_or_create(username="eval_wizard_tmp")
+    info = {"title": project.name, "system": draft_field(project), "biz_type": project.biz_type}
+    draft = wizard.create_draft(owner, info, picked, [])
+    made = {(it.category, it.seq): (it.detail, it.assist) for it in draft.items.all()}
+    seqs, out = Counter(), []
+    for p in picked:
+        seqs[p["category"]] += 1
+        out.append(made[p["category"], seqs[p["category"]]])
+    return out
+
+
+def _score(text, tkeys) -> dict:
+    gkeys = _item_keys(text)
+    return {"n": len(gkeys), "truth_n": len(tkeys),
+            "hit": sum(any(gaps.similarity(g, k) >= gaps.SAME for k in tkeys) for g in gkeys),
+            "covered": sum(any(gaps.similarity(k, g) >= gaps.SAME for g in gkeys) for k in tkeys),
+            "hit_s": sum(any(item_sim(g, k, True) >= gaps.SAME for k in tkeys) for g in gkeys),
+            "covered_s": sum(any(item_sim(k, g, True) >= gaps.SAME for g in gkeys) for k in tkeys)}
+
+
+def evaluate_draft(r: dict, org_names, members) -> dict:
+    """초안 그대로 비교 (--draft). r = evaluate 결과. {"items": 초안 요구사항 수, "matched": 정답에 명칭이 있는 것,
+    "rows": [{status, assist, rail, 방법: 점수}]} (rows 는 정답 세부 항목이 2개 이상인 것)"""
+    picked = [x for x in r["shown"] if x["checked"]]
+    project = r["project"]
+    status = dict(StdRequirement.objects.filter(pk__in=[p["std"] for p in picked if p.get("std")])
+                  .values_list("pk", "status"))
+    made = {}
+    ways = (lambda: picked,
+            lambda: _rebuild_std(picked, members, org_names, r["ex"]),
+            lambda: [{**p, "std": None} for p in picked],
+            lambda: _rebuild_std(picked, members, org_names, set()))
+    for way, rows in zip(DRAFT_WAYS, ways):
+        with transaction.atomic():
+            made[way] = wizard_draft(project, rows())
+            transaction.set_rollback(True)
+    out, matched = [], 0
+    rail = bool(_RAIL.search(project.demand_org or project.org))
+    for i, p in enumerate(picked):
+        t = _best(gaps.normalize(p["name"]), r["truth"])
+        if not t:
+            continue
+        matched += 1
+        tkeys = _item_keys(t["detail"])
+        if len(tkeys) < 2:
+            continue
+        row = {"status": status.get(p.get("std"), ""), "assist": made[DRAFT_WAYS[0]][i][1], "rail": rail}
+        for way in DRAFT_WAYS:
+            row[way] = _score(made[way][i][0], tkeys)
+            row[way]["assist"] = made[way][i][1]
+        out.append(row)
+    return {"items": len(picked), "matched": matched, "rows": out}
 
 
 def ratio(a, b):
@@ -222,6 +310,7 @@ class Command(BaseCommand):
                             help=f"같은 요구사항으로 볼 명칭 유사도 (기본 {gaps.HAVE}. 0.5~0.6 은 절반쯤 다른 요구사항이 섞임 → 0.6 과 같이 보기)")
         parser.add_argument("--no-csv", action="store_true")
         parser.add_argument("--detail", action="store_true", help="세부내용도 비교 (지금 방식 vs 표준 요구사항 사전)")
+        parser.add_argument("--draft", action="store_true", help="마법사가 실제로 만드는 초안의 세부내용을 정답과 비교")
 
     def handle(self, *args, **o):
         global THRESHOLD
@@ -243,6 +332,8 @@ class Command(BaseCommand):
         self.summary(results, o["top"])
         if o["detail"]:
             self.detail_summary(results)
+        if o["draft"]:
+            self.draft_summary(results)
         if not o["no_csv"]:
             self.write_csv(results, o["top"])
 
@@ -321,6 +412,46 @@ class Command(BaseCommand):
                     f"{way} 정밀도 {ratio(sum(x[way]['hit'] for x in sub), sum(x[way]['n'] for x in sub)):.0%}"
                     f"·재현율 {ratio(sum(x[way]['covered'] for x in sub), sum(x[way]['truth_n'] for x in sub)):.0%}"
                     for way in DETAIL_WAYS))
+
+    def draft_summary(self, results):
+        names = drafting._org_names()
+        members = {}
+        for field in {r["field"] for r in results}:
+            for it in gaps.common([field], "", min_biz=gaps.MIN_POOL)["items"]:
+                members[field, it["key"]] = it["members"]
+        t0 = time.monotonic()
+        got = [evaluate_draft(r, names, members) for r in results]
+        rows = [x for g in got for x in g["rows"]]
+        w = self.stdout.write
+        total, matched = sum(g["items"] for g in got), sum(g["matched"] for g in got)
+        w("")
+        w(f"== 마법사 초안 그대로: 초안 요구사항 {total}개 (사업당 {ratio(total, len(got)):.1f}개), 정답에 명칭이 있는 것 "
+          f"{matched}개 ({ratio(matched, total):.0%}), 그중 정답 세부 항목이 2개 이상 {len(rows)}개 {time.monotonic() - t0:.0f}초 ==")
+        if not rows:
+            return
+        std = [x for x in rows if x["assist"] == Assist.STD]
+        drafted = [x for x in std if x["status"] == StdRequirement.Status.DRAFTED]
+        w(f"  실제 초안의 출처: 사전 {len(std)}개 (그중 'Claude 정리' {len(drafted)}개), 한 건에서 {len(rows) - len(std)}개")
+
+        def table(title, sub, ways):
+            if not sub:
+                return
+            w(f"-- {title}: {len(sub)}개 --")
+            w(f"{'방법':<14} {'항목 정밀도':>8} {'항목 재현율':>8} {'(엄격) 정밀도':>10} {'(엄격) 재현율':>10} {'넣은 항목':>8} {'사전에서':>6}")
+            for way in ways:
+                xs = [x[way] for x in sub]
+                n = sum(x["n"] for x in xs)
+                truth_n = sum(x["truth_n"] for x in xs)
+                w(f"{way:<14} {ratio(sum(x['hit'] for x in xs), n):8.0%} {ratio(sum(x['covered'] for x in xs), truth_n):8.0%} "
+                  f"{ratio(sum(x['hit_s'] for x in xs), n):10.0%} {ratio(sum(x['covered_s'] for x in xs), truth_n):10.0%} "
+                  f"{n / len(xs):8.1f} {sum(x['assist'] == Assist.STD for x in xs):6}")
+
+        table("전체", rows, DRAFT_WAYS[:3])
+        table("실제 초안에서 사전으로 채운 것", std, DRAFT_WAYS[:3])
+        table("실제 초안에서 한 건에서 가져온 것", [x for x in rows if x["assist"] != Assist.STD], DRAFT_WAYS[:1])
+        table("사전 '자동 생성' 항목", [x for x in std if x["status"] == StdRequirement.Status.AUTO], DRAFT_WAYS)
+        table("사전 'Claude 정리' 항목 (정답이 철도공사가 아닌 사업)", [x for x in drafted if not x["rail"]], DRAFT_WAYS)
+        table("사전 'Claude 정리' 항목 (정답이 철도공사 사업)", [x for x in drafted if x["rail"]], DRAFT_WAYS)
 
     @staticmethod
     def missed(results):

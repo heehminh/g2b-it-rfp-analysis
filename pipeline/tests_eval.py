@@ -1,12 +1,13 @@
 """마법사 검증(eval_wizard): 정답으로 떼어 둔 사업이 비교 대상에 새어 들지 않는지, 맞춰 보기"""
 from unittest import mock
 
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
 
-from . import wizard
+from . import stdreq, wizard
 from .management.commands import eval_wizard as ev
-from .models import Document, Notice, Project, Requirement, Source
+from .models import Document, Draft, Notice, Project, Requirement, Source, StdRequirement
 from .tests import StaffMixin
 
 SFR, SER = "기능 요구사항", "보안 요구사항"
@@ -61,6 +62,43 @@ class EvalWizardTests(Base):
         self.assertTrue(hit["권한 관리"]["checked"])
         self.assertEqual(hit["예산 편성"], {"checked": False, "visible": False, "shown": False, "pool": False})
         self.assertTrue(all(c["in_truth"] for c in r["checked"]))
+
+    def test_draft_eval_rolls_back_and_holds_out(self):
+        """--draft: 초안·임시 사용자·사전 덮어쓰기는 남지 않고, '정답 빼고 만든 사전'에는 정답 사업 내용이 없음"""
+        Requirement.objects.filter(name="권한 관리").update(detail="○ 사용자별 권한을 부여\n○ 권한 변경 이력을 저장")
+        item = {"text": "사용자별 권한을 부여", "n": 3, "share": 1, "common": True, "level": 0, "pos": 0}
+        std = StdRequirement.objects.create(field="ERP", key="권한관리", name="권한 관리", category="SFR", items=[item])
+        r = ev.evaluate(self.held, ev.truth_of(self.held))
+        row = next(x for x in r["shown"] if x["name"] == "권한 관리")
+        row["std"] = std.pk
+        members = {("ERP", "권한관리"): list(Requirement.objects.filter(name="권한 관리").values_list("pk", flat=True))}
+        with mock.patch.object(ev, "_rebuild_std", wraps=ev._rebuild_std) as rebuild:
+            got = ev.evaluate_draft(r, [], members)
+        self.assertEqual(rebuild.call_args_list[0].args[3], r["ex"])
+        scored = next(x for x in got["rows"] if x["assist"] == "std")
+        self.assertEqual(scored["실제 초안"]["n"], 1)
+        self.assertEqual(scored["정답 빼고 만든 사전"]["n"], 2)
+        self.assertEqual(scored["사전 없이 (한 건)"]["assist"], "similar")
+        std.refresh_from_db()
+        self.assertEqual(std.items, [item])
+        self.assertFalse(Draft.objects.exists())
+        self.assertFalse(get_user_model().objects.filter(username="eval_wizard_tmp").exists())
+
+
+class SourcePickTests(Base):
+    def test_representative_prefers_shared_items(self):
+        """DB 에서 먼저 나오는 것이 아니라 다른 기관들과 항목이 겹치는 것에서 가져옴"""
+        shared = "○ 사용자별 권한을 부여\n○ 권한 변경 이력을 저장"
+        rids = list(Requirement.objects.filter(name="권한 관리").order_by("pk").values_list("pk", flat=True))
+        Requirement.objects.filter(pk__in=rids).update(detail=shared)
+        Requirement.objects.filter(pk=rids[0]).update(detail="○ 전혀 다른 장비를 납품\n○ 현장 설치를 지원")
+        self.assertEqual(stdreq.representative(rids, str), rids[1])
+        self.assertIsNone(stdreq.representative(rids[:1], str))
+        res = wizard.candidates("ERP", "고도화", [], [])
+        row = next(r for _, _, rows in res["groups"] for r in rows if r["name"] == "권한 관리")
+        owner = get_user_model().objects.create(username="u")
+        draft = wizard.create_draft(owner, {"title": "t", "system": "ERP", "biz_type": "고도화"}, [row], [])
+        self.assertIn("권한 변경 이력", draft.items.get().detail)
 
 
 class WizardFilterTests(Base):

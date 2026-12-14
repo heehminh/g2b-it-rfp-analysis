@@ -144,15 +144,14 @@ def _clean_name(name: str) -> str:
 def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], trend=()) -> Draft:
     """고른 후보(candidates 의 행)와 새로 만들 이름으로 초안을 만든다.
     info: title·system·biz_type·style_ref·meta. 번호는 분류마다 1부터 (빈 초안이라 겹치지 않음).
-    세부내용: 표준 요구사항 사전(stdreq)에 있으면 여러 기관 공통 항목, 없으면 그 묶음의 실제 요구사항 한 건에서 가져옴.
+    세부내용: 표준 요구사항 사전(stdreq)에 있으면 여러 기관 공통 항목, 없으면 그 묶음의 실제 요구사항 한 건에서 가져옴
+    (다른 기관들과 가장 많이 겹치는 것, stdreq.representative).
     trend: 마법사 '최근 늘어나는 요구사항'에서 고른 사전 항목 pk (동향 요구사항은 모든 항목이 선택이라 많은 순으로 넣음)"""
     draft = Draft.objects.create(owner=owner, title=info["title"], system=info["system"], biz_type=info["biz_type"],
                                  style_ref=info.get("style_ref", ""), meta=info.get("meta", {}),
                                  memo=info.get("memo", ""), template=info.get("template"),
                                  sections=info.get("sections") or [], old_names=info.get("old_names") or [])
     profile = style.get(draft.style_ref)
-    details = dict(Requirement.objects.filter(pk__in=[p["rid"] for p in picked if p.get("rid")])
-                   .values_list("pk", "detail"))
     std = StdRequirement.objects.in_bulk([p["std"] for p in picked if p.get("std")] + list(trend))
     seqs, items = {}, []
 
@@ -171,14 +170,19 @@ def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], 
             blocks += stdreq.blocks(entry, profile, optional=True)
         return "\n".join(blocks[:drafting.AUTO_ITEMS])
 
+    def from_one(row) -> str:
+        """비슷한 요구사항 한 건의 세부내용 (고를 근거가 없으면 rid)"""
+        render = lambda d: "\n".join(drafting.detail_blocks(d, profile)[:drafting.AUTO_ITEMS])   # noqa: E731
+        rid = stdreq.representative(row.get("members", ()), render) or row.get("rid")
+        raw = Requirement.objects.filter(pk=rid).values_list("detail", flat=True).first() if rid else ""
+        return render(raw) if raw else ""
+
     for p in picked:
         entry = std.get(p.get("std"))
         if entry and (detail := from_std(entry)):
             add(p["category"], _clean_name(p["name"]), detail, Assist.STD, entry)
             continue
-        raw = details.get(p.get("rid"), "")
-        blocks = drafting.detail_blocks(raw, profile)[:drafting.AUTO_ITEMS] if raw else []
-        add(p["category"], _clean_name(p["name"]), "\n".join(blocks), Assist.SIMILAR)
+        add(p["category"], _clean_name(p["name"]), from_one(p), Assist.SIMILAR)
     index = None
     for name in extra_names:
         # 목록에 없던 기능: 사전에서 이름으로 찾고, 없으면 한 건씩 비슷한 요구사항을 찾아 채움 (최대 MAX_KEYWORDS 건이라 몇 초 안)
