@@ -362,3 +362,22 @@ class RenameRowsTests(TestCase):
                          ["결함 분석 및 개선", "구성관리", "품질보증", "데이터 표준 관리", "일정관리"])
         self.assertEqual(rows[0]["orig_name"], "품질관리(기술부문) 요구사항 명세")
         self.assertNotIn("orig_name", rows[1])
+
+
+class MajorityKeyTests(SimpleTestCase):
+    """후보 → 사전 항목 연결: 사전 있는 묶음끼리가 아니라 전체에서 가장 많은 묶음 (2026-12-14)"""
+    def test_majority_wins_even_without_entry(self):
+        std = {"하도급관리": 1}
+        # 96% 가 사전 없는 같은 이름 묶음 → 4% 뿐인 '하도급 관리' 항목을 붙이지 않음
+        mine = ["보안관리지침준수"] * 24 + ["하도급관리"]
+        self.assertEqual(stdreq.majority_key(mine, std, "보안관리지침 준수"), "보안관리지침준수")
+        self.assertIsNone(std.get(stdreq.majority_key(mine, std, "보안관리지침 준수")))
+        self.assertEqual(stdreq.majority_key(["하도급관리"] * 3 + ["기타"], std, "하도급 관리"), "하도급관리")
+
+    def test_tie_needs_similar_entry_name(self):
+        std = {"보안준수사항": 1, "형상관리": 2}
+        names = {"보안준수사항": "보안준수 사항", "형상관리": "형상관리"}
+        self.assertEqual(stdreq.majority_key(["개발보안준수", "보안준수사항"], std, "개발보안 준수", names), "보안준수사항")
+        # 키는 비슷해도 항목 이름이 다르면 붙이지 않음
+        self.assertIsNone(stdreq.majority_key(["품질관리", "형상관리"], {"품질관리": 3}, "품질 관리",
+                                              {"품질관리": "형상관리 계획"}))

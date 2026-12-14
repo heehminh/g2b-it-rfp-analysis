@@ -249,6 +249,23 @@ def member_keys(field: str) -> dict:
     return {m: it["key"] for it in res["items"] for m in it.get("members", ())}
 
 
+def majority_key(mine: list, std: dict, name: str, std_names: dict | None = None) -> str | None:
+    """후보의 요구사항들이 가장 많이 든 분야 묶음 키. 사전 항목이 있는 묶음만 세지 않음 (2026-12-14):
+    예전엔 사전 있는 묶음끼리만 세어 소수가 이김 — '보안관리지침 준수' 후보(96% 가 같은 이름 묶음, 사전 없음)에 4% 뿐인
+    '하도급 관리' 항목이 붙어 그 세부내용이 들어감. 전체 후보의 45/668 건이 이랬음.
+    가장 많은 묶음이 여럿(동률)이면 사전 항목이 있고 그 항목 이름(std_names: 키 → 이름, 없으면 키)이 후보와 비슷한(gaps.HAVE 이상) 것.
+    키가 아니라 항목 이름으로 봄: 키 '품질관리…' 묶음의 항목 이름이 '형상관리'인 경우가 있음"""
+    votes = Counter(mine)
+    top = max(votes.values())
+    tied = [k for k, n in votes.items() if n == top]
+    if len(tied) == 1:
+        return tied[0]
+    norm = gaps.normalize(name)
+    good = [(gaps.similarity(norm, gaps.normalize((std_names or {}).get(k, k))), k) for k in tied if k in std]
+    good = [x for x in good if x[0] >= gaps.HAVE]
+    return max(good)[1] if good else None
+
+
 def attach(rows, field: str) -> None:
     """마법사 후보 행마다 사전 항목 pk 를 붙임 (r['std'], 없으면 None).
     행의 요구사항들(members)이 분야 묶음 어디에 들었는지로 찾아 이름이 비슷한 다른 요구사항('예산편성관리'·'예산관리')과
@@ -258,17 +275,14 @@ def attach(rows, field: str) -> None:
     if not rows:
         return
     keys = member_keys(field)
-    std = dict(StdRequirement.objects.filter(field=field).exclude(status=StdRequirement.Status.HIDDEN)
-               .values_list("key", "pk"))
+    live = StdRequirement.objects.filter(field=field).exclude(status=StdRequirement.Status.HIDDEN)
+    std = dict(live.values_list("key", "pk"))
+    std_names = dict(live.values_list("key", "name"))
     index = None
     for r in rows:
         mine = [keys[m] for m in r.get("members", ()) if m in keys]
-        votes = Counter(k for k in mine if k in std)
-        if votes:
-            r["std"] = std[votes.most_common(1)[0][0]]
-            continue
         if mine:
-            r["std"] = None
+            r["std"] = std.get(majority_key(mine, std, r["name"], std_names))
             continue
         index = index or Index(field)
         e = index.find(r["name"], r.get("category", ""))
