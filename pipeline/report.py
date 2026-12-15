@@ -18,6 +18,7 @@ from django.utils import timezone
 
 from . import glossary, hotterms
 from .gaps import category_of
+from .classify.sectors import EXCLUDE as SECTOR_EXCLUDE, HINT as SECTOR_HINT, NAMES as SECTOR_NAMES, classify_sector
 from .models import Project, Report, Requirement
 
 WINDOWS = (3, 6, 12)  # 키워드 비교 구간(개월) 후보: 구간마다 사업이 SMALL_SAMPLE 개 이상 되는 가장 짧은 것을 고름
@@ -187,12 +188,18 @@ def _headline(g, n_cur, n_prev, months) -> list:
 APART = ("유지보수·운영", "인력지원")     # 동향에서 빼는 사업유형: 구축·고도화 RFP 와 요구사항이 달라(점검·장애·투입인력 등) 섞이면 키워드가 흐려짐
 
 
+def _out_of_scope(qs) -> list:
+    """동향에서 빼는 분야(sectors.EXCLUDE: 교육·학사 등) 사업의 pk. 분야는 사업명으로 그때그때 판정"""
+    return [pk for pk, name in qs.values_list("pk", "name") if classify_sector(name) in SECTOR_EXCLUDE]
+
+
 def _queries(month_d: date, months: int, maint: bool | None = None):
-    """maint=False 이면 유지보수·인력지원 사업 제외 (None=전체)"""
+    """maint=False 이면 동향 범위만: 유지보수·인력지원 사업과 동향 대상이 아닌 분야(교육·학사·공간정보·안전·재난) 제외 (None=전체)"""
     cur_b, prev_b = add_months(month_d, -(months - 1)), add_months(month_d, -(2 * months - 1))
     base = Project.objects.filter(requirements__isnull=False).distinct()
     if maint is False:
         base = base.exclude(biz_type__in=APART)
+        base = base.exclude(pk__in=_out_of_scope(base))
     return (cur_b, prev_b, base.filter(first_seen__gte=cur_b, first_seen__lt=add_months(month_d, 1)),
             base.filter(first_seen__gte=prev_b, first_seen__lt=cur_b))
 
@@ -275,7 +282,7 @@ DRAFT = ("ERP", "업무포털", "경영지원")   # 초안을 쓰는 분야 (cla
 
 
 def field_mix(month_d: date, months: int, maint: bool | None = False) -> list:
-    """분야(주 분야)별 사업 수: 최근 구간 vs 이전 구간. 키워드 비교에 쓴 사업과 같은 사업을 센다."""
+    """(예전 리포트 형식) 초안 분야(주 분야)별 사업 수. 새 리포트는 sector_mix 를 쓰고, 이것은 예전 JSON 도넛 확인용으로만 남김"""
     _, _, cur_q, prev_q = _queries(month_d, months, maint)
     cur = Counter((f or "기타") for f in cur_q.values_list("field", flat=True))
     prev = Counter((f or "기타") for f in prev_q.values_list("field", flat=True))
@@ -285,6 +292,28 @@ def field_mix(month_d: date, months: int, maint: bool | None = False) -> list:
              "draft": f in DRAFT} for f in names]
 
 
+BIZ_ORDER = ["신규 구축", "고도화", "ISP·컨설팅", "감리", "라이선스·임차", "기타"]   # 분야 막대 안 사업유형 (유지보수·인력지원은 이미 뺌)
+# dataviz 기본 범주 팔레트 1~5번 (이웃한 색끼리 색각이상 구분 통과) + 기타는 회색
+BIZ_COLORS = {"신규 구축": "#257de0", "고도화": "#f47230", "ISP·컨설팅": "#00b894", "감리": "#f2a600",
+              "라이선스·임차": "#ee7fac", "기타": "#c6c9d0"}
+
+
+def sector_mix(month_d: date, months: int) -> list:
+    """리포트 분야(sectors.NAMES)별 사업 수와 그 안의 사업유형: 최근 구간 vs 이전 구간. 키워드 비교와 같은 사업을 센다."""
+    _, _, cur_q, prev_q = _queries(month_d, months, False)
+    count = lambda q: Counter((classify_sector(n), b if b in BIZ_ORDER else "기타") for n, b in q.values_list("name", "biz_type"))
+    cur, prev = count(cur_q), count(prev_q)
+    of = lambda c, s: sum(v for (k, _b), v in c.items() if k == s)
+    total = sum(cur.values()) or 1
+    rows = []
+    for s in SECTOR_NAMES:
+        n, p = of(cur, s), of(prev, s)
+        if n or p:
+            rows.append({"sector": s, "cur": n, "prev": p, "diff": n - p, "share": round(n / total * 100),
+                         "hint": SECTOR_HINT.get(s, ""), "biz": [{"biz": b, "n": cur[(s, b)]} for b in BIZ_ORDER if cur[(s, b)]]})
+    return rows
+
+
 def build(month: str, months: int | None = None, today: date | None = None) -> dict:
     """한 달 치 리포트 내용(JSON 으로 저장할 사전). as_of = 만든 날 (그 달이 끝나기 전에 만든 것이면 ensure_monthly 가 다시 만듦)"""
     d = month_start(month)
@@ -292,11 +321,11 @@ def build(month: str, months: int | None = None, today: date | None = None) -> d
     from . import newstrend
     return {
         "month": month, "as_of": (today or date.today()).isoformat(),
-        "scope": "정보화사업 (요구사항을 읽어 둔 사업, 분야 제한 없음 · 유지보수·인력지원 사업 제외)",
+        "scope": "정보화사업 (요구사항을 읽어 둔 사업 · 유지보수·인력지원 사업과 교육·학사·공간정보·안전·재난 분야 제외)",
         "news": newstrend.cloud(d),                                                   # 1부: 그 달 IT 뉴스 워드클라우드
         "keywords": kw,
         "keywords_all": keyword_change(d, months=months, maint=False),               # 모든 분류(보안·성능·테스트 포함)
-        "fields": field_mix(d, kw["months"]),                                         # 분야별 사업 수 (키워드 비교와 같은 구간·같은 사업)
+        "sectors": sector_mix(d, kw["months"]),                                       # 분야별·사업유형별 사업 수 (키워드 비교와 같은 구간·같은 사업)
     }
 
 
@@ -388,7 +417,17 @@ def most_used(k: dict) -> list:
              "ex": next((e["req"] for e in r.get("examples", []) if e.get("req")), "")} for r in rows]
 
 
-def overview(k: dict, fields: list | None = None) -> dict:
+def sector_bars(sectors: list) -> tuple[list, list]:
+    """분야 막대(가장 많은 분야 = 100%)와 그 안 사업유형 조각(막대 안 비율), 쓰인 사업유형 범례"""
+    top = max([r["cur"] for r in sectors] + [1])
+    used = {b["biz"] for r in sectors for b in r["biz"]}
+    rows = [dict(r, w=round(r["cur"] / top * 100),
+                 biz=[dict(b, w=round(b["n"] / r["cur"] * 100, 2), color=BIZ_COLORS.get(b["biz"], BIZ_COLORS["기타"])) for b in r["biz"]])
+            for r in sectors]
+    return rows, [{"biz": b, "color": BIZ_COLORS[b]} for b in BIZ_ORDER if b in used]
+
+
+def overview(k: dict, fields: list | None = None, sectors: list | None = None) -> dict:
     """한 장 요약용 값. k = build()["keywords"]. 화면은 이 값만 읽는다(계산은 여기서)."""
     gap = lambda r: r["share_cur"] - r["share_prev"]
     rising = sorted(k.get("new", []) + k.get("up", []), key=lambda r: (-gap(r), -r["cur"], r["k"]))[:5]
@@ -413,4 +452,7 @@ def overview(k: dict, fields: list | None = None) -> dict:
         "lines": (k.get("summary") or [])[:2],
         "fields": [dict(f, color=DONUT_COLORS.get(f["field"], "#aeb4c0")) for f in (fields or [])],
         "donut": donut_css(fields or []), "fields_total": sum(f["cur"] for f in (fields or [])),
+        # 새 리포트는 sectors(분야 > 사업유형 막대), 예전에 저장한 리포트는 fields(초안 분야 도넛)
+        "sectors": sector_bars(sectors)[0] if sectors else [], "biz_legend": sector_bars(sectors)[1] if sectors else [],
+        "sectors_total": sum(r["cur"] for r in (sectors or [])),
     }

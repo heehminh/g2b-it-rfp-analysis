@@ -33,7 +33,7 @@ class ReportTests(TestCase):
         for i in range(2):
             make_project(f"최근{i}", date(2026, 11, 1 + i), fields=("기타",), reqs=["대시보드 조회"])
         d = report.build("2026-11", months=3)
-        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "fields"})
+        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "sectors"})
         self.assertIn("대시보드", [r["k"] for r in d["keywords"]["new"]])
 
     def test_examples_carry_definition_org_and_biz(self):
@@ -190,28 +190,73 @@ class OverviewTests(TestCase):
         self.assertIn("2026년 11월", page)
 
 
-class FieldMixTests(TestCase):
-    def test_field_mix_counts_and_arrows(self):
-        for i in range(2):
-            make_project(f"이전ERP{i}", date(2026, 7, 1 + i), fields=("ERP",), reqs=["챗봇 상담"])
-        for i in range(3):
-            make_project(f"최근ERP{i}", date(2026, 11, 1 + i), fields=("ERP",), reqs=["대시보드 조회"])
-        make_project("최근포털", date(2026, 11, 9), fields=("업무포털",), reqs=["대시보드 조회"])
-        make_project("최근유지", date(2026, 11, 10), fields=("ERP",), reqs=["점검"], biz="유지보수·운영")   # 유지보수는 뺌
-        f = {r["field"]: r for r in report.build("2026-11", months=3)["fields"]}
-        self.assertEqual((f["ERP"]["cur"], f["ERP"]["prev"], f["ERP"]["diff"], f["ERP"]["share"]), (3, 2, 1, 75))
-        self.assertEqual((f["업무포털"]["cur"], f["업무포털"]["draft"]), (1, True))
-        o = report.overview(report.build("2026-11", months=3)["keywords"], list(f.values()))
-        self.assertTrue(o["donut"].startswith("conic-gradient("))
-        self.assertEqual(report.donut_css([]), "")
+class SectorTests(TestCase):
+    """리포트 분야(classify.sectors): 분야 > 사업유형, 교육·학사·공간정보·안전·재난은 2부에서 뺌"""
 
-    def test_one_page_shows_fields_panel(self):
+    def test_sector_priority(self):
+        from .classify.sectors import classify_sector
+        cases = {
+            "JST공유대학 AI-LXP 기반 학습관리시스템(LMS) 고도화": "AI·데이터",     # AI 가 들면 교육 사업이라도 AI·데이터
+            "대학정보화시스템(U-ERP) 고도화 사업": "행정·경영지원",                  # ERP 가 학교 이름보다 먼저
+            "한영대학교 교직원 포털 및 급여관리 시스템 구축": "행정·경영지원",
+            "[글로컬대학사업]경북대학교 학사정보시스템 기반 구축 사업": "교육·학사",
+            "2026년 하수사업 GIS DB 구축용역": "공간정보",
+            "재난예경보시설 신규설치 및 통합플랫폼 구축사업": "안전·재난",
+            "TS 정보시스템 재해 복구 환경 구축 용역": "인프라·보안",                # 재해복구(DR)는 인프라
+            "천안시 초정밀 버스정보시스템(BIS) 구축사업": "교통·물류",
+            "전남광주통합특별시 대표 누리집 구축": "홈페이지·대국민 서비스",
+            "EMR 통합의료정보시스템 개발": "기타",
+        }
+        self.assertEqual({t: classify_sector(t) for t in cases}, cases)
+
+    def test_sectors_with_biz_types_and_excluded_fields(self):
+        for i in range(2):
+            make_project(f"이전 ERP 구축{i}", date(2026, 7, 1 + i), reqs=["챗봇 상담"])
+        for i in range(3):
+            make_project(f"최근 ERP 구축{i}", date(2026, 11, 1 + i), reqs=["대시보드 조회"])
+        make_project("최근 ERP 고도화", date(2026, 11, 8), reqs=["대시보드 조회"], biz="고도화")
+        make_project("최근 홈페이지 개편", date(2026, 11, 9), reqs=["대시보드 조회"])
+        make_project("최근 ERP 유지", date(2026, 11, 10), reqs=["점검"], biz="유지보수·운영")      # 유지보수는 뺌
+        make_project("최근 학사정보시스템 구축", date(2026, 11, 11), reqs=["대시보드 조회"])      # 교육·학사는 뺌
+        make_project("최근 GIS DB 구축", date(2026, 11, 12), reqs=["대시보드 조회"])           # 공간정보는 뺌
+        d = report.build("2026-11", months=3)
+        self.assertEqual(d["keywords"]["projects"], 5)                       # 키워드 비교도 같은 사업만
+        s = {r["sector"]: r for r in d["sectors"]}
+        self.assertEqual(set(s), {"행정·경영지원", "홈페이지·대국민 서비스"})
+        erp = s["행정·경영지원"]
+        self.assertEqual((erp["cur"], erp["prev"], erp["diff"], erp["share"]), (4, 2, 2, 80))
+        self.assertEqual(erp["biz"], [{"biz": "신규 구축", "n": 3}, {"biz": "고도화", "n": 1}])
+        self.assertEqual(sum(r["cur"] for r in d["sectors"]), d["keywords"]["projects"])
+        o = report.overview(d["keywords"], None, d["sectors"])
+        bar = next(r for r in o["sectors"] if r["sector"] == "행정·경영지원")
+        self.assertEqual((bar["w"], [b["w"] for b in bar["biz"]]), (100, [75.0, 25.0]))
+        self.assertEqual([b["biz"] for b in o["biz_legend"]], ["신규 구축", "고도화"])
+
+    def _page(self, data):
+        u = get_user_model().objects.create_user("fm1", password="pw-Test-12345", is_active=True)
+        self.client.force_login(u)
+        Report.objects.create(month="2026-11", data=data)
+        return self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
+
+    def test_page_shows_sector_bars(self):
+        for i in range(3):
+            make_project(f"이전 ERP{i}", date(2026, 7, 1 + i), reqs=["챗봇 상담"])
+            make_project(f"최근 ERP{i}", date(2026, 11, 1 + i), reqs=["대시보드 조회"])
+        page = self._page(report.build("2026-11", months=3))
+        self.assertIn("rp-sectors", page)
+        self.assertIn("분야별 사업 · 사업유형", page)
+        self.assertNotIn("rp-donut", page)
+
+    def test_old_report_with_fields_still_shows_donut(self):
+        """예전에 저장한 리포트(AI 해설이 붙어 다시 만들기 어려운 것)는 fields(초안 분야 도넛)로 그대로 보임"""
         for i in range(3):
             make_project(f"이전{i}", date(2026, 7, 1 + i), reqs=["챗봇 상담"])
             make_project(f"최근{i}", date(2026, 11, 1 + i), reqs=["대시보드 조회"])
-        u = get_user_model().objects.create_user("fm1", password="pw-Test-12345", is_active=True)
-        self.client.force_login(u)
-        Report.objects.create(month="2026-11", data=report.build("2026-11", months=3))
-        page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
+        d = report.build("2026-11", months=3)
+        d.pop("sectors")
+        d["fields"] = report.field_mix(date(2026, 11, 1), 3)
+        page = self._page(d)
         self.assertIn("rp-donut", page)
         self.assertIn("초안 작성", page)
+        self.assertNotIn("rp-sectors", page)
+        self.assertEqual(report.donut_css([]), "")
