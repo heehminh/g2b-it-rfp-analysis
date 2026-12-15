@@ -1,11 +1,5 @@
-{# 한 장 요약: 머리띠 · 핵심 숫자 · 키워드 비중 막대 · 주시 단어 · 새로 나온/사라진 말. 값은 report.overview() #}
-<section class="rp-one" aria-labelledby="rp-one-t">
-  <div class="rp-hero">
-    <span class="rp-pill">{{ report.month|slice:":4" }}년 {{ report.month|slice:"5:"|add:0 }}월</span>
-    <h2 id="rp-one-t">요구사항 키워드 변화 요약</h2>
-    <p>제안요청서 작성자가 내 RFP에 넣고 뺄 말을 한눈에 · 구축·고도화 사업 기준</p>
-  </div>
-
+{# 2부 한 장 요약: 핵심 숫자 · 많이 넣는 말 · 키워드 비중 막대 · 주시 단어 · 새로 나온/사라진 말. 값은 report.overview() #}
+<section class="rp-one" aria-label="제안요청서 요구사항 키워드 변화 요약">
   <div class="rp-kpis">
     <div class="rp-kpi"><span class="rp-kpi-l">비교한 사업 (최근 {{ one.months }}개월)</span>
       <b class="rp-kpi-v">{{ one.projects|floatformat:"0g" }}<small>개</small></b>
@@ -34,6 +28,18 @@
     </div>
   </div>
   <p class="rp-note">요구사항을 읽은 사업 전체를 분야별로 센 것이라 위 비교 사업 수와 조금 다를 수 있습니다. 분야는 사업명으로 분류한 주 분야입니다. ▲▼는 바로 앞 {{ one.months }}개월 구간과 비교한 사업 수 증감입니다.</p>
+  {% endif %}
+
+  {% if one.most %}
+  <div class="rp-blk">
+    <h3 class="rp-h">많이 넣는 말</h3>
+    <div class="rp-say"><p>최근 {{ one.months }}개월 제안요청서에서 가장 많은 사업이 기능 요구사항 명칭에 넣은 말입니다. 내 RFP에도 있는지 확인하세요.</p></div>
+  </div>
+  <div class="rp-diverge rp-most">
+    {% for r in one.most %}<div class="rp-most-row"><span class="rp-dv-k">{% if r.diff > 0 %}<span class="rp-up" aria-label="늘어남">▲</span> {% endif %}{{ r.k }}</span>
+      <span class="rp-dv-r"><i class="cur" style="width:{{ r.w }}%"></i><em>{{ r.share }}% · {{ r.cur|floatformat:"0g" }}개 사업</em></span></div>{% endfor %}
+  </div>
+  <p class="rp-note">사업 중 그 말이 요구사항 명칭에 나온 비중입니다. ▲는 바로 앞 {{ one.months }}개월보다 비중이 늘어난 말입니다.</p>
   {% endif %}
 
   <div class="rp-blk">

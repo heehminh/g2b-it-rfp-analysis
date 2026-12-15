@@ -4,6 +4,7 @@
     python manage.py hot_terms --no-fetch     # 기사는 새로 받지 않고 저장된 기사로만
     python manage.py hot_terms --dry-run      # 용어는 저장하지 않고 후보만 보기 (기사는 저장)
     python manage.py hot_terms --report [--csv]   # 업계 동향 용어가 나온 제안요청서·사업 (--csv: 05_산출물/업계동향용어_제안요청서.csv)
+    python manage.py hot_terms --define [--limit 20]   # 설명이 없는 용어에 로컬 AI 가 기사로 설명 초안을 씀 (Ollama 필요, 'AI 초안' 표시)
 잡음 용어는 관리자 화면 '업계 동향 용어'에서 상태를 '제외'로 바꿉니다.
 """
 import csv
@@ -25,10 +26,14 @@ class Command(BaseCommand):
         parser.add_argument("--days", type=int, default=30, help="용어를 뽑을 최근 기사 일수 (기본 30)")
         parser.add_argument("--report", action="store_true", help="수집하지 않고 제안요청서 매칭 결과만 출력")
         parser.add_argument("--csv", action="store_true", help="--report 결과를 CSV로도 저장")
+        parser.add_argument("--define", action="store_true", help="설명 없는 용어에 로컬 AI 설명 초안 쓰기")
+        parser.add_argument("--limit", type=int, default=20, help="--define 때 최대 용어 수")
 
     def handle(self, *a, **o):
         if o["report"]:
             return self.report(o["csv"])
+        if o["define"]:
+            return self.define(o["limit"])
         if not o["no_fetch"]:
             r = articles.collect(google=not o["no_google"], log=lambda n, e: self.stderr.write(f"[{n}] 받지 못함: {e}"))
             self.stdout.write(f"기사 받음: 피드 {r['feeds']:,}건 · Google 뉴스 {r['google']:,}건 → 새로 저장 {r['new']:,}건")
@@ -62,3 +67,19 @@ class Command(BaseCommand):
                         pr = p["project"]
                         w.writerow([r["term"], pr.name, pr.demand_org or pr.org, p["file"], p["snippet"]])
             self.stdout.write(self.style.SUCCESS(f"저장: {out}"))
+
+    def define(self, limit):
+        from ... import llm, newstrend, termdefs
+        from ...models import HotTerm
+        if not llm.available():
+            self.stderr.write(self.style.ERROR("로컬 AI(Ollama)가 꺼져 있습니다."))
+            return
+        todo = [h for h in HotTerm.objects.exclude(status=HotTerm.Status.IGNORED).filter(definition="")
+                if not termdefs.builtin(h.name) and not hotterms.is_noise(h.name)][:limit]
+        for h in todo:
+            text = newstrend.define_ai(h)
+            if text:
+                h.definition, h.definition_by = text, "ai"
+                h.save(update_fields=["definition", "definition_by", "updated"])
+            self.stdout.write(f"  {h.name:<14} {text or '(기사 없음 — 건너뜀)'}")
+        self.stdout.write(self.style.SUCCESS(f"설명 초안 {sum(1 for h in todo if h.definition)}개"))

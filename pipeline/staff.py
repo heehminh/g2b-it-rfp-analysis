@@ -13,6 +13,7 @@ Django 관리자 화면(/admin/)은 쓰지 않는다. 수정은 모두 POST 이�
 - 승인 전 신청 말고는 계정을 지우지 않는다 (작성자를 지우면 그 사람의 초안과 공유까지 같이 사라진다). 대신 정지한다
 """
 import re
+from datetime import date
 from urllib.parse import quote
 
 from django.contrib import messages
@@ -26,7 +27,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from . import gaps, listing, stdreq
+from . import gaps, hotterms, listing, stdreq, termdefs
 from .forms import MemberEditForm, ProjectEditForm, RequirementEditForm
 from . import collab
 from .models import Draft, DraftMember, HotTerm, Project, Requirement, Run, Source, StdRequirement, Tag
@@ -191,19 +192,43 @@ TAG_PER_PAGE = 50
 
 @staff_required
 def hot_terms_review(request):
-    """업계 동향 용어 관리: 잡음은 '제외', 별칭은 직접 고침 (제외한 용어는 다시 수집해도 살아나지 않음)"""
+    """업계 동향 용어 관리: 잡음은 '제외', 별칭·뉴스 검색어·설명은 직접 고침, 자동으로 안 잡히는 용어는 직접 더함
+    (제외한 용어는 다시 수집해도 살아나지 않음)"""
     if request.method == "POST":
-        t = HotTerm.objects.filter(pk=request.POST.get("term")).first()
+        def clean_aliases(raw):
+            return "|".join(a.strip() for a in (raw or "").split("|") if a.strip())
+        aliases = clean_aliases(request.POST.get("aliases"))
+        search = (request.POST.get("search") or "").strip()
+        definition = re.sub(r"\s+", " ", request.POST.get("definition") or "").strip()
         status = request.POST.get("status")
-        aliases = " | ".join(a.strip() for a in (request.POST.get("aliases") or "").split("|") if a.strip())
-        if t is None:
-            messages.error(request, "용어를 찾지 못했습니다. 이미 지워졌을 수 있습니다.")
-        elif status not in HotTerm.Status.values or len(aliases) > 300:
-            messages.error(request, "상태가 올바르지 않거나 별칭이 너무 깁니다(300자 이내).")
+        t = None
+        if len(aliases) > 300 or len(search) > 100 or len(definition) > 1000:
+            messages.error(request, "별칭은 300자, 뉴스 검색어는 100자, 설명은 1000자 이내로 적어 주세요.")
+        elif status not in HotTerm.Status.values:
+            messages.error(request, "상태가 올바르지 않습니다.")
+        elif request.POST.get("action") == "add":
+            name = re.sub(r"\s+", " ", request.POST.get("name") or "").strip()
+            if not name or len(name) > 100:
+                messages.error(request, "용어 이름을 1~100자로 적어 주세요.")
+            elif HotTerm.objects.filter(name__iexact=name).exists():
+                t = HotTerm.objects.get(name__iexact=name)
+                messages.error(request, f"'{t.name}' 은(는) 이미 있습니다. 아래 목록에서 고쳐 주세요.")
+            else:
+                t = HotTerm.objects.create(name=name, aliases=aliases or hotterms.exact_alias(name), search=search,
+                                           definition=definition, definition_by="manual" if definition else "",
+                                           status=status, last_seen=date.today())
+                messages.info(request, f"'{t.name}' 을(를) 더했습니다." + (" 승인한 용어는 다음 수집부터 Google 뉴스에서도 찾습니다."
+                                                                       if status == HotTerm.Status.APPROVED else ""))
         else:
-            t.status, t.aliases = status, aliases.replace(" | ", "|")
-            t.save(update_fields=["status", "aliases", "updated"])
-            messages.info(request, f"'{t.name}' 을(를) 저장했습니다.")
+            t = HotTerm.objects.filter(pk=request.POST.get("term")).first()
+            if t is None:
+                messages.error(request, "용어를 찾지 못했습니다. 이미 지워졌을 수 있습니다.")
+            else:
+                if definition != (t.definition or ""):
+                    t.definition_by = "manual" if definition else ""
+                t.status, t.aliases, t.search, t.definition = status, aliases, search, definition
+                t.save(update_fields=["status", "aliases", "search", "definition", "definition_by", "updated"])
+                messages.info(request, f"'{t.name}' 을(를) 저장했습니다.")
         params = QueryDict(request.POST.get("back", ""), mutable=True)
         params.pop("hl", None)
         if t is not None:                                  # 방금 저장한 줄을 배경색으로 표시
@@ -211,6 +236,7 @@ def hot_terms_review(request):
         url = reverse("pipeline:hot_terms_review")
         return redirect(url + (f"?{params.urlencode()}" if params else ""))
     status = request.GET.get("status") if request.GET.get("status") in HotTerm.Status.values else ""
+    q = (request.GET.get("q") or "").strip()
     hl = request.GET.get("hl", "")
     hl = int(hl) if hl.isdigit() else None
     back = request.GET.copy()
@@ -218,9 +244,13 @@ def hot_terms_review(request):
     qs = HotTerm.objects.all()
     if status:
         qs = qs.filter(status=status)
+    if q:
+        qs = qs.filter(Q(name__icontains=q) | Q(aliases__icontains=q))
     page = listing.paginate(request, qs, listing.per_page(request, 50))
+    for t in page:
+        t.builtin_def = termdefs.builtin(t.name)
     return render(request, "pipeline/hot_terms_review.html", {
-        "page": page, "status": status, "statuses": HotTerm.Status.choices, "tab": "hot",
+        "page": page, "status": status, "statuses": HotTerm.Status.choices, "tab": "hot", "q": q,
         "back": back.urlencode(), "hl": hl})
 
 

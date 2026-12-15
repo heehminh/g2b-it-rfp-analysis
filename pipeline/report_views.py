@@ -3,12 +3,12 @@ import re
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from . import report
-from .models import Report
+from . import newstrend, report
+from .models import HotTerm, Report
 
 MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
@@ -34,7 +34,9 @@ def report_view(request):
     ctx = {"months": months, "report": obj, "default_month": report.previous_month()}
     if obj:
         d = obj.data
+        news = d.get("news") or {}
         ctx.update(
+            news=news, cloud=newstrend.cloud_rows(news),
             d=d, one=report.overview(d["keywords"], d.get("fields")) if d["keywords"].get("enough") else None, kw_groups=_groups(d["keywords"], ("watch", "new", "up", "down", "gone")), all_groups=_groups(d["keywords_all"], ("new", "up", "down")), common_groups=_groups(d["keywords"], ("steady",)),
         )
     return render(request, "pipeline/report.html", ctx)
@@ -50,3 +52,11 @@ def report_generate(request):
     obj = report.generate(month, user=request.user)
     messages.success(request, f"{month} 리포트를 새로 만들었습니다.")
     return redirect(reverse("pipeline:report") + f"?month={obj.month}")
+
+
+@login_required
+def term_detail(request, pk):
+    """업계 동향 용어 하나: 무엇인지(설명) · 월별 기사 수 · 기사 · 그 말이 나온 제안요청서·사업"""
+    h = get_object_or_404(HotTerm, pk=pk)
+    return render(request, "pipeline/term_detail.html", {"t": h, "p": newstrend.term_page(h),
+                  "back": request.GET.get("month", "") if MONTH.match(request.GET.get("month", "")) else ""})

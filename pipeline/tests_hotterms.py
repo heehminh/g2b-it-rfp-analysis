@@ -212,11 +212,11 @@ class NewsArticleTests(TestCase):
         self.assertEqual(articles.windows(date(2026, 11, 1), date(2026, 11, 20), 7),
                          [(date(2026, 11, 15), date(2026, 11, 21)), (date(2026, 11, 8), date(2026, 11, 15)),
                           (date(2026, 11, 1), date(2026, 11, 8))])
-        calls = []
+        calls, block = [], {"at": 3}
 
         def fake(q, after, before):
             calls.append((q, after))
-            if len(calls) == 3:
+            if len(calls) == block["at"]:
                 raise urllib.error.HTTPError("u", 429, "Too Many Requests", {}, None)
             return [{"title": f"{q} {after}", "link": f"https://x/{q}{after}", "day": after, "source": news.GOOGLE}]
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(articles, "_done_path", lambda: Path(tmp) / "done.json"), \
@@ -226,7 +226,7 @@ class NewsArticleTests(TestCase):
             self.assertEqual((r["new"], r["requests"]), (2, 2))          # 첫 기간(A·B)을 받고 둘째 기간에서 막힘
             self.assertEqual(calls[:2], [("A", date(2026, 11, 15)), ("B", date(2026, 11, 15))])
             calls.clear()
-            calls.append("skip")                                            # 다음 실행에서는 막히지 않게
+            block["at"] = 0                                                 # 다음 실행에서는 막히지 않게
             r = articles.backfill(date(2026, 11, 1), date(2026, 11, 20), 7, ["A", "B"], pause=0, backoff=0, tries=1)
             self.assertNotIn(("A", date(2026, 11, 15)), calls)               # 다 받은 (검색어, 기간)은 건너뜀
             self.assertFalse(r["blocked"])
@@ -241,3 +241,87 @@ class NewsArticleTests(TestCase):
         self.assertEqual(qs.count("피클 에이전트"), 1)
         self.assertIn("MCP", qs)
         self.assertNotIn("통해 AI", qs)
+
+
+class ExactAliasTests(TestCase):
+    """<피클> 꺾쇠 별칭: 낱말로만 찾음 (해피클릭·뮤즈온 ✗, 피클은·'피클' ✓)"""
+    def test_exact_alias_regex_and_finder_agree(self):
+        from . import glossary
+        cases = [("<피클>", "2026년 기업지원 해피클릭 홈페이지", None),
+                 ("<피클>", "AI 에이전트 피클은 120만명", (8, 10)),
+                 ("<피클>", "‘피클’ 질주", (1, 3)),
+                 ("<뮤즈>", "뮤지션 육성지원(뮤즈온)", None),
+                 ("<뮤즈>", "메타 뮤즈 상륙", (3, 5))]
+        for alias, text, span in cases:
+            rx = glossary.compile_terms([("t", [alias], "")])[0][2]
+            m = rx.search(text)
+            self.assertEqual(m and m.span(), span, (alias, text))
+            self.assertEqual(glossary.Finder([alias]).search(text.lower()), span, (alias, text))
+
+    def test_extract_quoted_names_and_noise(self):
+        self.assertEqual(hotterms.extract("‘뮤즈’ 46만명·‘피클’ 120만명 돌파"), {"뮤즈", "피클"})
+        self.assertIn("모두의 AI", hotterms.extract("'모두의 AI' 15일 출시"))
+        self.assertEqual(hotterms.extract("“막을까 열까” 커지는 딜레마, 통해 AI 확산"), set())
+        self.assertTrue(hotterms.is_noise("통해 AI"))
+        self.assertFalse(hotterms.is_noise("피지컬 AI"))
+
+    def test_new_short_korean_term_gets_exact_alias_and_active_terms_respects_it(self):
+        hotterms.save([("피클", 5, date(2026, 12, 14))])
+        t = HotTerm.objects.get(name="피클")
+        self.assertEqual(t.aliases, "<피클>")
+        self.assertEqual(dict((n, a) for n, a, _c in hotterms.active_terms())["피클"], ["<피클>"])   # 맨 이름은 더하지 않음
+
+
+class NewsCloudTests(StaffMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        from .models import NewsArticle
+        self.t = HotTerm.objects.create(name="피클", aliases="<피클>", status=HotTerm.Status.APPROVED)
+        HotTerm.objects.create(name="RAG")
+        HotTerm.objects.create(name="통해 AI")                      # 잡음 꼴은 워드클라우드에서 뺌
+        HotTerm.objects.create(name="MOU", status=HotTerm.Status.IGNORED)
+        rows = [("피클 이용자 120만", date(2026, 12, 3)), ("AI 에이전트 피클 차단", date(2026, 12, 5)),
+                ("해피클릭 홈페이지", date(2026, 12, 6)), ("RAG 도입", date(2026, 12, 7)), ("RAG 확산", date(2026, 12, 8)),
+                ("RAG 기초", date(2026, 11, 9)), ("통해 AI 확산 MOU", date(2026, 12, 9)), ("통해 AI 바람 MOU", date(2026, 12, 10))]
+        for i, (title, day) in enumerate(rows):
+            NewsArticle.objects.create(title=title, link=f"https://x/{i}", title_key=f"k{i}", source="A", press="매체", day=day)
+
+    def test_cloud(self):
+        from . import newstrend
+        c = newstrend.cloud(date(2026, 12, 1), rfp_counts={"RAG": 4})
+        by = {r["k"]: r for r in c["terms"]}
+        self.assertEqual(set(by), {"피클", "RAG"})
+        self.assertEqual((by["피클"]["cur"], by["피클"]["prev"], by["피클"]["trend"]), (2, 0, "new"))   # 해피클릭은 세지 않음
+        self.assertEqual((by["RAG"]["cur"], by["RAG"]["prev"], by["RAG"]["rfp"]), (2, 1, 4))
+        self.assertIn("AI 에이전트", by["피클"]["definition"])                         # 기본 설명
+        self.assertEqual(by["피클"]["articles"][0]["title"], "AI 에이전트 피클 차단")     # 최근 기사 먼저
+        self.assertEqual((c["articles"], c["prev_articles"]), (7, 1))
+        self.assertEqual(len(newstrend.cloud_rows(c)), 2)
+
+    def test_term_page_and_report_page(self):
+        from . import report
+        from .models import Report
+        r = self.client.get(f"/trends/term/{self.t.pk}/?month=2026-12")
+        self.assertContains(r, "피클 이용자 120만")
+        self.assertNotContains(r, "해피클릭 홈페이지")
+        self.assertContains(r, "기본 설명")
+        Report.objects.create(month="2026-12", data=report.build("2026-12"))
+        page = self.client.get("/report/", {"month": "2026-12"}).content.decode()
+        self.assertIn("요즘 IT에선 이런 게 뜬다", page)
+        self.assertIn(f'href="/trends/term/{self.t.pk}/?month=2026-12"', page)
+        self.assertIn('role="tooltip"', page)
+
+    def test_staff_adds_term_and_definition(self):
+        self.user.is_staff = True
+        self.user.save()
+        self.client.post("/manage/hot-terms/", {"action": "add", "name": "뮤즈", "aliases": "", "search": "메타 뮤즈",
+                                                "definition": "메타의 AI 에이전트", "status": "approved"})
+        t = HotTerm.objects.get(name="뮤즈")
+        self.assertEqual((t.aliases, t.search, t.definition, t.definition_by, t.status),
+                         ("<뮤즈>", "메타 뮤즈", "메타의 AI 에이전트", "manual", "approved"))
+        r = self.client.post("/manage/hot-terms/", {"action": "add", "name": "뮤즈", "status": "approved"})
+        self.assertEqual(HotTerm.objects.filter(name="뮤즈").count(), 1)                # 같은 이름은 더하지 않음
+        self.client.post("/manage/hot-terms/", {"term": t.pk, "status": "approved", "aliases": "<뮤즈>", "search": "", "definition": ""})
+        t.refresh_from_db()
+        self.assertEqual((t.definition, t.definition_by), ("", ""))
+        self.assertContains(self.client.get("/manage/hot-terms/", {"q": "뮤즈"}), "메타 뮤즈" if t.search else "뮤즈")

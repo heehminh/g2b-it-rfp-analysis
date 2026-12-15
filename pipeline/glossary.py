@@ -54,9 +54,27 @@ def load_terms(base_dir=None):
     return [(t, a, c) for t, (a, c) in terms.items()]
 
 
+# <피클> 처럼 꺾쇠로 감싼 한글 별칭은 '낱말'로만 찾는다: 앞에 한글이 붙으면 안 되고(해피클릭 ✗),
+# 뒤에는 조사만 붙을 수 있다(피클은 ✓, 뮤즈온 ✗). 짧은 서비스 이름이 다른 낱말 속에서 잡히지 않게.
+JOSA_AFTER = "(?:으로|에서|에게|까지|부터|처럼|보다|이나|이며|이다|은|는|이|가|을|를|의|에|와|과|로|도|만|나|랑)"
+
+
+def is_exact(alias: str) -> bool:
+    return len(alias) > 2 and alias[0] == "<" and alias[-1] == ">"
+
+
+def bare(alias: str) -> str:
+    """별칭에서 꺾쇠 표시를 뗀 글 (검색어·표시용)"""
+    return alias[1:-1].strip() if is_exact(alias) else alias
+
+
 def _alias_regex(alias: str) -> str:
     # 공백은 있든 없든 맞게, 영문 별칭은 앞뒤가 영문자가 아닐 때만
+    exact = is_exact(alias)
+    alias = bare(alias)
     body = r"\s*".join(re.escape(p) for p in alias.split())
+    if exact:
+        return r"(?<![가-힣A-Za-z0-9])" + body + rf"(?={JOSA_AFTER}?(?![가-힣A-Za-z0-9]))"
     return (r"(?<![A-Za-z])" if alias[0].isascii() and alias[0].isalpha() else "") + body + \
            (r"(?![A-Za-z])" if alias[-1].isascii() and alias[-1].isalpha() else "")
 
@@ -70,7 +88,7 @@ class Finder:
 
     def __init__(self, aliases):
         order = sorted((a for a in aliases if a.strip()), key=len, reverse=True)   # compile_terms 와 같은 순서
-        self.parts = [(a.split()[0].lower(), re.compile(_alias_regex(a.lower()))) for a in order]
+        self.parts = [(bare(a).split()[0].lower(), re.compile(_alias_regex(a.lower()))) for a in order]
 
     def search(self, low: str):
         """low: 소문자로 바꾼 글. 가장 앞에서 맞는 (시작, 끝). 같은 자리면 긴 별칭 우선. 없으면 None"""

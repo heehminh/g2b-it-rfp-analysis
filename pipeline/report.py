@@ -1,4 +1,7 @@
-"""월간 동향 리포트 = 요구사항 키워드 변화 하나.
+"""월간 동향 리포트 (2부)
+
+1부 '요즘 IT에선 이런 게 뜬다' = IT 뉴스 기사의 업계 동향 용어 워드클라우드 (newstrend.cloud, data["news"])
+2부 '다른 기관은 RFP에 이런 걸 넣는다' = 제안요청서 요구사항 키워드 변화 (아래)
 
 - 읽는 사람: 제안요청서(RFP)를 쓰는 발주 담당자. "다른 기관 RFP에서 요구사항이 어떻게 바뀌나 → 내 RFP에 뭘 넣고 뺄까"
 - 동향은 분야 제한 없이 정보화사업 전체(요구사항을 읽어 둔 사업)를 기준으로 계산한다. (초안 작성만 ERP·업무포털·경영지원으로 한정)
@@ -284,8 +287,10 @@ def build(month: str, months: int | None = None) -> dict:
     """한 달 치 리포트 내용(JSON 으로 저장할 사전)"""
     d = month_start(month)
     kw = keyword_change(d, sfr_only=True, months=months, maint=False)   # 기능 요구사항(SFR)만: RFP 에 넣을 기능을 고를 때 보는 목록
+    from . import newstrend
     return {
         "month": month, "scope": "정보화사업 (요구사항을 읽어 둔 사업, 분야 제한 없음 · 유지보수·인력지원 사업 제외)",
+        "news": newstrend.cloud(d),                                                   # 1부: 그 달 IT 뉴스 워드클라우드
         "keywords": kw,
         "keywords_all": keyword_change(d, months=months, maint=False),               # 모든 분류(보안·성능·테스트 포함)
         "fields": field_mix(d, kw["months"]),                                         # 분야별 사업 수 (키워드 비교와 같은 구간·같은 사업)
@@ -355,6 +360,19 @@ def donut_css(fields: list) -> str:
     return "conic-gradient(" + ", ".join(parts) + ")"
 
 
+MOST = 10
+
+
+def most_used(k: dict) -> list:
+    """최근 구간에 가장 많은 사업이 요구사항에 넣은 말 (늘 쓰는 말·늘어난 말·새로 나온 말에서, 사업 비중 순).
+    막대 길이는 1등 = 100%"""
+    pool = {r["k"]: r for g in ("steady", "up", "new") for r in k.get(g, [])}
+    rows = sorted(pool.values(), key=lambda r: (-r["share_cur"], -r["cur"], r["k"]))[:MOST]
+    top = max([r["share_cur"] for r in rows] + [1])
+    return [{"k": r["k"], "cur": r["cur"], "share": r["share_cur"], "w": round(r["share_cur"] / top * 100),
+             "diff": r["share_cur"] - r["share_prev"]} for r in rows]
+
+
 def overview(k: dict, fields: list | None = None) -> dict:
     """한 장 요약용 값. k = build()["keywords"]. 화면은 이 값만 읽는다(계산은 여기서)."""
     gap = lambda r: r["share_cur"] - r["share_prev"]
@@ -368,6 +386,7 @@ def overview(k: dict, fields: list | None = None) -> dict:
         "req_count": k.get("req_count", 0), "req_pct": _pct(k.get("req_count", 0), k.get("prev_req_count", 0)),
         "months": k.get("months"), "rising": [bar(r) for r in rising], "falling": [bar(r) for r in falling],
         "watch": [r for r in k.get("watch", []) if r["cur"] or r["prev"]][:7],
+        "most": most_used(k),
         "new": k.get("new", [])[:8], "gone": k.get("gone", [])[:8],
         "lines": (k.get("summary") or [])[:2],
         "fields": [dict(f, color=DONUT_COLORS.get(f["field"], "#aeb4c0")) for f in (fields or [])],

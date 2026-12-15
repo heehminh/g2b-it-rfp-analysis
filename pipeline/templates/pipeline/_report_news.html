@@ -1,0 +1,46 @@
+{# 1부 요즘 IT에선 이런 게 뜬다: IT 뉴스 워드클라우드. 값은 Report.data["news"] (newstrend.cloud) #}
+<section class="rp-part" aria-labelledby="rp-p1">
+  <div class="rp-part-h"><span class="rp-part-n">1부</span>
+    <h2 id="rp-p1">요즘 IT에선 이런 게 뜬다</h2>
+    <p>{{ report.month|slice:":4" }}년 {{ report.month|slice:"5:"|add:0 }}월 IT 뉴스 기사 {{ news.articles|floatformat:"0g" }}건에 나온 업계 동향 용어 · 글자가 클수록 많이 나온 말</p></div>
+  {% if cloud %}
+  <ul class="wc" aria-label="업계 동향 용어 워드클라우드. 용어에 마우스를 올리거나 Tab 으로 가면 설명이 보이고, 누르면 용어 화면으로 갑니다.">
+    {% for r in cloud %}<li class="wc-item">
+      {% if r.pk %}<a class="wc-w wc-{{ r.size }} {{ r.trend }}" href="{% url 'pipeline:term_detail' r.pk %}?month={{ report.month }}" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</a>
+      {% else %}<span class="wc-w wc-{{ r.size }} {{ r.trend }}" tabindex="0" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</span>{% endif %}
+      <div class="wc-tip" id="wc-tip-{{ forloop.counter }}" role="tooltip">
+        <p class="wc-tip-h"><b>{{ r.k }}</b> <span class="wc-badge {{ r.trend }}">{% if r.trend == 'new' %}새로 뜸{% elif r.trend == 'up' %}늘어남{% elif r.trend == 'down' %}줄어듦{% else %}비슷함{% endif %}</span></p>
+        <p class="wc-tip-n">기사 {{ r.cur|floatformat:"0g" }}건 <span class="muted">(지난달 {{ r.prev|floatformat:"0g" }}건)</span>{% if r.rfp %} · 제안요청서 {{ r.rfp|floatformat:"0g" }}개 사업{% endif %}</p>
+        {% if r.definition %}<p class="wc-def">{{ r.definition }}{% if r.def_by == 'ai' %} <span class="muted">(AI 초안)</span>{% endif %}</p>
+        {% else %}<p class="wc-def muted">아직 설명이 없습니다. 아래 기사를 보거나 관리 화면에서 설명을 적어 주세요.</p>{% endif %}
+        {% if r.articles %}<ul class="wc-arts">{% for a in r.articles %}<li><a href="{{ a.link }}" target="_blank" rel="noopener noreferrer">{{ a.title|truncatechars:70 }}</a> <span class="muted">{{ a.press }} · {{ a.day }}</span></li>{% endfor %}</ul>{% endif %}
+        {% if r.pk %}<p class="wc-more"><a href="{% url 'pipeline:term_detail' r.pk %}?month={{ report.month }}">용어 화면에서 자세히 →</a></p>{% endif %}
+      </div></li>{% endfor %}
+  </ul>
+  <p class="rp-note wc-legend"><span class="wc-key new">새로 뜸</span> 지난달 기사에 없던 말 · <span class="wc-key up">늘어남</span> 기사 비중이 1.5배 넘게 늘어난 말 · <span class="wc-key down">줄어듦</span> · 나머지는 비슷함.
+    기사 {{ news.articles|floatformat:"0g" }}건(지난달 {{ news.prev_articles|floatformat:"0g" }}건) 중 그 말이 제목·요약에 나온 기사 수로 크기를 정했습니다. 한 기사에 여러 번 나와도 1건입니다.</p>
+  <details class="rp-all wc-list"><summary>용어 설명 목록으로 보기 ({{ cloud|length }}개)</summary>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="업계 동향 용어 설명 표">
+    <table class="list"><tr><th scope="col">용어</th><th scope="col" class="num">기사</th><th scope="col" class="num">지난달</th><th scope="col">설명</th></tr>
+    {% for r in news.terms %}<tr><td>{% if r.pk %}<a href="{% url 'pipeline:term_detail' r.pk %}?month={{ report.month }}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %}</td>
+      <td class="num">{{ r.cur|floatformat:"0g" }}</td><td class="num">{{ r.prev|floatformat:"0g" }}</td><td>{{ r.definition|default:"—" }}</td></tr>{% endfor %}
+    </table></div></details>
+  {% else %}
+  <p class="empty">이 달에 저장된 IT 뉴스 기사가 없거나, 기사 2건 이상에 나온 업계 동향 용어가 없습니다. <code>python manage.py fetch_news --since YYYY-MM-01</code> 로 그 달 기사를 채운 뒤 리포트를 다시 만들어 주세요.</p>
+  {% endif %}
+  <p class="rp-note">출처: IT 전문 매체 RSS·과학기술정보통신부 보도자료·Google 뉴스 검색. 용어는 관리 화면 '업계 동향 용어'에서 더하거나 '제외'할 수 있습니다.</p>
+</section>
+<script>
+/* 설명 풍선: Esc 를 누르면 닫힘 (마우스를 치우거나 다른 곳으로 가면 다시 열 수 있음) */
+document.addEventListener("keydown", function (e) {
+  if (e.key !== "Escape") return;
+  document.querySelectorAll(".wc-item:hover, .wc-item:focus-within").forEach(function (li) { li.classList.add("wc-closed"); });
+});
+window.addEventListener("beforeprint", function () {   /* 인쇄할 때는 풍선 대신 설명 목록을 펼쳐서 */
+  document.querySelectorAll("details.wc-list").forEach(function (d) { d.open = true; });
+});
+document.querySelectorAll(".wc-item").forEach(function (li) {
+  li.addEventListener("mouseleave", function () { li.classList.remove("wc-closed"); });
+  li.addEventListener("focusout", function () { li.classList.remove("wc-closed"); });
+});
+</script>

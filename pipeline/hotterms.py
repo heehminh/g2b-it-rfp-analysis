@@ -1,8 +1,9 @@
 """뉴스 기사에서 업계 동향 용어 뽑기 + 제안요청서에서 찾기
 
 뽑는 후보: ① 영문 약어(RAG, MCP, LLM …)  ② '○○ AI' 꼴(피지컬 AI, 온디바이스 AI …)
-③ 기술 말꼬리가 붙은 한글 낱말(○○에이전트, ○○플랫폼 …).
+③ 기술 말꼬리가 붙은 한글 낱말(○○에이전트, ○○플랫폼 …)  ④ 제목의 따옴표 속 이름('모두의 AI', '피클', '뮤즈' …).
 기사 MIN_ARTICLES 건 이상에 나온 것만 용어로 올리고, 잡음은 관리자 화면에서 '제외'로 바꿉니다.
+관리 화면에서 용어를 직접 더할 수도 있습니다 (자동으로 안 잡히는 서비스 이름 등).
 """
 import re
 from collections import defaultdict
@@ -11,11 +12,13 @@ from django.db import transaction
 
 from . import glossary
 
-MIN_ARTICLES = 3
+MIN_ARTICLES = 5      # 최근 30일 저장 기사(하루 수백 건) 중 이 수 이상에 나온 말만 용어로 (기사를 쌓기 전에는 3)
 # 너무 일반적이거나 회사·직함이라 용어가 아닌 것 (대소문자 무시, 공백 제거 비교)
 STOP = {w.lower() for w in """
 AI IT SW CEO CTO CIO CISO CFO COO KT SK LG KB NH IBM AWS MS USA US UK EU UN OECD GDP IPO M&A R&D PR HR
 MOU AUD CES IDC IP OS CI CPI KRW USD ICT KOSPI KOSDAQ ETF NFT APP API OK TV PC 오픈AI 챗GPT SNS KAIST ETRI NIA KISA NIPA KIAT TTA 과기정통부 AI·SW
+SKT KTX SRT CJ HD HL NC GS LS LX HMM KAI NHN SDS LIG KCC SPC CU KB국민 TIGER KODEX TGA B2B B2C B2G ESG MWC IFA GTC CEO CFO
+LF BC ET FIRST VC PE IR AR VR XR UX UI HW Q1 Q2 Q3 Q4 1Q 2Q 3Q 4Q YoY QoQ BEP PER PBR ROE EPS GDP CPI PPI FOMC FED ECB IMF WTO
 """.split()}
 RE_ENG = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,7}|[A-Z][a-z]+[A-Z][A-Za-z]*|[A-Za-z]+[0-9]+[A-Za-z]*)(?![A-Za-z0-9])")
 RE_AI = re.compile(r"(?<![가-힣A-Za-z])([가-힣]{2,8})\s?AI(?![A-Za-z])")
@@ -25,7 +28,14 @@ RE_KO = re.compile(r"(?<![가-힣])([가-힣]{0,6}(?:%s))(?![가-힣])" % "|".jo
 # '○○ AI' 에서 ○○ 가 용어가 아니라 수식어·조사 붙은 말인 경우
 RE_JOSA = re.compile(r"(?:는|은|인|한|의|을|를|에|도|로|과|와|서|이|가)$")
 KO_AI_STOP = {"글로벌", "국내", "한국", "규모", "대규모", "소규모", "전체", "일반", "자체", "모든", "새로운", "다양한", "주요", "기업", "정부",
-              "기반", "자사", "차세대", "최신", "지역주도형", "대한민국"}  # 꾸밈말·정책 구호
+              "기반", "자사", "차세대", "최신", "지역주도형", "대한민국",   # 꾸밈말·정책 구호
+              "통해", "언제까지", "올해", "최근", "세계", "특히", "넘어", "이제", "결국", "바로", "함께", "이번", "향후", "내년",
+              "실제", "본격", "앞으로", "모두", "직접", "특화", "관련", "활용", "도입", "전문", "최초", "독자", "자체개발"}   # 문장 속 부사·흔한 말
+# ④ 따옴표 속 이름: 서비스·정책 이름이 흔히 '…' 로 쓰인다. 말끝이 문장(…다, …요)이면 인용문이라 뺀다
+RE_QUOTE = re.compile(r"[‘'\"“]([^‘’'\"“”\n…?!,·]{2,14})[’'\"”]")
+QUOTE_STOP = {"맞손", "비상", "무료", "돌풍", "질주", "맞불", "출격", "승부수", "반격", "속도전", "격돌", "대전", "전쟁", "열풍", "독주",
+              "빨간불", "파란불", "청신호", "적신호", "총력", "사활", "주목", "논란", "충격", "쇼크", "대박", "완판"}   # 기사 제목의 수사
+QUOTE_END = re.compile(r"(?:다|요|까|죠|냐|네|자|라|고|며|면|게|지|해|임|함|음|중|것|수|등|때)$")
 KO_STOP = set(SUFFIX) | {"플랫폼", "서비스플랫폼", "신모델", "새모델", "비즈니스모델"}  # 말꼬리만 있는 낱말은 용어가 아님
 
 
@@ -44,7 +54,25 @@ def extract(text: str) -> set:
         for m in rx.finditer(text):
             w = m.group(1)
             found.setdefault(_key(w), w)
+    for m in RE_QUOTE.finditer(text):
+        w = re.sub(r"\s+", " ", m.group(1)).strip()
+        if (len(_key(w)) >= 2 and w.count(" ") <= 2 and not QUOTE_END.search(w) and not w.isdigit() and w not in QUOTE_STOP
+                and re.search(r"[가-힣A-Za-z]", w) and not re.search(r"\d+(?:만|억|조|명|건|일|년|월|%)", w)):
+            found.setdefault(_key(w), w)
     return {v for k, v in found.items() if k not in STOP and v not in KO_STOP}
+
+
+def is_noise(name: str) -> bool:
+    """자동으로 뽑혔지만 용어가 아닌 꼴 ('통해 AI' 처럼 앞말이 부사·꾸밈말). 예전에 저장된 것도 화면에서 거르려고"""
+    if _key(name) in STOP or name in QUOTE_STOP:
+        return True
+    m = re.fullmatch(r"([가-힣]+)\s?AI", name or "")
+    return bool(m and (m.group(1) in KO_AI_STOP or RE_JOSA.search(m.group(1))))
+
+
+def exact_alias(name: str) -> str:
+    """짧은 한글 이름(피클·뮤즈)은 다른 낱말 속에서 잡히지 않게 꺾쇠 별칭으로 (glossary.is_exact)"""
+    return f"<{name}>" if re.fullmatch(r"[가-힣]{1,3}", name or "") else ""
 
 
 def rank(items, min_articles: int = MIN_ARTICLES) -> list[tuple]:
@@ -79,7 +107,7 @@ def save(rows) -> tuple[int, int]:
             t.save(update_fields=["articles", "last_seen", "updated"])
             upd += 1
         else:
-            HotTerm.objects.create(name=name, articles=n, last_seen=day)
+            HotTerm.objects.create(name=name, articles=n, last_seen=day, aliases=exact_alias(name))
             new += 1
     return new, upd
 
@@ -91,7 +119,9 @@ def active_terms() -> list[tuple]:
     terms = []
     for h in HotTerm.objects.exclude(status=HotTerm.Status.IGNORED):
         al = [a.strip() for a in h.aliases.split("|") if a.strip()]
-        al += known.get(_key(h.name), ([], ""))[0] + [h.name]
+        al += known.get(_key(h.name), ([], ""))[0]
+        if not any(glossary.is_exact(a) and _key(glossary.bare(a)) == _key(h.name) for a in al):
+            al.append(h.name)          # <피클> 처럼 낱말로만 찾게 한 이름은 그냥 이름으로 다시 찾지 않음
         terms.append((h.name, list(dict.fromkeys(al)), "업계 동향 용어"))
     return terms
 

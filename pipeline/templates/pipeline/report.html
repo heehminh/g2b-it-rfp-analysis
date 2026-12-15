@@ -23,7 +23,18 @@
 <p class="empty">아직 만들어진 리포트가 없습니다. 위에서 월을 확인하고 “리포트 생성”을 선택하세요.</p>
 {% else %}
 <article class="rp">
-{% if one %}{% include "pipeline/_report_one.html" %}{% endif %}
+<div class="rp-hero">
+  <span class="rp-pill">{{ report.month|slice:":4" }}년 {{ report.month|slice:"5:"|add:0 }}월</span>
+  <h2>정보화사업 동향 리포트</h2>
+  <p>1부 요즘 IT에서 뜨는 말 · 2부 다른 기관이 제안요청서에 넣는 말</p>
+</div>
+{% include "pipeline/_report_news.html" %}
+<section class="rp-part" aria-labelledby="rp-p2">
+  <div class="rp-part-h"><span class="rp-part-n">2부</span>
+    <h2 id="rp-p2">다른 기관은 RFP에 이런 걸 넣는다</h2>
+    <p>다른 기관 제안요청서의 요구사항에서 많이 넣는 말 · 늘어난 말 · 줄어든 말 · 구축·고도화 사업 기준</p></div>
+{% if one %}{% include "pipeline/_report_one.html" %}{% else %}<p class="empty">비교할 제안요청서 요구사항이 아직 부족합니다.</p>{% endif %}
+</section>
 <header class="rp-head">
   <h2>{{ report.month }} 요구사항 키워드 변화</h2>
   <p class="muted">제안요청서 작성자용 · 대상: {{ d.scope }} · 생성 {{ report.generated|date:"Y-m-d H:i" }} · {% if report.auto %}자동 생성{% elif report.generated_by %}{{ report.generated_by.get_username }} 생성{% else %}수동 생성{% endif %}</p>

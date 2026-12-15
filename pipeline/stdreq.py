@@ -21,7 +21,7 @@ import re
 from collections import Counter, defaultdict
 from statistics import mean
 
-from . import gaps
+from . import gaps, glossary
 from .models import Project, Requirement, StdRequirement
 from .store import normalize_org
 
@@ -395,7 +395,7 @@ def news_only(min_articles: int = 3) -> list[str]:
     names = "\n".join(Requirement.objects.values_list("name", flat=True).distinct())   # 용어마다 DB 를 찾지 않고 한 번에
     out = []
     for h in HotTerm.objects.exclude(status=HotTerm.Status.IGNORED).filter(articles__gte=min_articles).order_by("-articles"):
-        words = [w.strip() for w in [h.name, *(h.aliases or "").split("|")] if w.strip()]
+        words = [glossary.bare(w.strip()) for w in [h.name, *(h.aliases or "").split("|")] if w.strip()]
         if any(p.search(w) for p in covered for w in words):
             continue
         if not re.search("|".join(re.escape(w) for w in words), names, re.I):

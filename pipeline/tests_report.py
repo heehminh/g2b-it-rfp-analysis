@@ -33,7 +33,7 @@ class ReportTests(TestCase):
         for i in range(2):
             make_project(f"최근{i}", date(2026, 11, 1 + i), fields=("기타",), reqs=["대시보드 조회"])
         d = report.build("2026-11", months=3)
-        self.assertEqual(set(d), {"month", "scope", "keywords", "keywords_all", "fields"})
+        self.assertEqual(set(d), {"month", "scope", "news", "keywords", "keywords_all", "fields"})
         self.assertIn("대시보드", [r["k"] for r in d["keywords"]["new"]])
 
     def test_examples_carry_definition_org_and_biz(self):
@@ -178,7 +178,8 @@ class OverviewTests(TestCase):
         self.client.force_login(u)
         Report.objects.create(month="2026-11", data=report.build("2026-11", months=3))   # 3개월 구간으로 저장
         page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
-        self.assertIn("요구사항 키워드 변화 요약", page)
+        self.assertIn("다른 기관은 RFP에 이런 걸 넣는다", page)
+        self.assertIn("요즘 IT에선 이런 게 뜬다", page)
         self.assertIn("2026년 11월", page)
 
 
