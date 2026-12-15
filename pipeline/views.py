@@ -504,7 +504,7 @@ def _replaced_by(row: dict, force: set) -> bool:
 
 
 PARAM_GROUP_LABELS = {"PER": "성능 조건", "SER": "보안 조건", "SIR": "연계 조건", "DAR": "데이터 이관 조건",
-                      "TER": "테스트 조건", "PSR": "프로젝트 지원 조건"}
+                      "TER": "테스트 조건", "PSR": "프로젝트 지원 조건", "QUR": "품질 조건"}
 
 
 def _param_groups(system: str, biz: str, cats, f4, res) -> list[dict]:

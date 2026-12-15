@@ -1,4 +1,4 @@
-"""성능·보안·연계·데이터 이관·테스트·프로젝트 지원 요구사항의 고르기 칸 (2026-12-14 사용자 요청: 수치·조건이 많은 분류는
+"""성능·보안·연계·데이터 이관·테스트·프로젝트 지원·품질 요구사항의 고르기 칸 (2026-12-14 사용자 요청: 수치·조건이 많은 분류는
 몇 개만 고르면 문장이 만들어지게. 연계·데이터 이관·테스트·프로젝트 지원은 2026-12-15).
 
 마법사 4단계에서 그 분류를 고르면 칸마다 '1. 후보 / 2. 후보 / 3. 후보 / 직접입력 / 정하지 않음'
@@ -14,7 +14,9 @@
 - 연계 대상: 같은 분야 비교 사업의 '연계·연동·인터페이스' 줄에 많이 나오는 시스템 (정해 둔 낱말 목록 VOCAB 로 셈).
   수집한 자료의 연계(SIR) 분류는 '사용자 인터페이스' 요구사항이 섞여 있어 명칭으로는 못 셈
 - 하자보수 기간·장애 조치 시간·교육 횟수: 수집한 사업 전체의 프로젝트 지원(PSR) 세부내용에서
-- 테스트 종류·개통 기준·교육 대상: 정해진 보기 (테스트 종류 순서는 2026-12-15 테스트 요구사항에 나온 사업 수 순)
+- 테스트 종류·개통 기준·교육 대상: 정해진 보기
+- 품질(QUR, 2026-12-15): 웹 접근성 수준·지원 브라우저·모바일 화면은 정해진 보기 (브라우저 순서는 품질 요구사항에
+  나온 사업 수 순: Chrome 16·Edge 13·Safari 12·Firefox 10곳, 842개 사업 중) (테스트 종류 순서는 2026-12-15 테스트 요구사항에 나온 사업 수 순)
 - 연계 방식·이관 범위·모의 이관 횟수: 정해진 보기 (세부내용에서 셀 만큼 나오지 않음: 2026-12-15 데이터 이관 4,602건 중 몇 건)
 """
 import hashlib
@@ -128,6 +130,15 @@ _WAR = re.compile(r"하자\s*(?:보수|보증|담보)[^\n]{0,30}?(\d{1,2})\s*(�
 _HOUR = re.compile(r"(\d{1,2})\s*시간\s*이내")
 _EDU = re.compile(r"교육[^\n]{0,30}?(\d{1,2})\s*회|(\d{1,2})\s*회\s*(?:이상\s*)?(?:의\s*)?교육")
 TEST_KINDS = ("통합", "단위", "성능·부하", "인수", "시스템", "제3자")   # 테스트 요구사항에 나온 사업 수 순 (2026-12-15)
+A11Y_RULES = {   # 웹 접근성 보기 → 문장
+    "웹 접근성 품질인증 취득": "「한국형 웹 콘텐츠 접근성 지침」을 준수하고 웹 접근성 품질인증을 받아야 함",
+    "지침 준수 (자체 점검)": "「한국형 웹 콘텐츠 접근성 지침」을 준수하고 자체 점검 결과를 제출하여야 함",
+}
+MOBILE_RULES = {
+    "반응형 화면 (PC·모바일 같이)": "PC와 모바일 기기에서 같은 업무를 볼 수 있도록 반응형 화면을 제공하여야 함",
+    "모바일 전용 화면 따로": "주요 업무는 모바일 기기용 화면을 따로 제공하여야 함",
+    "PC 화면만": None,
+}
 DEFECT_RULES = ("모든 결함을 조치한 뒤 개통", "치명·중대 결함을 모두 조치한 뒤 개통")
 
 PARAMS += (
@@ -151,6 +162,12 @@ PARAMS += (
         ("업무 사용자", ""), ("시스템 관리자", ""), ("현업 핵심 사용자", "먼저 배워 다른 사용자를 도움"))),
     Param("edu_count", "PSR", "education", "교육 횟수 (대상별)", _EDU, _norm_edu, standard=("1회 이상", "2회 이상", "3회 이상"),
           warn=False),
+    Param("a11y", "QUR", "accessibility", "웹 접근성", None, fixed=(
+        ("웹 접근성 품질인증 취득", "외부에 공개하는 서비스"), ("지침 준수 (자체 점검)", "내부 업무 시스템"))),
+    Param("browsers", "QUR", "accessibility", "지원할 웹 브라우저", None, multi=True, fixed=(
+        ("Chrome", ""), ("Edge", ""), ("Safari", "아이폰·맥"), ("Firefox", ""))),
+    Param("mobile", "QUR", "accessibility", "모바일 화면", None, fixed=tuple(
+        (k, why) for k, why in zip(MOBILE_RULES, ("흔한 방식", "", "모바일 문장을 넣지 않음")))),
     Param("warranty", "PSR", "warranty", "무상 하자보수 기간", _WAR, _norm_war, standard=("1년", "2년", "3년"),
           help="검수 완료일부터 셉니다."),
     Param("fix_time", "PSR", "warranty", "장애 조치 시간 (접수 후)", _HOUR, _norm_hour, warn=False,
@@ -322,6 +339,18 @@ def apply(topic_key: str, lines: tuple, values: dict | None) -> tuple:
                 text = text.replace("12개월", values["warranty"])
             elif values.get("fix_time") and "[발주기관 확정 필요: 도착·복구 시간] 이내" in text:
                 text = text.replace("[발주기관 확정 필요: 도착·복구 시간] 이내", values["fix_time"])
+        elif topic_key == "accessibility":
+            if values.get("a11y") and text.startswith("「한국형 웹 콘텐츠 접근성 지침」을 준수하여야 함"):
+                text = A11Y_RULES.get(values["a11y"]) or f"웹 접근성: {values['a11y']}"
+            elif text.startswith("주요 웹 브라우저(Chrome, Edge 등)에서"):
+                if values.get("browsers"):
+                    text = text.replace("주요 웹 브라우저(Chrome, Edge 등)", f"웹 브라우저({values['browsers']})")
+                if values.get("mobile"):
+                    out.append((lv, text))
+                    m = values["mobile"]
+                    text = MOBILE_RULES[m] if m in MOBILE_RULES else f"모바일 화면: {m}"
+                    if text is None:
+                        continue
         elif topic_key == "access":
             if "2단계 인증" in text and "mfa" in values:
                 text = _mfa_line(values["mfa"])

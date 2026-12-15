@@ -105,6 +105,19 @@ class ReqParamsTests(SimpleTestCase):
         it = DraftItem(category="PSR", name="하자보수", detail="○ 하자보수 기간 1년\n○ 장애 시 2시간 이내 도착, 24시간 이내 복구")
         self.assertEqual(len(drafting.param_warnings(it, v)), 1)   # 하자보수 기간만
 
+    def test_quality(self):
+        t = skeleton.TOPICS["accessibility"]
+        v = reqparams.picked({"param_a11y": "웹 접근성 품질인증 취득", "param_browsers": ["Chrome", "Edge"],
+                              "param_browsers_text": "Whale", "param_mobile": "반응형 화면 (PC·모바일 같이)"})
+        got = skeleton.detail(t, None, v)
+        self.assertIn("○ 「한국형 웹 콘텐츠 접근성 지침」을 준수하고 웹 접근성 품질인증을 받아야 함", got)
+        self.assertIn("○ 웹 브라우저(Chrome, Edge, Whale)에서 같은 기능과 화면을", got)
+        self.assertIn("○ PC와 모바일 기기에서 같은 업무를 볼 수 있도록 반응형 화면을", got)
+        got = skeleton.detail(t, None, {"mobile": "PC 화면만"})
+        self.assertEqual(got, skeleton.detail(t))   # 모바일 문장을 넣지 않음 → 기본 문구 그대로
+        self.assertIn("모바일 화면: 결재만 모바일", skeleton.detail(t, None, {"mobile": "결재만 모바일"}))
+        self.assertEqual(reqparams.topics_of(v), {"accessibility"})
+
     def test_param_warnings(self):
         from .models import DraftItem
         it = DraftItem(category="PER", name="성능", detail="○ 조회 화면 응답 3초 이내")
