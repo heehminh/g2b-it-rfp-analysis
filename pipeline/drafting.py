@@ -512,7 +512,7 @@ def param_warnings(item, params: dict | None) -> list[str]:
     text = item.detail or item.suggested_detail or ""
     for key, chosen in (params or {}).items():
         p = reqparams.BY_KEY.get(key)
-        if not p or p.pattern is None or item.category != p.category:
+        if not p or p.pattern is None or not p.warn or item.category != p.category:
             continue
         want = reqparams.values_in(chosen if key != "resp" else f"응답 {chosen}", p) or {chosen}
         other = sorted(reqparams.values_in(text, p) - want)

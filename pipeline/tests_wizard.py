@@ -83,6 +83,28 @@ class ReqParamsTests(SimpleTestCase):
         self.assertIn("모의 이관을 4회 이상", got)
         self.assertEqual(reqparams.picked({"param_link_to": [], "param_link_to_text": " , "}), {})
 
+    def test_test_and_support(self):
+        war, hour = reqparams.BY_KEY["warranty"], reqparams.BY_KEY["fix_time"]
+        self.assertEqual(reqparams.values_in("하자보수 기간은 검수 후 12개월", war), {"1년"})
+        self.assertEqual(reqparams.values_in("하자보수 기간 3개월", war), set())
+        self.assertEqual(reqparams.values_in("장애 접수 후 4시간 이내 도착\n교육은 2시간 이내", hour), {"4시간 이내"})
+        v = reqparams.picked({"param_test_kinds": ["인수", "단위"], "param_test_kinds_text": "회귀 테스트",
+                              "param_defect": reqparams.DEFECT_RULES[1], "param_edu_who": ["업무 사용자", "시스템 관리자"],
+                              "param_edu_count": "2회 이상", "param_warranty": "2년", "param_fix_time": "4시간 이내"})
+        got = skeleton.detail(skeleton.TOPICS["test"], None, v)
+        self.assertIn("○ 단위·인수·회귀 테스트 계획을", got)   # 정해 둔 순서, 직접 적은 것은 뒤
+        self.assertIn("○ 치명·중대 결함을 모두 조치한 뒤 개통하여야 함", got)
+        got = skeleton.detail(skeleton.TOPICS["education"], None, v)
+        self.assertIn("업무 사용자·시스템 관리자 교육 계획을 수립하여 발주기관 승인을 받고 대상별 2회 이상 교육을 실시하여야 함", got)
+        got = skeleton.detail(skeleton.TOPICS["warranty"], None, v)
+        self.assertIn("검수 완료일로부터 2년 동안", got)
+        self.assertIn("장애 접수 후 4시간 이내에 조치", got)
+        self.assertNotIn("발주기관 확정 필요", got)
+        self.assertEqual(reqparams.topics_of(v), {"test", "education", "warranty"})
+        from .models import DraftItem   # 도착·복구 시간은 한 줄에 다른 뜻으로 같이 나와 다른 값 알림 안 함
+        it = DraftItem(category="PSR", name="하자보수", detail="○ 하자보수 기간 1년\n○ 장애 시 2시간 이내 도착, 24시간 이내 복구")
+        self.assertEqual(len(drafting.param_warnings(it, v)), 1)   # 하자보수 기간만
+
     def test_param_warnings(self):
         from .models import DraftItem
         it = DraftItem(category="PER", name="성능", detail="○ 조회 화면 응답 3초 이내")
