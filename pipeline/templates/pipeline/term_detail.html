@@ -3,6 +3,11 @@
 {% block content %}
 <p class="muted noprint">{% if back %}<a href="{% url 'pipeline:report' %}?month={{ back }}">← {{ back }} 동향 리포트</a>{% else %}<a href="{% url 'pipeline:report' %}">← 동향 리포트</a>{% endif %}</p>
 <h1 class="shown">{{ t.name }} <small class="muted">업계 동향 용어</small></h1>
+{% if ignored %}<p class="note warn" role="note">제거한 용어입니다. 리포트와 용어 목록에 나오지 않습니다.{% if user.is_staff %} 되돌리려면 <a href="{% url 'pipeline:hot_terms_review' %}?q={{ t.name|urlencode }}">관리 화면</a>에서 상태를 바꾸세요.{% endif %}</p>
+{% elif user.is_staff %}<div class="term-admin noprint"><span class="muted">관리자</span>
+  <form method="post" action="{% url 'pipeline:term_remove' t.pk %}" onsubmit="return confirm('\'{{ t.name|escapejs }}\' 을(를) 업계 동향 용어에서 제거할까요?\n리포트 워드클라우드·그래프에서 빠지고, 다시 수집해도 살아나지 않습니다. (관리 화면에서 되돌릴 수 있음)')">{% csrf_token %}<input type="hidden" name="month" value="{{ back }}">
+    <button type="submit" class="danger">이 용어 제거</button></form>
+  <span class="muted">잡음이거나 동향과 관계없는 말이면 제거하세요.</span></div>{% endif %}
 <section class="term-def" aria-labelledby="td-what">
   <h2 id="td-what">무엇인가요</h2>
   {% if p.definition %}<p class="term-def-text">{{ p.definition }}</p>

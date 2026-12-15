@@ -217,6 +217,25 @@ def charts(news: dict) -> dict:
     }
 
 
+def without_ignored(news: dict) -> dict:
+    """저장된 리포트 자료에서 나중에 관리자가 '제외'한 용어를 뺀 사본 (워드클라우드·그래프·보고서 표 모두).
+    용어만 남았던 보고서는 표에서도 뺀다. 기사 수 같은 합계는 그대로 둔다"""
+    terms = news.get("terms") or []
+    if not terms:
+        return news
+    from .models import HotTerm
+    gone = set(HotTerm.objects.filter(status=HotTerm.Status.IGNORED, name__in=[r["k"] for r in terms]).values_list("name", flat=True))
+    if not gone:
+        return news
+    reports = []
+    for x in news.get("org_reports") or []:
+        left = [t for t in x.get("terms", []) if t not in gone]
+        if left or not x.get("terms"):
+            reports.append(dict(x, terms=left))
+    return {**news, "terms": [r for r in terms if r["k"] not in gone], "cloud": [k for k in news.get("cloud", []) if k not in gone],
+            "org_reports": reports, "org_reports_matched": len(reports) if "org_reports_matched" in news else None}
+
+
 def cloud_rows(news: dict) -> list[dict]:
     """저장된 cloud 자료 → 워드클라우드에 늘어놓을 순서의 용어 목록"""
     by = {r["k"]: r for r in news.get("terms", [])}

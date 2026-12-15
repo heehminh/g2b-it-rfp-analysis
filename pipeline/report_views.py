@@ -34,7 +34,7 @@ def report_view(request):
     ctx = {"months": months, "report": obj, "default_month": report.previous_month()}
     if obj:
         d = obj.data
-        news = d.get("news") or {}
+        news = newstrend.without_ignored(d.get("news") or {})   # 리포트를 만든 뒤 '제외'한 용어는 화면에서 뺌
         ctx.update(
             news=news, cloud=newstrend.cloud_rows(news), p1=newstrend.charts(news),
             d=d, one=report.overview(d["keywords"], d.get("fields"), d.get("sectors")) if d["keywords"].get("enough") else None, kw_groups=_groups(d["keywords"], ("watch", "new", "up", "down", "gone")), all_groups=_groups(d["keywords_all"], ("new", "up", "down")), common_groups=_groups(d["keywords"], ("steady",)),
@@ -59,4 +59,21 @@ def term_detail(request, pk):
     """업계 동향 용어 하나: 무엇인지(설명) · 월별 기사 수 · 기사 · 그 말이 나온 제안요청서·사업"""
     h = get_object_or_404(HotTerm, pk=pk)
     return render(request, "pipeline/term_detail.html", {"t": h, "p": newstrend.term_page(h),
+                  "ignored": h.status == HotTerm.Status.IGNORED,
                   "back": request.GET.get("month", "") if MONTH.match(request.GET.get("month", "")) else ""})
+
+
+@login_required
+@require_POST
+def term_remove(request, pk):
+    """관리자: 용어를 '제외' (지우지 않고 제외 상태로 둠 — 다시 수집해도 살아나지 않고, 저장된 리포트 화면에서도 빠짐).
+    되돌리기는 관리 > 업계 동향 용어에서 상태를 바꾸면 됨"""
+    if not request.user.is_staff:
+        messages.error(request, "관리자만 용어를 제거할 수 있습니다.")
+        return redirect("pipeline:term_detail", pk=pk)
+    h = get_object_or_404(HotTerm, pk=pk)
+    h.status = HotTerm.Status.IGNORED
+    h.save(update_fields=["status", "updated"])
+    messages.info(request, f"'{h.name}' 을(를) 업계 동향 용어에서 제거했습니다. 다시 수집해도 살아나지 않습니다.")
+    back = request.POST.get("month", "")
+    return redirect(reverse("pipeline:report") + (f"?month={back}" if MONTH.match(back) else ""))

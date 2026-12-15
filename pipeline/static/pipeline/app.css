@@ -515,7 +515,10 @@ a.btn.is-busy { opacity:.6; cursor:progress; }
 .wc-def { word-break:keep-all; overflow-wrap:anywhere; }
 .wc-arts { margin:0 0 var(--s2); padding-left:1.1em; }
 .wc-arts li { margin:2px 0; word-break:keep-all; overflow-wrap:anywhere; }
-.wc-more { margin:0 !important; text-align:right; }
+.wc-tip-h { padding-right:34px; position:relative; }
+.wc-go { position:absolute; top:-4px; right:-6px; display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px;
+  border-radius:var(--r); color:var(--accent-dark); border:1px solid var(--line-box); background:#fff; }
+.wc-go:hover, .wc-go:focus-visible { background:var(--accent-soft); border-color:var(--accent); }
 .wc-badge { font-size:var(--fs-xs); border-radius:999px; padding:1px 8px; background:#eef0f4; color:#4a5260; vertical-align:2px; }
 .wc-badge.new { background:#fdecec; color:#b3261e; } .wc-badge.up { background:#e3f4f1; color:#0f7b6c; } .wc-badge.down { background:#eef0f4; color:#6b7480; }
 .wc-key { font-weight:700; } .wc-key.new { color:#b3261e; } .wc-key.up { color:#0f7b6c; } .wc-key.down { color:#5b6b8c; }
@@ -624,3 +627,7 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 .rp-stable th[scope=row], .rp-stable thead th:first-child { text-align:left; }
 .rp-note { font-size:var(--fs-xs); color:var(--muted); margin:var(--s1) 0 0; }
 @media print { .rp-stack i, .rp-legend i { -webkit-print-color-adjust:exact; print-color-adjust:exact; } }
+/* 용어 화면: 관리자 제거 */
+.term-admin { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2) var(--s3); margin:0 0 var(--s4); padding:var(--s2) var(--s3);
+  border:1px solid var(--line-box); border-radius:var(--r); background:#fafbfd; font-size:var(--fs-sm); }
+.term-admin form { margin:0; }

@@ -337,6 +337,39 @@ class NewsCloudTests(StaffMixin, TestCase):
         self.assertIn(f'href="/trends/term/{self.t.pk}/?month=2026-12"', page)
         self.assertIn('role="tooltip"', page)
 
+    def test_tooltip_has_icon_link_not_text(self):
+        from . import report
+        from .models import Report
+        Report.objects.create(month="2026-12", data=report.build("2026-12"))
+        page = self.client.get("/report/", {"month": "2026-12"}).content.decode()
+        self.assertIn('class="wc-go"', page)
+        self.assertIn('aria-label="피클 용어 화면으로"', page)
+        self.assertNotIn("용어 화면에서 자세히", page)
+
+    def test_only_staff_removes_term_and_saved_report_drops_it(self):
+        from . import report
+        from .models import Report
+        Report.objects.create(month="2026-12", data=report.build("2026-12"))
+        r = self.client.get(f"/trends/term/{self.t.pk}/?month=2026-12")
+        self.assertNotContains(r, "이 용어 제거")                                   # 직원은 버튼이 안 보이고
+        self.client.post(f"/trends/term/{self.t.pk}/remove/", {"month": "2026-12"})
+        self.t.refresh_from_db()
+        self.assertEqual(self.t.status, HotTerm.Status.APPROVED)                     # 보내도 안 바뀜
+        self.user.is_staff = True
+        self.user.save()
+        r = self.client.get(f"/trends/term/{self.t.pk}/?month=2026-12")
+        self.assertContains(r, "이 용어 제거")
+        r = self.client.post(f"/trends/term/{self.t.pk}/remove/", {"month": "2026-12"})
+        self.assertRedirects(r, "/report/?month=2026-12", fetch_redirect_response=False)
+        self.t.refresh_from_db()
+        self.assertEqual(self.t.status, HotTerm.Status.IGNORED)
+        page = self.client.get("/report/", {"month": "2026-12"}).content.decode()   # 이미 저장한 리포트에서도 빠짐
+        self.assertNotIn(f'/trends/term/{self.t.pk}/', page)
+        self.assertIn(">RAG<", page)
+        r = self.client.get(f"/trends/term/{self.t.pk}/")
+        self.assertContains(r, "제거한 용어입니다")
+        self.assertNotContains(r, "이 용어 제거")
+
     def test_staff_adds_term_and_definition(self):
         self.user.is_staff = True
         self.user.save()
