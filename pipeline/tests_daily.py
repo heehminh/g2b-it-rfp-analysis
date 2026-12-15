@@ -52,7 +52,7 @@ class CollectDailyTests(StaffMixin, TestCase):
         out = self.run_daily(fake, "--docs-limit", "7")
         self.assertEqual([c for c, _ in fake.calls], ["g2b_collect", "korail_rfps", "g2b_docs", "hot_terms",
                                                           "embed_requirements"])
-        self.assertEqual(fake.calls[2][1], ["--limit", "7"])
+        self.assertEqual(fake.calls[2][1], ["--all-fields", "--limit", "7", "--lock"])
         run = Run.objects.get(kind="daily")
         self.assertEqual(run.status, Run.Status.OK)
         self.assertEqual(run.counts["나라장터 새 공고"], 7)

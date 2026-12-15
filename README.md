@@ -118,7 +118,7 @@ Django 관리자 화면(`/admin/`)은 쓰지 않습니다(주소 자체를 없�
 |---|---|
 | `g2b_collect` | 나라장터 입찰공고(용역)·사전규격(용역) 중 정보화사업을 DB에 모음 (공공조달분류 'ICT 서비스'·SW사업 여부·세부품명·사업명 키워드). 구간(입찰 7일, 사전규격 30일)별로 받고 이미 받은 구간은 건너뛰어 이어 받음. 하루 호출 한도에 걸리면 멈췄다가 다음 실행에 이어서. 담당자 개인정보는 저장하지 않음 |
 | `g2b_docs` | DB에 모은 나라장터 공고 중 중점 분야(ERP·경영지원·업무포털·정보계, 정보시스템 구축·컨설팅) 건의 제안요청서·과업지시서만 받아 바로 텍스트 추출 → 요구사항 저장 (`--limit` 건씩, 최근 공고부터, 같은 사업은 한 번만) |
-| `collect_daily` | 매일 자동 수집: `g2b_collect` → `korail_rfps`(최근 60일) → `g2b_docs`(하루 100건) → `hot_terms`(IT 뉴스에서 업계 동향 용어 갱신). 한 단계가 실패해도 다음 단계 진행, 이미 실행 중이면 건너뜀. 기록은 관리 화면 '실행 기록'(`/manage/runs/`)(작업 daily)과 `05_산출물/logs/daily_YYYYMMDD.log` |
+| `collect_daily` | 매일 자동 수집: `g2b_collect` → `korail_rfps`(최근 60일) → `g2b_docs`(정보화 공고 전체에서 하루 200건, 한꺼번에 받기가 돌고 있으면 건너뜀) → `hot_terms`(IT 뉴스에서 업계 동향 용어 갱신). 한 단계가 실패해도 다음 단계 진행, 이미 실행 중이면 건너뜀. 기록은 관리 화면 '실행 기록'(`/manage/runs/`)(작업 daily)과 `05_산출물/logs/daily_YYYYMMDD.log` |
 | `schedule_task` | Windows 작업 스케줄러에 `collect_daily` 매일 실행 등록(`--install [--time HH:MM]`)·확인(`--status`)·지금 실행(`--run-now`)·삭제(`--remove`) |
 | `hot_terms` | 업계 동향 기술 용어 가져오기: IT 뉴스 기사를 모아 저장(`fetch_news`)하고 최근 30일 기사에서 RAG·피지컬 AI 같은 용어를 뽑아 DB에 반영 (`--no-fetch`: 저장된 기사로만) (`--dry-run`). `--report [--csv]` 는 업계 동향 용어가 나온 제안요청서·사업을 출력. 화면은 '업계 동향 용어'(`/trends/`), 잡음은 관리 화면 '업계 동향 용어'(`/manage/hot-terms/`)에서 상태를 '제외'로 |
 | `fetch_news` | IT 뉴스 기사 모으기(DB `NewsArticle`): IT 전문 매체 RSS 22곳 + 과기정통부 보도자료 + Google 뉴스 검색(검색어 = `articles.SEEDS` + '승인'한 업계 동향 용어, 최근 2일). `--no-google` 피드만, `--since YYYY-MM-DD [--step 7] [--split]` 지난 기사 채우기(최근 기간부터, Google 이 막으면 멈추고 다시 실행하면 이어서), `--stats` 월별 건수. 피드는 최근 기사만 주므로 `schedule_task --news --install` 로 3시간마다 받게 할 수 있음 |
@@ -190,7 +190,7 @@ Django 관리자 화면(`/admin/`)은 쓰지 않습니다(주소 자체를 없�
 - 작업 스케줄러가 창 없이(`pythonw`) `run_daily.py` 를 실행합니다. 현재 Windows 사용자로, 로그인해 있을 때만 실행하며 비밀번호를 저장하지 않습니다.
 - PC가 꺼져 있어 시간을 놓치면 켜진 뒤 바로 실행합니다. 나라장터 공고는 받은 구간을 건너뛰므로 며칠 빠져도 다음 실행에서 이어 받습니다.
 - 결과: 첫 화면 '자동 수집' 줄, 관리 화면 '실행 기록'(`/manage/runs/`), `05_산출물/logs/daily_YYYYMMDD.log`(60일 보관). 로그를 열기 전 오류는 `05_산출물/logs/daily_error.log`.
-- 제안요청서를 더 빨리 채우려면 `collect_daily --docs-limit 300` 또는 `g2b_docs --limit 300` 을 따로 실행합니다. 중점 분야 밖 정보화 공고까지 받으려면 `g2b_docs --all-fields`.
+- 제안요청서를 더 빨리 채우려면 `collect_daily --docs-limit 300` 또는 `g2b_docs --limit 300` 을 따로 실행합니다. 남은 공고를 한꺼번에 받으려면 `g2b_docs --all-fields --limit 0 --lock` (2026-12 에 약 34,000건·18시간, 멈추면 같은 명령으로 이어 받음).
 
 ## 집계 원칙
 

@@ -218,6 +218,26 @@ class DocsTests(TestCase):
         c.refresh_from_db()
         self.assertIsNotNone(c.docs_checked)
 
+    def test_lock_skips_when_other_run_holds_it(self):
+        from pipeline.management.commands.collect_daily import Lock, log_dir
+        n = self.notice("bid", bid("R25BK00000050", "OO 그룹웨어 구축",
+                                   ntceSpecFileNm1="제안요청서.hwp", ntceSpecDocUrl1="https://example.invalid/e"))
+        held = Lock(log_dir() / "g2b_docs.lock")
+        self.assertTrue(held.acquire())
+        try:
+            out = StringIO()
+            with mock.patch("pipeline.management.commands.g2b_docs.download") as dl:
+                call_command("g2b_docs", "--lock", stdout=out)
+            dl.assert_not_called()
+            self.assertIn("실행 중", out.getvalue())
+        finally:
+            held.release()
+        with mock.patch("pipeline.management.commands.g2b_docs.download", side_effect=self.fake_download) as dl:
+            call_command("g2b_docs", "--lock", stdout=StringIO())  # 풀리면 받음
+        self.assertEqual(dl.call_count, 1)
+        n.refresh_from_db()
+        self.assertIsNotNone(n.docs_checked)
+
     def test_notice_option_ignores_focus_and_checked(self):
         files = dict(ntceSpecFileNm1="입찰공고문.hwp", ntceSpecDocUrl1="https://example.invalid/1",
                      ntceSpecFileNm2="제안요청서.hwpx", ntceSpecDocUrl2="https://example.invalid/2")

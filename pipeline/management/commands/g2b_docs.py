@@ -5,6 +5,7 @@ DB에 모은 나라장터 공고 중 중점 분야(ERP·경영지원·업무포�
     python manage.py g2b_docs --limit 20            # 최근 공고부터 20건
     python manage.py g2b_docs --all-fields --limit 50   # 중점 분야가 아닌 정보화 공고도
     python manage.py g2b_docs --notice R25BK00554056    # 이 공고만 (분야와 무관)
+    python manage.py g2b_docs --all-fields --limit 0 --lock   # 남은 정보화 공고 전부 (오래 걸림, 멈추면 다시 실행하면 이어 받음)
 
 - 같은 공고번호는 가장 큰 차수만 받고, 취소공고는 건너뜁니다.
 - 이미 요구사항이 저장된 사업은 건너뜁니다 (사전규격·입찰공고에 같은 제안요청서가 두 번 들어가지 않게).
@@ -141,10 +142,25 @@ class Command(BaseCommand):
         parser.add_argument("--list-only", action="store_true", help="받을 공고만 출력")
         parser.add_argument("--include-no-rfp", action="store_true",
                             help="입찰공고 첨부 파일명에 제안요청서형이 없는 공고도 받기 (기본은 뺌)")
+        parser.add_argument("--lock", action="store_true",
+                            help="다른 받기(--lock)가 실행 중이면 건너뜀 (매일 수집·한꺼번에 받기가 같은 공고를 겹쳐 받지 않게)")
         parser.add_argument("--notice", nargs="*", metavar="공고번호",
                             help="이 공고번호만 받음 (중점 분야 여부·이미 확인했는지와 무관, 같은 번호는 가장 큰 차수)")
 
     def handle(self, *args, **o):
+        if o["lock"] and not o["list_only"]:
+            from pipeline.management.commands.collect_daily import Lock, log_dir
+            lock = Lock(log_dir() / "g2b_docs.lock")
+            if not lock.acquire():
+                self.stdout.write("다른 제안요청서 받기가 실행 중이라 이번에는 건너뜁니다.")
+                return
+            try:
+                return self._run(o)
+            finally:
+                lock.release()
+        return self._run(o)
+
+    def _run(self, o):
         if o["notice"]:
             todo, skip = by_number(o["notice"]), []
             missing = set(o["notice"]) - {n.notice_no for n in todo}
