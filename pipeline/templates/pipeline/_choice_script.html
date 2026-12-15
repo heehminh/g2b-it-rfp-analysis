@@ -1,0 +1,15 @@
+{# 고르기 칸 ([data-choice]): 후보를 고르면 입력 칸에 채우고, 칸을 고쳐 쓰면 '직접입력'으로. 마법사·초안 정보 수정 #}
+<script>
+(function () {
+  document.querySelectorAll('[data-choice]').forEach(function (box) {
+    var input = document.getElementById(box.getAttribute('data-choice'));
+    var custom = box.querySelector('input[type=radio][value="__custom__"]');
+    if (!input || !custom) return;
+    box.addEventListener('change', function (e) {
+      if (e.target.type !== 'radio') return;
+      if (e.target === custom) input.focus(); else if (e.target.value) input.value = e.target.value;
+    });
+    input.addEventListener('input', function () { custom.checked = true; });
+  });
+})();
+</script>

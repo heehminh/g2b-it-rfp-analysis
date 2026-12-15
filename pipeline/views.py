@@ -412,14 +412,60 @@ def draft_list(request):
 @login_required
 def draft_edit(request, pk=None):
     draft = _draft(request, pk, collab.EDITOR)[0] if pk else None
+    old_params = dict((draft.meta or {}).get("params") or {}) if draft else {}
     form = DraftForm(request.POST or None, instance=draft)
     if request.method == "POST" and form.is_valid():
         d = form.save(commit=False)
         if draft is None:  # 새로 만들 때만 작성자로 정함 (고치는 사람이 작성자를 가져가지 않게)
             d.owner = request.user
         d.save()
+        if draft is not None:
+            _refresh_skeleton_items(request, d, old_params, (d.meta or {}).get("params") or {})
         return redirect("pipeline:draft_detail", pk=d.pk)
-    return render(request, "pipeline/draft_form.html", {"form": form, "draft": draft})
+    groups = []
+    if draft is not None:
+        # 고르기 칸: 모든 분류를 보여 줌 (초안은 분류를 고른 기록이 없음). 주제마다 이 초안에 그 골격 요구사항이 있는지
+        groups = _param_groups(draft.system, draft.biz_type, list(PARAM_GROUP_LABELS), form, {"groups": []})
+        names = set(draft.items.values_list("name", flat=True))
+        for g in groups:
+            for t in g["by_topic"]:
+                t["in_draft"] = t["name"] in names
+    return render(request, "pipeline/draft_form.html", {"form": form, "draft": draft, "param_groups": groups})
+
+
+def _refresh_skeleton_items(request, draft, old: dict, new: dict):
+    """초안 정보 수정에서 고르기 칸 값을 바꾸면, 값이 바뀐 주제의 필수 골격 요구사항을 새 값으로 다시 씀.
+    예전 값으로 만든 문구 그대로인 것만 (사람이 고친 글은 덮어쓰지 않고 알림). 다시 쓴 것은 확인 전(노란색)으로.
+    그 주제의 요구사항이 없으면 빠진 요구사항 화면에서 추가하라고 알림 (거기서 추가하면 새 값으로 들어감)"""
+    changed = {reqparams.BY_KEY[k].topic for k in set(old) | set(new) if k in reqparams.BY_KEY and old.get(k) != new.get(k)}
+    if not changed:
+        return
+    profile = style.get(draft.style_ref)
+    redone, kept, missing = [], [], []
+    for key in sorted(changed):
+        topic = skeleton.TOPICS[key]
+        items = list(draft.items.filter(name=topic.name))
+        if not items:
+            if any(reqparams.BY_KEY[k].topic == key for k in new):
+                missing.append(topic.name)
+            continue
+        before, after = skeleton.detail(topic, profile, old), skeleton.detail(topic, profile, new)
+        for it in items:
+            if it.detail.strip() != before.strip():
+                # 골격 문구를 사람이 고친 것만 알림 (같은 이름이라도 비슷한 사업에서 가져온 글은 골격이 아님 — 초안 점검이 다른 값을 알림)
+                if it.assist in (Assist.SKELETON, Assist.MANUAL):
+                    kept.append(it.name)
+                continue
+            it.detail, it.confirmed, it.last_editor = after, False, request.user
+            status, _ = _commit_item(draft, it, it, it.rev)
+            (redone if status == "ok" else kept).append(it.name)
+    if redone:
+        messages.info(request, "고른 값을 바꿔 다시 쓴 요구사항 (확인 전으로 표시): " + ", ".join(redone))
+    if kept:
+        messages.warning(request, "직접 고친 글이라 그대로 둔 요구사항 — 새 값에 맞게 직접 고쳐 주세요: " + ", ".join(kept))
+    if missing:
+        messages.info(request, "이 초안에 없는 요구사항이라 다시 쓰지 않았습니다. '빠진 요구사항'에서 필수 골격으로 추가하면 새 값으로 들어갑니다: "
+                               + ", ".join(missing))
 
 
 def _pool_matrix() -> list[tuple[str, list[int]]]:
@@ -515,14 +561,15 @@ def _param_groups(system: str, biz: str, cats, f4, res) -> list[dict]:
     on_rows = [r for _, _, rows in res["groups"] for r in rows if r.get("on")]
     for row in reqparams.choices(system, biz, cats):
         p = row["param"]
-        row["text"] = (f4[f"param_{p.key}_text"].value() or "") if f4.is_bound else ""
+        # 묶이지 않은 폼은 initial (초안 정보 수정: 저장된 값, 마법사: 비어 있음)
+        row["text"] = f4[f"param_{p.key}_text"].value() or ""
         if p.multi:
-            row["picks"] = list(f4[f"param_{p.key}"].value() or []) if f4.is_bound else []
+            row["picks"] = list(f4[f"param_{p.key}"].value() or [])
             # 목록에 없는 값 (데이터가 바뀜) → '그 밖에' 칸으로
             extra = [x for x in row["picks"] if x not in {v for v, _ in row["rows"]}]
             if extra:
                 row["text"] = ", ".join([*extra, *([row["text"]] if row["text"] else [])])
-        row["pick"] = "" if p.multi else ((f4[f"param_{p.key}"].value() or "") if f4.is_bound else "")
+        row["pick"] = "" if p.multi else (f4[f"param_{p.key}"].value() or "")
         if row["pick"] and row["pick"] != reqparams.CUSTOM and row["pick"] not in {v for v, _ in row["rows"]}:
             row["text"], row["pick"] = row["pick"], reqparams.CUSTOM   # 목록에 없는 값 (데이터가 바뀜) → 직접입력으로
         g = groups.setdefault(p.category, {"code": p.category, "label": PARAM_GROUP_LABELS[p.category], "rows": [],
@@ -530,7 +577,7 @@ def _param_groups(system: str, biz: str, cats, f4, res) -> list[dict]:
         g["rows"].append(row)
         g["topics"].setdefault(p.topic, []).append(p.label)
     for g in groups.values():
-        g["by_topic"] = [{"name": skeleton.TOPICS[k].name, "labels": labels,
+        g["by_topic"] = [{"key": k, "name": skeleton.TOPICS[k].name, "labels": labels,
                           "replaces": [r["name"] for r in on_rows if _replaced_by(r, {k})]}
                          for k, labels in g["topics"].items()]
     return list(groups.values())

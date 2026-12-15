@@ -227,6 +227,54 @@ class WizardTests(StaffMixin, TestCase):
         self.client.post(f"/drafts/{d.pk}/gaps/", {"skel": "response"})
         self.assertIn("2초 이내에 응답", d.items.get(name="응답시간").detail)
 
+    def edit_data(self, d, **params):
+        """초안 정보 수정 폼에 보낼 값 (기본정보는 그대로)"""
+        data = {"title": d.title, "system": d.system, "biz_type": d.biz_type, "style_ref": d.style_ref, "memo": d.memo}
+        data.update(params)
+        return data
+
+    def test_edit_params(self):
+        """초안 정보 수정에서 고른 값 고치기: 저장된 값이 칸에 보이고, 바꾸면 예전 값 문구 그대로인 골격 요구사항만 다시 씀"""
+        for p in Project.objects.filter(biz_type="고도화"):   # 연계 대상 후보 '전자결재'
+            Requirement.objects.create(document=Document.objects.filter(notice__project=p).first(), project=p, seq=99,
+                                       req_id="SFR-099", category="기능 요구사항", name="결재 연계",
+                                       detail="○ 전자결재와 연계하여야 함")
+        d = wizard.create_draft(self.user, {"title": "우리 ERP", "system": "ERP", "biz_type": "고도화", "style_ref": ""},
+                                [], [], params={"resp": "2초 이내", "keep": "3년", "link_to": "전자결재, 회계 시스템"})
+        r = self.client.get(f"/drafts/{d.pk}/edit/")
+        self.assertContains(r, "요구사항 조건")
+        self.assertContains(r, 'name="param_resp" value="2초 이내" checked')
+        self.assertContains(r, 'name="param_keep" value="__custom__" checked')   # 목록에 없는 값 → 직접입력
+        self.assertContains(r, 'value="3년"')
+        self.assertContains(r, 'name="param_link_to" value="전자결재" checked')   # 여럿 고르는 칸: 후보에 있는 것은 체크
+        self.assertContains(r, 'value="회계 시스템"')                              # 없는 것은 '그 밖에'
+        self.assertNotContains(r, 'type="hidden" name="param_resp"')
+        resp, acc = d.items.get(name="응답시간"), d.items.get(name="접근통제 및 인증")
+        acc.detail += "\n○ 우리가 덧붙인 줄"
+        acc.save()
+        resp.confirmed = True
+        resp.save()
+        r = self.client.post(f"/drafts/{d.pk}/edit/", self.edit_data(
+            d, param_resp="1초 이내", param_keep=reqparams.CUSTOM, param_keep_text="5년",
+            param_link_to=["전자결재"], param_link_to_text="회계 시스템", param_mig_trial="2회 이상"), follow=True)
+        d.refresh_from_db()
+        self.assertEqual(d.meta["params"], {"resp": "1초 이내", "keep": "5년", "link_to": "전자결재, 회계 시스템",
+                                            "mig_trial": "2회 이상"})
+        resp.refresh_from_db()
+        self.assertIn("1초 이내에 응답", resp.detail)
+        self.assertFalse(resp.confirmed)   # 다시 썼으니 확인 전으로
+        acc.refresh_from_db()
+        self.assertIn("3년 이상 보관", acc.detail)   # 직접 고친 글은 그대로
+        page = r.content.decode()
+        self.assertIn("다시 쓴 요구사항", page)
+        self.assertIn("직접 고친 글이라 그대로 둔 요구사항", page)
+        self.assertIn("이 초안에 없는 요구사항", page)   # 데이터 이관 골격이 없음
+        # 값을 모두 지우면 params 도 지움, 다시 쓴 응답시간은 기본 문구로
+        self.client.post(f"/drafts/{d.pk}/edit/", self.edit_data(d))
+        d.refresh_from_db()
+        self.assertNotIn("params", d.meta)
+        self.assertIn("3초 이내에 응답", d.items.get(name="응답시간").detail)
+
     def test_link_params_from_pool(self):
         """연계 대상 후보는 비교 사업의 연계 줄에서 (분류 가리지 않음), 체크한 것이 초안 연계 골격에 들어감"""
         for p in Project.objects.filter(biz_type="고도화"):

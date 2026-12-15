@@ -1,10 +1,11 @@
 {# 마법사 4단계: 고르기 칸 (reqparams). g = {"code", "label", "rows", "by_topic"} #}
-<fieldset class="wiz-group"><legend>{{ g.label }} ({{ g.code }}) <span class="muted">몇 개만 고르면 요구사항 문장에 넣습니다</span></legend>
+<fieldset class="wiz-group"><legend>{{ g.label }} ({{ g.code }}){% if not edit %} <span class="muted">몇 개만 고르면 요구사항 문장에 넣습니다</span>{% endif %}</legend>
   <ul class="muted wiz-topics">{% for t in g.by_topic %}
-    <li data-topic="{{ t.name }}"><b>{{ t.labels|join:", " }}</b>{% if t.labels|length > 1 %} 중 하나라도{% endif %} 정하면 「{{ t.name }}」 요구사항을 기본 문구에 고른 값을 넣어 만듭니다.
-      {% if t.replaces %}이때 위 목록에서 체크한 같은 주제 후보는 넣지 않습니다: {% for n in t.replaces %}<span class="tag">{{ n }}</span> {% endfor %}{% endif %}</li>{% endfor %}
+    {% if edit %}<li data-topic="{{ t.name }}"><b>{{ t.labels|join:", " }}</b> → 「{{ t.name }}」 요구사항{% if not t.in_draft %} <span class="warn">— 이 초안에 없음 (바꿔도 다시 쓸 요구사항이 없습니다. '빠진 요구사항'에서 추가하면 이 값으로 들어감)</span>{% endif %}</li>
+    {% else %}<li data-topic="{{ t.name }}"><b>{{ t.labels|join:", " }}</b>{% if t.labels|length > 1 %} 중 하나라도{% endif %} 정하면 「{{ t.name }}」 요구사항을 기본 문구에 고른 값을 넣어 만듭니다.
+      {% if t.replaces %}이때 위 목록에서 체크한 같은 주제 후보는 넣지 않습니다: {% for n in t.replaces %}<span class="tag">{{ n }}</span> {% endfor %}{% endif %}</li>{% endif %}{% endfor %}
   </ul>
-  <p class="muted">정하지 않은 칸은 '[발주기관 확정 필요: …]' 또는 기본 문구로 남습니다.</p>
+  {% if not edit %}<p class="muted">정하지 않은 칸은 '[발주기관 확정 필요: …]' 또는 기본 문구로 남습니다.</p>{% endif %}
   {% for row in g.rows %}{% with p=row.param %}
   {% if p.multi %}
   <fieldset class="field wiz-choice" id="param-{{ p.key }}">

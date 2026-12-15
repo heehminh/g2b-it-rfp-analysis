@@ -91,6 +91,19 @@ class StyleChoiceField(forms.ChoiceField):
         return not value or value.startswith(("org:", "notice:"))
 
 
+def add_param_fields(form, initial: dict | None = None):
+    """고르기 칸 (reqparams) 값을 받는 숨은 칸. 화면에선 _wizard_params.html 이 라디오·체크·입력 칸으로 그림.
+    initial: 저장된 값 {키: 값} (초안 정보 수정) — 여럿 고르는 칸은 ', ' 로 나눠 체크로"""
+    from . import reqparams
+    for p in reqparams.PARAMS:
+        form.fields[f"param_{p.key}"] = (FreeMultipleField(required=False, widget=forms.MultipleHiddenInput) if p.multi
+                                         else forms.CharField(required=False, max_length=100, widget=forms.HiddenInput))
+        form.fields[f"param_{p.key}_text"] = forms.CharField(required=False, max_length=300, widget=forms.HiddenInput)
+        v = (initial or {}).get(p.key)
+        if v:
+            form.initial[f"param_{p.key}"] = [x.strip() for x in v.split(",") if x.strip()] if p.multi else v
+
+
 class DraftForm(forms.ModelForm):
     style_ref = StyleChoiceField(help_text="이 제안요청서의 말투·고유번호·글머리를 따라 씁니다")
 
@@ -123,6 +136,8 @@ class DraftForm(forms.ModelForm):
             choices.append((cur, f"{cur} (예전 값)"))
         self.fields["system"] = forms.ChoiceField(label="대상 시스템", choices=[("", "선택")] + choices,
                                                   help_text="초안은 ERP, 업무포털, 경영지원만 작성합니다")
+        # 마법사 4단계 고르기 칸에서 정한 값 (Draft.meta["params"]) — 고치면 필수 골격 요구사항을 다시 씀 (views.draft_edit)
+        add_param_fields(self, meta.get("params"))
         order = ["title", "system", "biz_type", *META_FIELDS, "style_ref", "memo"]
         self.order_fields(order)
 
@@ -135,6 +150,12 @@ class DraftForm(forms.ModelForm):
                 meta[name] = v
             else:
                 meta.pop(name, None)
+        from . import reqparams
+        params = reqparams.picked(self.cleaned_data)
+        if params:
+            meta["params"] = params
+        else:
+            meta.pop("params", None)
         d.meta = meta
         if commit:
             d.save()
@@ -235,15 +256,11 @@ class WizardCriteriaForm(forms.Form):
                                widget=forms.TextInput(attrs={"placeholder": "전자결재 연계, 모바일 조회"}))
 
     def __init__(self, *args, **kwargs):
-        from . import reqparams
         from .wizard import CRITERIA
         super().__init__(*args, **kwargs)
         self.fields["cats"].choices = [(c, f"{name} ({c})") for c, name, _ in CRITERIA]
-        # 성능·보안 고르기 칸 (reqparams): 4단계에선 라디오·입력 칸으로 따로 그리고, 다른 단계에선 숨은 칸으로 들고 다님
-        for p in reqparams.PARAMS:
-            self.fields[f"param_{p.key}"] = (FreeMultipleField(required=False, widget=forms.MultipleHiddenInput) if p.multi
-                                             else forms.CharField(required=False, max_length=100, widget=forms.HiddenInput))
-            self.fields[f"param_{p.key}_text"] = forms.CharField(required=False, max_length=300, widget=forms.HiddenInput)
+        # 고르기 칸 (reqparams): 4단계에선 라디오·입력 칸으로 따로 그리고, 다른 단계에선 숨은 칸으로 들고 다님
+        add_param_fields(self)
 
     def params(self, cats) -> dict:
         """고른 분류(성능·보안)의 칸 중 정한 것만 {키: 값}"""
