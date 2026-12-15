@@ -78,12 +78,12 @@
   <section class="rp-org" aria-labelledby="rp-org-h">
     <h3 id="rp-org-h" class="rp-sub">용어 관련 유관기관 보고서 <small>{{ news.org_reports|length }}건</small></h3>
     <div class="table-scroll" tabindex="0" role="region" aria-label="용어 관련 유관기관 보고서 표">
-    <table class="list rp-otable"><tr><th scope="col">보고서</th><th scope="col">기관</th><th scope="col">발행일</th><th scope="col">용어</th></tr>
-    {% for a in news.org_reports %}{% if forloop.counter == 7 %}</table></div>
-    <details class="rp-all"><summary>나머지 {{ news.org_reports|length|add:"-6" }}건</summary><div class="table-scroll" tabindex="0" role="region" aria-label="용어 관련 유관기관 보고서 표 (나머지)">
-    <table class="list rp-otable">{% endif %}<tr><td><a href="{{ a.link }}" target="_blank" rel="noopener noreferrer"{% if a.desc %} title="{{ a.desc|truncatechars:200 }}"{% endif %}>{{ a.title|truncatechars:70 }}</a></td>
+    <table class="list rp-otable" id="rp-otable"><tr><th scope="col">보고서</th><th scope="col">기관</th><th scope="col">발행일</th><th scope="col">용어</th></tr>
+    {% for a in news.org_reports %}<tr{% if forloop.counter > 6 %} class="rp-extra"{% endif %}><td><a href="{{ a.link }}" target="_blank" rel="noopener noreferrer"{% if a.desc %} title="{{ a.desc|truncatechars:200 }}"{% endif %}>{{ a.title|truncatechars:70 }}</a></td>
       <td>{{ a.publisher }}</td><td class="num">{{ a.day|slice:"5:" }}</td><td>{% for t in a.terms %}<span class="rp-term">{{ t }}</span>{% endfor %}</td></tr>{% endfor %}
-    </table></div>{% if news.org_reports|length > 6 %}</details>{% endif %}
+    {% if news.org_reports|length > 6 %}<tr class="rp-more-row noprint"><td colspan="4"><span class="rp-dots" aria-hidden="true">⋯</span>
+      <button type="button" class="light small rp-more" aria-controls="rp-otable" aria-expanded="true" data-n="{{ news.org_reports|length|add:'-6' }}">접기</button></td></tr>{% endif %}
+    </table></div>
   </section>
   {% endif %}
 
@@ -107,6 +107,17 @@
   {% endif %}
 </section>
 <script>
+/* 보고서 표: 6건만 보이고 '더보기'로 나머지를 펼침 (스크립트가 없으면 처음부터 다 보임) */
+document.querySelectorAll(".rp-more").forEach(function (b) {
+  var t = document.getElementById(b.getAttribute("aria-controls"));
+  function set(open) {
+    t.classList.toggle("rp-folded", !open);
+    b.setAttribute("aria-expanded", open ? "true" : "false");
+    b.textContent = open ? "접기" : "더보기 (" + b.dataset.n + "건)";
+  }
+  b.addEventListener("click", function () { set(b.getAttribute("aria-expanded") !== "true"); });
+  set(false);
+});
 /* 설명 풍선: Esc 를 누르면 닫힘 (마우스를 치우거나 다른 곳으로 가면 다시 열 수 있음) */
 document.addEventListener("keydown", function (e) {
   if (e.key !== "Escape") return;
