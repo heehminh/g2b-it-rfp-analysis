@@ -1169,7 +1169,7 @@ def draft_gaps(request, pk):
                            detail=skeleton.detail(topic, profile, (draft.meta or {}).get("params")),
                            assist=Assist.SKELETON, output=topic.output,
                            last_editor=request.user)
-            it.definition = drafting.default_definition(it, profile)
+            it.definition = topic.definition or drafting.default_definition(it, profile)
             _commit_item(draft, it, None, 0)
             messages.info(request, f"'{topic.name}'을(를) 기본 문구로 추가했습니다. '[발주기관 확정 필요]' 값을 채우고 확인해 주세요.")
             return redirect("pipeline:draft_gaps", pk=draft.pk)

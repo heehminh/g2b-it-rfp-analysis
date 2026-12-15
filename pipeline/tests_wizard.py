@@ -2160,6 +2160,17 @@ class ScopeCoverageTests(SimpleTestCase):
 
 
 class SkeletonTests(SimpleTestCase):
+    def test_default_text_passes_lint(self):
+        """기본 문구는 자리표시 말고는 초안 점검에 걸리지 않고, 주제마다 정의가 있음 (2026-12-15 문구 검토)"""
+        from .models import DraftItem
+        for key, t in skeleton.TOPICS.items():
+            self.assertTrue(t.definition, key)
+            it = DraftItem(category=t.category, name=t.name, definition=t.definition, output=t.output,
+                           detail=skeleton.detail(t, style.DEFAULT))
+            self.assertEqual([w for w in drafting.lint(it, [], "신규 구축") if "자리표시" not in w], [], key)
+        privacy = skeleton.detail(skeleton.TOPICS["privacy"])
+        self.assertIn("비밀번호는 일방향 암호화", privacy)   # 안전성 확보조치 기준: 비밀번호는 복호화되지 않게
+
     def it(self, cat, name, detail=""):
         from types import SimpleNamespace
         return SimpleNamespace(category=cat, name=name, definition="", detail=detail, suggested_detail="")

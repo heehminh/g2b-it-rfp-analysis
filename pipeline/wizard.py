@@ -200,11 +200,12 @@ def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], 
     std = StdRequirement.objects.in_bulk([p["std"] for p in picked if p.get("std")] + list(trend))
     seqs, items = {}, []
 
-    def add(category, name, detail, assist, entry=None, output=""):
+    def add(category, name, detail, assist, entry=None, output="", definition=""):
         seqs[category] = seqs.get(category, 0) + 1
         it = DraftItem(draft=draft, category=category, seq=seqs[category], name=name, detail=detail,
                        assist=assist if detail.strip() else "", last_editor=owner)
-        it.definition = (stdreq.useful_definition(entry) if entry else "") or drafting.default_definition(it, profile)
+        it.definition = (definition or (stdreq.useful_definition(entry) if entry else "")
+                         or drafting.default_definition(it, profile))
         it.output = (output or profile.outputs.get(category) or (", ".join(entry.outputs[:3]) if entry else "")
                      or drafting.DEFAULT_OUTPUT.get(category, ""))
         items.append(it)
@@ -252,6 +253,7 @@ def create_draft(owner, info: dict, picked: list[dict], extra_names: list[str], 
         t = skeleton.TOPICS.get(key)
         if t and (key in force or not any(it.category in t.search_cats() and t.matches(f"{it.name} {it.detail}")
                                           for it in before)):
-            add(t.category, t.name, skeleton.detail(t, profile, params), Assist.SKELETON, output=t.output)
+            add(t.category, t.name, skeleton.detail(t, profile, params), Assist.SKELETON, output=t.output,
+                definition=t.definition)
     DraftItem.objects.bulk_create(items)
     return draft
