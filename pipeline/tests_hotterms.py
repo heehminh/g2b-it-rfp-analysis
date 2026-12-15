@@ -327,18 +327,20 @@ class NewsCloudTests(StaffMixin, TestCase):
     def test_term_page_and_report_page(self):
         from . import report
         from .models import Report
-        r = self.client.get("/trends/term/", {"term": "피클", "month": "2026-12"})
+        r = self.client.get("/trends/term", {"word": "피클", "month": "2026-12"})
         self.assertContains(r, "피클 이용자 120만")
         self.assertNotContains(r, "해피클릭 홈페이지")
         self.assertContains(r, "기본 설명")
         Report.objects.create(month="2026-12", data=report.build("2026-12"))
         page = self.client.get("/report/", {"month": "2026-12"}).content.decode()
         self.assertIn("IT 산업 동향 키워드", page)
-        self.assertIn('href="/trends/term/?term=%ED%94%BC%ED%81%B4&amp;month=2026-12"', page)   # 번호 대신 용어 이름
+        self.assertIn('href="/trends/term?word=%ED%94%BC%ED%81%B4&amp;month=2026-12"', page)   # 번호 대신 용어 이름
         r = self.client.get(f"/trends/term/{self.t.pk}/?month=2026-12")                            # 예전 번호 주소는 새 주소로
-        self.assertRedirects(r, "/trends/term/?term=%ED%94%BC%ED%81%B4&month=2026-12", status_code=301)
-        self.assertEqual(self.client.get("/trends/term/", {"term": "없는말"}).status_code, 404)
-        self.assertEqual(self.client.get("/trends/term/").status_code, 404)
+        self.assertRedirects(r, "/trends/term?word=%ED%94%BC%ED%81%B4&month=2026-12", status_code=301)
+        r = self.client.get("/trends/term/", {"term": "피클", "month": "2026-12"})                # 잠깐 쓰던 ?term= 주소도
+        self.assertRedirects(r, "/trends/term?word=%ED%94%BC%ED%81%B4&month=2026-12", status_code=301)
+        self.assertEqual(self.client.get("/trends/term", {"word": "없는말"}).status_code, 404)
+        self.assertEqual(self.client.get("/trends/term").status_code, 404)
         self.assertIn('role="tooltip"', page)
 
     def test_tooltip_has_icon_link_not_text(self):
@@ -354,23 +356,23 @@ class NewsCloudTests(StaffMixin, TestCase):
         from . import report
         from .models import Report
         Report.objects.create(month="2026-12", data=report.build("2026-12"))
-        r = self.client.get("/trends/term/", {"term": "피클", "month": "2026-12"})
+        r = self.client.get("/trends/term", {"word": "피클", "month": "2026-12"})
         self.assertNotContains(r, "이 용어 제거")                                   # 직원은 버튼이 안 보이고
-        self.client.post("/trends/term/remove/", {"term": "피클", "month": "2026-12"})
+        self.client.post("/trends/term/remove", {"word": "피클", "month": "2026-12"})
         self.t.refresh_from_db()
         self.assertEqual(self.t.status, HotTerm.Status.APPROVED)                     # 보내도 안 바뀜
         self.user.is_staff = True
         self.user.save()
-        r = self.client.get("/trends/term/", {"term": "피클", "month": "2026-12"})
+        r = self.client.get("/trends/term", {"word": "피클", "month": "2026-12"})
         self.assertContains(r, "이 용어 제거")
-        r = self.client.post("/trends/term/remove/", {"term": "피클", "month": "2026-12"})
+        r = self.client.post("/trends/term/remove", {"word": "피클", "month": "2026-12"})
         self.assertRedirects(r, "/report/?month=2026-12", fetch_redirect_response=False)
         self.t.refresh_from_db()
         self.assertEqual(self.t.status, HotTerm.Status.IGNORED)
         page = self.client.get("/report/", {"month": "2026-12"}).content.decode()   # 이미 저장한 리포트에서도 빠짐
-        self.assertNotIn("term=%ED%94%BC%ED%81%B4", page)
+        self.assertNotIn("word=%ED%94%BC%ED%81%B4", page)
         self.assertIn(">RAG<", page)
-        r = self.client.get("/trends/term/", {"term": "피클"})
+        r = self.client.get("/trends/term", {"word": "피클"})
         self.assertContains(r, "제거한 용어입니다")
         self.assertNotContains(r, "이 용어 제거")
 

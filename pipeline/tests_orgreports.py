@@ -97,7 +97,7 @@ class CloudLinkTests(StaffMixin, TestCase):
     def test_term_page_and_report_page_show_reports(self):
         from . import report
         from .models import Report
-        page = self.client.get("/trends/term/", {"term": self.t.name}).content.decode()
+        page = self.client.get("/trends/term", {"word": self.t.name}).content.decode()
         self.assertIn("행동하는 AI 시대", page)
         self.assertIn("AI 에이전트 지난달 보고서", page)
         self.assertNotIn("물의 소리로", page)

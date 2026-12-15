@@ -15,9 +15,10 @@ urlpatterns = [
     path("projects/<int:pk>/", views.project_detail, name="project_detail"),
     path("documents/<int:pk>/", views.document_text, name="document_text"),
     path("trends/", views.trends, name="trends"),
-    path("trends/term/", report_views.term_detail, name="term_detail"),              # ?term=용어&month=YYYY-MM
-    path("trends/term/<int:pk>/", report_views.term_detail_old),                     # 예전 번호 주소 → 새 주소로
-    path("trends/term/remove/", report_views.term_remove, name="term_remove"),
+    path("trends/term", report_views.term_detail, name="term_detail"),               # ?word=용어&month=YYYY-MM
+    path("trends/term/", report_views.term_detail_old),                              # 예전 주소(?term=, 번호) → 새 주소로
+    path("trends/term/<int:pk>/", report_views.term_detail_old),
+    path("trends/term/remove", report_views.term_remove, name="term_remove"),
     path("upload/", views.upload, name="upload"),
     path("members/", views.members, name="members"),
     path("members/approvals/", views.member_approvals, name="member_approvals"),

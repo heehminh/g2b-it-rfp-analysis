@@ -68,16 +68,16 @@ def _find_term(name: str):
 
 
 @login_required
-def term_detail_old(request, pk):
-    """예전 주소 /trends/term/<번호>/ → /trends/term/?term=용어"""
-    h = get_object_or_404(HotTerm, pk=pk)
+def term_detail_old(request, pk=None):
+    """예전 주소 /trends/term/<번호>/, /trends/term/?term=용어 → /trends/term?word=용어"""
+    h = get_object_or_404(HotTerm, pk=pk) if pk else _find_term(request.GET.get("term"))
     return redirect(_term_url(h.name, request.GET.get("month", "")), permanent=True)
 
 
 @login_required
 def term_detail(request):
-    """업계 동향 용어 하나 (?term=용어): 무엇인지(설명) · 월별 기사 수 · 기사 · 그 말이 나온 제안요청서·사업"""
-    h = _find_term(request.GET.get("term"))
+    """업계 동향 용어 하나 (?word=용어): 무엇인지(설명) · 월별 기사 수 · 기사 · 그 말이 나온 제안요청서·사업"""
+    h = _find_term(request.GET.get("word"))
     return render(request, "pipeline/term_detail.html", {"t": h, "p": newstrend.term_page(h),
                   "ignored": h.status == HotTerm.Status.IGNORED,
                   "back": request.GET.get("month", "") if MONTH.match(request.GET.get("month", "")) else ""})
@@ -88,7 +88,7 @@ def term_detail(request):
 def term_remove(request):
     """관리자: 용어를 '제외' (지우지 않고 제외 상태로 둠 — 다시 수집해도 살아나지 않고, 저장된 리포트 화면에서도 빠짐).
     되돌리기는 관리 > 업계 동향 용어에서 상태를 바꾸면 됨"""
-    h = _find_term(request.POST.get("term"))
+    h = _find_term(request.POST.get("word"))
     if not request.user.is_staff:
         messages.error(request, "관리자만 용어를 제거할 수 있습니다.")
         return redirect(_term_url(h.name, request.POST.get("month", "")))
