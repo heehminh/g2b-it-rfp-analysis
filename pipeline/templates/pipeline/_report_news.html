@@ -137,7 +137,18 @@ document.querySelectorAll(".wc-item").forEach(function (li) {
   }
   li.addEventListener("mouseenter", place);
   li.addEventListener("focusin", place);
-  li.addEventListener("mouseleave", function () { li.classList.remove("wc-closed"); });
+  /* 마우스로 누른 뒤에는 포커스가 남아 풍선이 계속 떠 있으므로, 마우스가 떠나면 포커스를 풀어 닫음 (키보드로 온 경우는 그대로) */
+  li.addEventListener("pointerdown", function (e) { if (e.pointerType !== "touch") li.dataset.mouse = "1"; });
+  li.addEventListener("mouseleave", function () {
+    li.classList.remove("wc-closed");
+    if (li.dataset.mouse && li.contains(document.activeElement)) document.activeElement.blur();
+    delete li.dataset.mouse;
+  });
   li.addEventListener("focusout", function () { li.classList.remove("wc-closed"); });
+});
+/* 용어를 눌러 용어 화면에 갔다가 '뒤로'로 돌아오면 누른 용어에 포커스가 남아 풍선이 떠 있으므로 닫음 */
+window.addEventListener("pageshow", function () {
+  var a = document.activeElement, li = a && a.closest && a.closest(".wc-item");
+  if (li && !li.matches(":hover")) a.blur();
 });
 </script>
