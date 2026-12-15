@@ -221,6 +221,13 @@ class WizardTemplateForm(forms.Form):
         return c
 
 
+class FreeMultipleField(forms.MultipleChoiceField):
+    """보기를 정해 두지 않는 여러 값 (마법사 연계 대상 등: 후보가 데이터에 따라 바뀜). 값마다 길이만 봄"""
+
+    def valid_value(self, value):
+        return 0 < len(str(value)) <= 60
+
+
 class WizardCriteriaForm(forms.Form):
     cats = forms.MultipleChoiceField(label="넣을 요구사항 분류", required=False, widget=forms.CheckboxSelectMultiple)
     keywords = forms.CharField(label="꼭 넣을 기능", required=False, max_length=300,
@@ -234,8 +241,9 @@ class WizardCriteriaForm(forms.Form):
         self.fields["cats"].choices = [(c, f"{name} ({c})") for c, name, _ in CRITERIA]
         # 성능·보안 고르기 칸 (reqparams): 4단계에선 라디오·입력 칸으로 따로 그리고, 다른 단계에선 숨은 칸으로 들고 다님
         for p in reqparams.PARAMS:
-            self.fields[f"param_{p.key}"] = forms.CharField(required=False, max_length=100, widget=forms.HiddenInput)
-            self.fields[f"param_{p.key}_text"] = forms.CharField(required=False, max_length=100, widget=forms.HiddenInput)
+            self.fields[f"param_{p.key}"] = (FreeMultipleField(required=False, widget=forms.MultipleHiddenInput) if p.multi
+                                             else forms.CharField(required=False, max_length=100, widget=forms.HiddenInput))
+            self.fields[f"param_{p.key}_text"] = forms.CharField(required=False, max_length=300, widget=forms.HiddenInput)
 
     def params(self, cats) -> dict:
         """고른 분류(성능·보안)의 칸 중 정한 것만 {키: 값}"""

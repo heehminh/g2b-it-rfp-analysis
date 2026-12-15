@@ -503,7 +503,7 @@ def _replaced_by(row: dict, force: set) -> bool:
     return False
 
 
-PARAM_GROUP_LABELS = {"PER": "성능 조건", "SER": "보안 조건"}
+PARAM_GROUP_LABELS = {"PER": "성능 조건", "SER": "보안 조건", "SIR": "연계 조건", "DAR": "데이터 이관 조건"}
 
 
 def _param_groups(system: str, biz: str, cats, f4, res) -> list[dict]:
@@ -512,8 +512,14 @@ def _param_groups(system: str, biz: str, cats, f4, res) -> list[dict]:
     on_rows = [r for _, _, rows in res["groups"] for r in rows if r.get("on")]
     for row in reqparams.choices(system, biz, cats):
         p = row["param"]
-        row["pick"] = (f4[f"param_{p.key}"].value() or "") if f4.is_bound else ""
         row["text"] = (f4[f"param_{p.key}_text"].value() or "") if f4.is_bound else ""
+        if p.multi:
+            row["picks"] = list(f4[f"param_{p.key}"].value() or []) if f4.is_bound else []
+            # 목록에 없는 값 (데이터가 바뀜) → '그 밖에' 칸으로
+            extra = [x for x in row["picks"] if x not in {v for v, _ in row["rows"]}]
+            if extra:
+                row["text"] = ", ".join([*extra, *([row["text"]] if row["text"] else [])])
+        row["pick"] = "" if p.multi else ((f4[f"param_{p.key}"].value() or "") if f4.is_bound else "")
         if row["pick"] and row["pick"] != reqparams.CUSTOM and row["pick"] not in {v for v, _ in row["rows"]}:
             row["text"], row["pick"] = row["pick"], reqparams.CUSTOM   # 목록에 없는 값 (데이터가 바뀜) → 직접입력으로
         g = groups.setdefault(p.category, {"code": p.category, "label": PARAM_GROUP_LABELS[p.category], "rows": [],

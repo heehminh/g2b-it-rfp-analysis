@@ -69,6 +69,20 @@ class ReqParamsTests(SimpleTestCase):
         self.assertNotIn("2단계 인증", skeleton.detail(t, None, {"mfa": "적용 안 함"}))
         self.assertIn("1초 이내에 응답", skeleton.detail(skeleton.TOPICS["response"], None, {"resp": "1초 이내"}))
 
+    def test_link_and_migration(self):
+        v = reqparams.picked({"param_link_to": ["전자결재", "그룹웨어"], "param_link_to_text": "철도운영정보, 전자결재",
+                              "param_link_how": ["API(REST 등)"], "param_mig_range": "최근 5년 데이터",
+                              "param_mig_trial": reqparams.CUSTOM, "param_mig_trial_text": "4회 이상"})
+        self.assertEqual(v["link_to"], "전자결재, 그룹웨어, 철도운영정보")   # 체크 + 그 밖에, 겹치면 한 번
+        got = skeleton.detail(skeleton.TOPICS["interface"], None, v)
+        self.assertIn("  - 연계 방식: API(REST 등)", got)
+        self.assertIn("연계 대상: 전자결재, 그룹웨어, 철도운영정보", got)
+        self.assertNotIn("발주기관 확정 필요", got)
+        got = skeleton.detail(skeleton.TOPICS["migration"], None, v)
+        self.assertIn("이관 대상: [발주기관 확정 필요: 이관 대상 시스템], 최근 5년 데이터", got)   # 안 정한 쪽은 자리표시
+        self.assertIn("모의 이관을 4회 이상", got)
+        self.assertEqual(reqparams.picked({"param_link_to": [], "param_link_to_text": " , "}), {})
+
     def test_param_warnings(self):
         from .models import DraftItem
         it = DraftItem(category="PER", name="성능", detail="○ 조회 화면 응답 3초 이내")
@@ -172,6 +186,26 @@ class WizardTests(StaffMixin, TestCase):
         d.items.filter(name="응답시간").delete()
         self.client.post(f"/drafts/{d.pk}/gaps/", {"skel": "response"})
         self.assertIn("2초 이내에 응답", d.items.get(name="응답시간").detail)
+
+    def test_link_params_from_pool(self):
+        """연계 대상 후보는 비교 사업의 연계 줄에서 (분류 가리지 않음), 체크한 것이 초안 연계 골격에 들어감"""
+        for p in Project.objects.filter(biz_type="고도화"):
+            Requirement.objects.create(document=Document.objects.filter(notice__project=p).first(), project=p, seq=99,
+                                       req_id="SFR-099", category="기능 요구사항", name="결재 연계",
+                                       detail="○ 그룹웨어 전자결재와 연계하여야 함")
+        base = dict(TYPE, title="우리 ERP 고도화", style_ref="")
+        r = self.post(**base, go="4")
+        self.assertContains(r, "연계 조건 (SIR)")
+        self.assertContains(r, "데이터 이관 조건 (DAR)")
+        self.assertContains(r, 'name="param_link_to" value="전자결재"')
+        self.assertContains(r, "현행 ERP 시스템")   # 대상 시스템 이름으로
+        picks = [row["key"] for _, _, rows in r.context["res"]["groups"] for row in rows if row["on"]]
+        self.post(**base, seen4="1", cats=r.context["cats"], sig=r.context["sig"], pick=picks, go="create",
+                  param_link_to=["전자결재", "그룹웨어"], param_link_to_text="회계 시스템", param_mig_from="현행 ERP 시스템")
+        d = Draft.objects.get()
+        self.assertEqual(d.meta["params"]["link_to"], "전자결재, 그룹웨어, 회계 시스템")
+        self.assertIn("연계 대상: 전자결재, 그룹웨어, 회계 시스템", d.items.get(name="시스템 연계").detail)
+        self.assertIn("이관 대상: 현행 ERP 시스템,", d.items.get(name="데이터 이관").detail)
 
     def info_projects(self):
         """비교 사업 3곳의 제안요청서 본문·공고에 사업기간·계약방법·금액을 넣음"""
