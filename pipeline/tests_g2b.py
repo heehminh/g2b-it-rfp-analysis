@@ -207,11 +207,16 @@ class DocsTests(TestCase):
         b = self.notice("bid", bid("R25BK00000020", "OO 업무포털 구축", bfSpecRgstNo="R25BD00000020",
                                    ntceSpecFileNm1="제안요청서.hwp", ntceSpecDocUrl1="https://example.invalid/c"))
         self.assertEqual(b.project_id, pre.project_id)
-        with mock.patch("pipeline.management.commands.g2b_docs.download") as dl:
-            call_command("g2b_docs", stdout=StringIO())
-        dl.assert_not_called()
+        # 다른 사업 공고 하나 더: --limit 1 이어도 요구사항 있는 사업(b)이 자리를 차지하지 않고 이것을 받음
+        c = self.notice("bid", bid("R25BK00000021", "OO 그룹웨어 유지관리",  # 점수가 b 보다 낮아 예전에는 b 뒤로 밀림
+                                   ntceSpecFileNm1="제안요청서.hwp", ntceSpecDocUrl1="https://example.invalid/d"))
+        with mock.patch("pipeline.management.commands.g2b_docs.download", side_effect=self.fake_download) as dl:
+            call_command("g2b_docs", "--limit", "1", stdout=StringIO())
+        self.assertEqual([c_.args[0] for c_ in dl.call_args_list], ["https://example.invalid/d"])
         b.refresh_from_db()
         self.assertIsNotNone(b.docs_checked)
+        c.refresh_from_db()
+        self.assertIsNotNone(c.docs_checked)
 
     def test_notice_option_ignores_focus_and_checked(self):
         files = dict(ntceSpecFileNm1="입찰공고문.hwp", ntceSpecDocUrl1="https://example.invalid/1",

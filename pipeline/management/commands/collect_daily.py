@@ -2,7 +2,7 @@
 매일 자동 수집 (작업 스케줄러가 실행): 나라장터 공고 → 코레일 제안요청서 → 나라장터 제안요청서 → 업계 동향 용어(IT 뉴스)
 
     python manage.py collect_daily                 # 전체
-    python manage.py collect_daily --docs-limit 50 # 제안요청서를 하루 50건까지
+    python manage.py collect_daily --docs-limit 300 # 제안요청서를 하루 300건까지 (기본 100)
     python manage.py collect_daily --skip korail
     python manage.py schedule_task --install       # 매일 실행 등록 (schedule_task 참고)
 
@@ -95,7 +95,7 @@ class Command(BaseCommand):
     help = "매일 자동 수집 (나라장터 공고 → 코레일 제안요청서 → 나라장터 제안요청서)"
 
     def add_arguments(self, parser):
-        parser.add_argument("--docs-limit", type=int, default=20, help="나라장터 제안요청서 하루 최대 건수 (기본 20)")
+        parser.add_argument("--docs-limit", type=int, default=100, help="나라장터 제안요청서 하루 최대 건수 (기본 100)")
         parser.add_argument("--max-calls", type=int, default=900, help="나라장터 API 하루 호출 상한 (기본 900)")
         parser.add_argument("--korail-days", type=int, default=60, help="코레일 사전공개를 며칠 전부터 볼지 (기본 60)")
         parser.add_argument("--skip", nargs="*", default=[], choices=["g2b", "korail", "docs", "hot", "embed"], help="건너뛸 단계")

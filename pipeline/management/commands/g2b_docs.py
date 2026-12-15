@@ -33,6 +33,7 @@ from pipeline.sources.http import download, download_if, safe_name
 
 DEFAULT_SINCE = "20250101"
 DELAY = 1.0
+CHUNK = 500
 
 
 def ymd(s: str) -> date:
@@ -63,7 +64,8 @@ def priority(n: Notice, files: list[str]) -> int:
 
 
 def candidates(since: date, all_fields: bool, include_no_rfp: bool = False) -> tuple[list[Notice], list[Notice]]:
-    """(받을 공고: 제안요청서 가능성 높은 순·같은 점수면 최신순, 받을 필요 없어 확인만 표시할 공고: 낮은 차수·취소공고)
+    """(받을 공고: 제안요청서 가능성 높은 순·같은 점수면 최신순,
+    받을 필요 없어 확인만 표시할 공고: 낮은 차수·취소공고·요구사항이 이미 있는 사업의 공고)
     입찰공고인데 첨부 파일명에 제안요청서형이 없으면 기본으로 뺍니다 (확인 표시는 남기지 않음: --include-no-rfp 로 받을 수 있음).
     같은 사업의 공고가 여럿이면 점수가 가장 높은 하나만 앞에 둡니다."""
     # 공고가 많으므로(수만 건) 분야 고르기는 DB에서, 원본(raw)은 실제로 받을 때만 읽음
@@ -76,17 +78,21 @@ def candidates(since: date, all_fields: bool, include_no_rfp: bool = False) -> t
     # 공고번호별 가장 큰 차수 (DB 전체 기준: 받을 목록 밖의 변경공고도 반영)
     top = dict(Notice.objects.filter(source=Source.G2B_BID).values("notice_no")
                .annotate(m=Max("notice_ord")).values_list("notice_no", "m"))
+    # 요구사항이 이미 저장된 사업 (같은 제안요청서를 다시 받지 않게 미리 뺌: 받을 수(limit)를 헛되이 쓰지 않도록)
+    done = set(Requirement.objects.filter(project__isnull=False).values_list("project_id", flat=True).distinct())
     todo, skip = [], []
     for n in rows:
-        if n.source == Source.G2B_BID and ((n.notice_ord or "") < top.get(n.notice_no, "") or n.pk in cancelled):
+        if (n.project_id in done or n.source == Source.G2B_BID
+                and ((n.notice_ord or "") < top.get(n.notice_no, "") or n.pk in cancelled)):
             skip.append(n)
         else:
             todo.append(n)
     # 입찰공고 첨부 파일명은 원본(raw)에 있음 → 받을 후보 중 입찰공고 것만 읽음
     bid_pks = [n.pk for n in todo if n.source == Source.G2B_BID]
     names = {}
-    for pk, raw in Notice.objects.filter(pk__in=bid_pks).values_list("pk", "raw"):
-        names[pk] = [raw.get(f"ntceSpecFileNm{i}") or "" for i in range(1, 11)]
+    for i in range(0, len(bid_pks), CHUNK):  # SQLite 변수 개수 한도 때문에 나눠 읽음
+        for pk, raw in Notice.objects.filter(pk__in=bid_pks[i:i + CHUNK]).values_list("pk", "raw"):
+            names[pk] = [raw.get(f"ntceSpecFileNm{j}") or "" for j in range(1, 11)]
     scored = [(priority(n, names.get(n.pk, [])), n) for n in todo]
     if not include_no_rfp:
         scored = [(sc, n) for sc, n in scored if sc > -50]
@@ -146,12 +152,14 @@ class Command(BaseCommand):
                 self.stderr.write("DB에 없는 공고번호: " + ", ".join(sorted(missing)))
         else:
             todo, skip = candidates(ymd(o["since"]), o["all_fields"], o["include_no_rfp"])
-        self.stdout.write(f"받을 공고 {len(todo)}건 (이번에 최대 {o['limit']}건), 낮은 차수·취소공고 {len(skip)}건은 건너뜀")
+        self.stdout.write(f"받을 공고 {len(todo)}건 (이번에 최대 {o['limit']}건), 낮은 차수·취소공고·요구사항 있는 사업 {len(skip)}건은 건너뜀")
         if o["list_only"]:
             for n in todo[:o["limit"] or None]:
                 self.stdout.write(f"  {n.posted} {n.get_source_display()} {n.notice_no} {n.title}")
             return
-        Notice.objects.filter(pk__in=[n.pk for n in skip]).update(docs_checked=timezone.now())
+        skip_pks = [n.pk for n in skip]
+        for i in range(0, len(skip_pks), CHUNK):
+            Notice.objects.filter(pk__in=skip_pks[i:i + CHUNK]).update(docs_checked=timezone.now())
         todo = todo[:o["limit"]] if o["limit"] else todo
 
         run = Run.objects.create(kind="g2b_docs", source="g2b")
