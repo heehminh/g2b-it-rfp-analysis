@@ -1,5 +1,6 @@
 """초안 만들기 마법사: 비교 범위(분야+사업유형 → 분야 → 전체), 후보·체크, 단계 이동, 초안 만들기, Word 내려받기"""
 import io
+import re
 
 from docx.oxml.ns import qn
 
@@ -206,7 +207,11 @@ class WizardTests(StaffMixin, TestCase):
         self.assertContains(r, "보안 조건 (SER)")
         self.assertContains(r, 'name="param_resp" value="3초 이내"')   # 흔한 기준 (데이터가 없어도)
         self.assertContains(r, 'name="param_resp" value="" checked')   # 처음엔 정하지 않음
-        self.assertContains(r, '<span class="tag">응답 시간</span>')   # 대신 뺄 후보
+        # 대신 뺄 후보는 주제마다: 응답시간 칸 안내에만 나오고 동시 사용자 칸 안내에는 없음
+        topics = dict(re.findall(r'<li data-topic="([^"]+)">(.*?)</li>', r.content.decode(), re.S))
+        self.assertIn('<span class="tag">응답 시간</span>', topics["응답시간"])
+        self.assertNotIn("응답 시간", topics["동시 사용자 및 처리량"])
+        self.assertIn("중 하나라도", topics["접근통제 및 인증"])   # 칸이 여럿인 주제
         picks = [row["key"] for _, _, rows in r.context["res"]["groups"] for row in rows if row["on"]]
         r = self.post(**base, seen4="1", cats=r.context["cats"], sig=r.context["sig"], pick=picks, go="create",
                       param_resp="2초 이내", param_keep=reqparams.CUSTOM, param_keep_text="3년", param_fail="")

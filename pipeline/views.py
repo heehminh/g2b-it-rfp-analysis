@@ -508,7 +508,9 @@ PARAM_GROUP_LABELS = {"PER": "성능 조건", "SER": "보안 조건", "SIR": "�
 
 
 def _param_groups(system: str, biz: str, cats, f4, res) -> list[dict]:
-    """4단계 성능·보안 고르기 칸: [{"code", "label", "rows": [{"param", "rows", "pick", "text"}], "replaces": [후보 이름]}]"""
+    """4단계 고르기 칸: [{"code", "label", "rows": [{"param", "rows", "pick", "text"}], "by_topic": [...]}].
+    by_topic: 골격 주제마다 {"name", "labels": [그 주제의 칸 이름], "replaces": [그 주제 칸을 정하면 대신 넣지 않을 체크된 후보]}
+    — 분류 묶음 전체가 아니라 주제마다 (교육 칸만 정하면 하자보수 후보는 그대로 들어가므로)"""
     groups = {}
     on_rows = [r for _, _, rows in res["groups"] for r in rows if r.get("on")]
     for row in reqparams.choices(system, biz, cats):
@@ -524,12 +526,13 @@ def _param_groups(system: str, biz: str, cats, f4, res) -> list[dict]:
         if row["pick"] and row["pick"] != reqparams.CUSTOM and row["pick"] not in {v for v, _ in row["rows"]}:
             row["text"], row["pick"] = row["pick"], reqparams.CUSTOM   # 목록에 없는 값 (데이터가 바뀜) → 직접입력으로
         g = groups.setdefault(p.category, {"code": p.category, "label": PARAM_GROUP_LABELS[p.category], "rows": [],
-                                           "topics": set()})
+                                           "topics": {}})
         g["rows"].append(row)
-        g["topics"].add(p.topic)
+        g["topics"].setdefault(p.topic, []).append(p.label)
     for g in groups.values():
-        g["replaces"] = [r["name"] for r in on_rows if _replaced_by(r, g["topics"])]
-        g["topic_names"] = [skeleton.TOPICS[k].name for k in sorted(g["topics"])]
+        g["by_topic"] = [{"name": skeleton.TOPICS[k].name, "labels": labels,
+                          "replaces": [r["name"] for r in on_rows if _replaced_by(r, {k})]}
+                         for k, labels in g["topics"].items()]
     return list(groups.values())
 
 

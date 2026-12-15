@@ -1,8 +1,10 @@
-{# 마법사 4단계: 성능·보안·연계·데이터 이관 고르기 칸 (reqparams). g = {"code", "label", "rows", "replaces", "topic_names"} #}
+{# 마법사 4단계: 고르기 칸 (reqparams). g = {"code", "label", "rows", "by_topic"} #}
 <fieldset class="wiz-group"><legend>{{ g.label }} ({{ g.code }}) <span class="muted">몇 개만 고르면 요구사항 문장에 넣습니다</span></legend>
-  <p class="muted">하나라도 정하면 <b>{{ g.topic_names|join:"·" }}</b> 요구사항을 기본 문구에 고른 값을 넣어 만듭니다.
-    정하지 않은 칸은 '[발주기관 확정 필요: …]'로 남습니다.
-    {% if g.replaces %}<br>그 주제의 위 목록 후보는 대신 넣지 않습니다: {% for n in g.replaces %}<span class="tag">{{ n }}</span> {% endfor %}{% endif %}</p>
+  <ul class="muted wiz-topics">{% for t in g.by_topic %}
+    <li data-topic="{{ t.name }}"><b>{{ t.labels|join:", " }}</b>{% if t.labels|length > 1 %} 중 하나라도{% endif %} 정하면 「{{ t.name }}」 요구사항을 기본 문구에 고른 값을 넣어 만듭니다.
+      {% if t.replaces %}이때 위 목록에서 체크한 같은 주제 후보는 넣지 않습니다: {% for n in t.replaces %}<span class="tag">{{ n }}</span> {% endfor %}{% endif %}</li>{% endfor %}
+  </ul>
+  <p class="muted">정하지 않은 칸은 '[발주기관 확정 필요: …]' 또는 기본 문구로 남습니다.</p>
   {% for row in g.rows %}{% with p=row.param %}
   {% if p.multi %}
   <fieldset class="field wiz-choice" id="param-{{ p.key }}">

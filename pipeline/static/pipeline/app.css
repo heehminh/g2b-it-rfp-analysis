@@ -449,6 +449,8 @@ td a { text-decoration:none; } td a:hover { text-decoration:underline; }
 .wiz legend { font-weight:bold; padding:0 6px; }
 .wiz-opt { display:inline-flex; align-items:center; gap:6px; margin:4px 18px 4px 0; cursor:pointer; }
 .wiz-crit .wiz-opt { display:flex; margin:6px 0; }
+.wiz-topics { margin:0 0 var(--s2); padding-left:1.2em; }
+.wiz-topics li { margin:2px 0; }
 .wiz fieldset.wiz-choice { border:0; padding:0; margin:0 0 var(--s3); }
 .wiz-choice legend { padding:0; margin-bottom:4px; }
 .wiz-choice .wiz-opt { display:flex; margin:4px 0; }
