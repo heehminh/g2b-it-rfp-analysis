@@ -605,6 +605,4 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 @media print { .rp section.rp-part, .rp section.rp-detail { break-inside:auto; } .rp-part-h, .rp-sub { break-after:avoid; } }   /* 큰 부(部)는 쪽을 넘겨도 됨: 그래프 하나하나만 안 쪼갬 */
 @media print { .rp-detail { display:none; } }   /* 2부 상세(접힌 목록)는 화면에서만 */
 .rp-otable.rp-folded .rp-extra { display:none; }
-.rp-otable:not(.rp-folded) .rp-dots { display:none; }
 .rp-more-row td { text-align:center; padding:var(--s1) 0 var(--s2); border-bottom:0; }
-.rp-dots { display:block; color:var(--muted); line-height:1; font-size:1.2rem; letter-spacing:.2em; }

@@ -81,7 +81,7 @@
     <table class="list rp-otable" id="rp-otable"><tr><th scope="col">보고서</th><th scope="col">기관</th><th scope="col">발행일</th><th scope="col">용어</th></tr>
     {% for a in news.org_reports %}<tr{% if forloop.counter > 6 %} class="rp-extra"{% endif %}><td><a href="{{ a.link }}" target="_blank" rel="noopener noreferrer"{% if a.desc %} title="{{ a.desc|truncatechars:200 }}"{% endif %}>{{ a.title|truncatechars:70 }}</a></td>
       <td>{{ a.publisher }}</td><td class="num">{{ a.day|slice:"5:" }}</td><td>{% for t in a.terms %}<span class="rp-term">{{ t }}</span>{% endfor %}</td></tr>{% endfor %}
-    {% if news.org_reports|length > 6 %}<tr class="rp-more-row noprint"><td colspan="4"><span class="rp-dots" aria-hidden="true">⋯</span>
+    {% if news.org_reports|length > 6 %}<tr class="rp-more-row noprint"><td colspan="4">
       <button type="button" class="light small rp-more" aria-controls="rp-otable" aria-expanded="true" data-n="{{ news.org_reports|length|add:'-6' }}">접기</button></td></tr>{% endif %}
     </table></div>
   </section>
