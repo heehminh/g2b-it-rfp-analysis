@@ -158,3 +158,51 @@ class WebBackfillTests(TestCase):
         self.assertTrue(r["stopped"])
         self.assertEqual(OrgReport.objects.count(), 0)                    # 상세를 못 받은 것은 저장하지 않음 → 다음에 다시
         self.assertIn("잇따라 실패", logs[-1])
+
+
+class LockRetryTests(TestCase):
+    def test_save_waits_when_database_is_locked(self):
+        from django.db import OperationalError
+        calls = []
+
+        def flaky(items):
+            calls.append(1)
+            if len(calls) == 1:
+                raise OperationalError("database is locked")
+            return 1
+        with mock.patch.object(orgreports, "save_items", side_effect=flaky):
+            self.assertEqual(orgreports._save_retry([{}], wait=0), 1)
+        self.assertEqual(len(calls), 2)
+        with mock.patch.object(orgreports, "save_items", side_effect=OperationalError("no such table")):
+            with self.assertRaises(OperationalError):
+                orgreports._save_retry([{}], wait=0)
+
+
+class ChartsTests(StaffMixin, TestCase):
+    def test_charts_from_old_report_json_without_new_fields(self):
+        """기관 보고서·기관별 수가 없는 예전 리포트도 그래프 값이 나오고 화면이 열린다"""
+        from . import report
+        from .models import Report
+        old = {"articles": 10, "terms": [
+            {"k": "RAG", "cur": 6, "prev": 2, "trend": "up", "per_k": 6.0, "prev_per_k": 2.0, "pk": None, "articles": []},
+            {"k": "MCP", "cur": 3, "prev": 0, "trend": "new", "per_k": 3.0, "prev_per_k": 0.0, "pk": None, "articles": []},
+            {"k": "ERP", "cur": 2, "prev": 2, "trend": "hold", "pk": None, "articles": []}], "cloud": ["RAG", "MCP", "ERP"]}
+        c = newstrend.charts(old)
+        self.assertEqual([r["k"] for r in c["top"]], ["RAG", "MCP", "ERP"])
+        self.assertEqual(c["top"][0]["w"], 100)
+        self.assertEqual([r["k"] for r in c["change"]], ["RAG", "MCP"])        # 비교 보류 용어는 비교 그래프에서 뺌
+        self.assertEqual((c["reports"], c["pubs"], c["kpi"]["reports"]), ([], [], None))
+        self.assertEqual({m["key"]: m["n"] for m in c["mix"]}, {"up": 1, "new": 1, "hold": 1})
+        data = report.build("2026-12")
+        data["news"] = old
+        Report.objects.create(month="2026-12", data=data)
+        r = self.client.get("/report/", {"month": "2026-12"})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "지난달과 비교")
+        self.assertNotContains(r, "보고서 낸 기관")
+
+    def test_publishers_fold_into_other(self):
+        news = {"terms": [], "org_publishers": [[f"기관{i}", 10 - i] for i in range(10)]}
+        pubs = newstrend.charts(news)["pubs"]
+        self.assertEqual(len(pubs), newstrend.PUB_BARS + 1)
+        self.assertEqual((pubs[-1]["k"], pubs[-1]["n"]), ("그 밖", 2 + 1))

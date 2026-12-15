@@ -12,7 +12,7 @@
 """
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 
 from . import glossary, hotterms, orgreports, termdefs
@@ -168,7 +168,53 @@ def cloud(month_d: date, rfp_counts: dict | None = None) -> dict:
             "terms": rows, "cloud": [r["k"] for r in _center_out(rows)],
             "org_reports": [dict(orgreports.brief(u["r"], desc=220), terms=u["terms"][:5]) for u in org],
             "org_reports_total": len(reps), "org_reports_matched": len(used),
+            "org_publishers": Counter(r["publisher"] or "기타" for r in reps).most_common(),
             "sources": sorted({a["press"] or a["source"] for a in cur if a["source"] != "Google 뉴스"})[:40]}
+
+
+TREND_LABEL = {"new": "신규", "up": "증가", "same": "유지", "down": "감소", "hold": "비교 보류"}
+TOP_BARS = 15        # '기사 많은 용어' 막대 수
+CHANGE_BARS = 10     # '지난달과 비교' 막대 수
+PUB_BARS = 8         # '보고서 낸 기관' 막대 수 (나머지는 '그 밖')
+REPORT_BARS = 10     # '용어별 기관 보고서' 막대 수
+
+
+def _w(n, top) -> int:
+    return round(n / top * 100) if top else 0
+
+
+def charts(news: dict) -> dict:
+    """리포트 1부 그래프용 값 (저장된 news 로 화면에서 계산 → 예전 리포트도 다시 만들지 않고 그래프가 나옴)"""
+    rows = news.get("terms", [])
+    mix = Counter(r.get("trend", "same") for r in rows)
+    n = len(rows) or 1
+    mix_rows = [{"key": k, "label": TREND_LABEL[k], "n": mix[k], "w": round(mix[k] / n * 100, 1)}
+                for k in ("new", "up", "same", "down", "hold") if mix[k]]
+    top = sorted(rows, key=lambda r: -r["cur"])[:TOP_BARS]
+    hi = max([r["cur"] for r in top] + [1])
+    top = [dict(r, w=_w(r["cur"], hi), tl=TREND_LABEL.get(r.get("trend"), "")) for r in top]
+    # 지난달과 비교: 두 달 모두 같은 방식으로 모은 기사 1,000건당 (비교 보류 용어는 뺌)
+    ch = [r for r in rows if r.get("trend") in ("new", "up", "down")]
+    ch.sort(key=lambda r: -abs(r.get("per_k", 0) - r.get("prev_per_k", 0)))
+    ch = ch[:CHANGE_BARS]
+    hi = max([max(r.get("per_k", 0), r.get("prev_per_k", 0)) for r in ch] + [0.1])
+    change = [{"k": r["k"], "pk": r.get("pk"), "trend": r["trend"], "tl": TREND_LABEL[r["trend"]],
+               "cur": r.get("per_k", 0), "prev": r.get("prev_per_k", 0),
+               "w_cur": _w(r.get("per_k", 0), hi), "w_prev": _w(r.get("prev_per_k", 0), hi)} for r in ch]
+    reps = sorted((r for r in rows if r.get("reports")), key=lambda r: (-r["reports"], r["k"]))[:REPORT_BARS]
+    hi = max([r["reports"] for r in reps] + [1])
+    reps = [dict(r, w=_w(r["reports"], hi)) for r in reps]
+    pubs = [list(x) for x in news.get("org_publishers", [])]
+    if len(pubs) > PUB_BARS:
+        pubs = pubs[:PUB_BARS] + [["그 밖", sum(x[1] for x in pubs[PUB_BARS:])]]
+    hi = max([x[1] for x in pubs] + [1])
+    return {
+        "kpi": {"articles": news.get("articles", 0), "terms": len(rows), "new": mix["new"], "up": mix["up"],
+                "down": mix["down"], "reports": news.get("org_reports_total"), "matched": news.get("org_reports_matched")},
+        "mix": mix_rows, "held": bool(rows) and mix["hold"] == len(rows),
+        "top": top, "change": change, "reports": reps,
+        "pubs": [{"k": k, "n": v, "w": _w(v, hi)} for k, v in pubs],
+    }
 
 
 def cloud_rows(news: dict) -> list[dict]:

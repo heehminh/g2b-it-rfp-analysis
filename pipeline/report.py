@@ -374,6 +374,7 @@ def donut_css(fields: list) -> str:
 
 
 MOST = 10
+WATCH_BARS = 10   # 한 장 요약 '주시 기술 용어' 막대 수
 
 
 def most_used(k: dict) -> list:
@@ -395,13 +396,20 @@ def overview(k: dict, fields: list | None = None) -> dict:
     top = max([max(r["share_prev"], r["share_cur"]) for r in rising + falling] + [1])   # 막대 길이 기준(가장 큰 비중 = 100%)
     bar = lambda r: {"k": r["k"], "prev": r["prev"], "cur": r["cur"], "share_prev": r["share_prev"], "share_cur": r["share_cur"],
                      "w_prev": round(r["share_prev"] / top * 100), "w_cur": round(r["share_cur"] / top * 100), "diff": gap(r)}
+    watch = [r for r in k.get("watch", []) if r["cur"] or r["prev"]][:WATCH_BARS]
+    w_top = max([max(r["cur"], r["prev"]) for r in watch] + [1])
+    watch = [dict(r, w_cur=round(r["cur"] / w_top * 100), w_prev=round(r["prev"] / w_top * 100)) for r in watch]
+    new, gone = k.get("new", [])[:8], k.get("gone", [])[:8]
+    n_top = max([r["cur"] for r in new] + [r["prev"] for r in gone] + [1])   # 두 막대 묶음을 같은 눈금으로
+    new = [dict(r, w=round(r["cur"] / n_top * 100)) for r in new]
+    gone = [dict(r, w=round(r["prev"] / n_top * 100)) for r in gone]
     return {
         "projects": k.get("projects", 0), "projects_pct": _pct(k.get("projects", 0), k.get("prev_projects", 0)),
         "req_count": k.get("req_count", 0), "req_pct": _pct(k.get("req_count", 0), k.get("prev_req_count", 0)),
         "months": k.get("months"), "rising": [bar(r) for r in rising], "falling": [bar(r) for r in falling],
-        "watch": [r for r in k.get("watch", []) if r["cur"] or r["prev"]][:7],
+        "watch": watch,
         "most": most_used(k),
-        "new": k.get("new", [])[:8], "gone": k.get("gone", [])[:8],
+        "new": new, "gone": gone,
         "lines": (k.get("summary") or [])[:2],
         "fields": [dict(f, color=DONUT_COLORS.get(f["field"], "#aeb4c0")) for f in (fields or [])],
         "donut": donut_css(fields or []), "fields_total": sum(f["cur"] for f in (fields or [])),

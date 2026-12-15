@@ -36,7 +36,7 @@ def report_view(request):
         d = obj.data
         news = d.get("news") or {}
         ctx.update(
-            news=news, cloud=newstrend.cloud_rows(news),
+            news=news, cloud=newstrend.cloud_rows(news), p1=newstrend.charts(news),
             d=d, one=report.overview(d["keywords"], d.get("fields")) if d["keywords"].get("enough") else None, kw_groups=_groups(d["keywords"], ("watch", "new", "up", "down", "gone")), all_groups=_groups(d["keywords_all"], ("new", "up", "down")), common_groups=_groups(d["keywords"], ("steady",)),
         )
     return render(request, "pipeline/report.html", ctx)

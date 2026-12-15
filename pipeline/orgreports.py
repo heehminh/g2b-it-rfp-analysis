@@ -42,6 +42,25 @@ def collect(log=None) -> dict:
     return {"got": len(items), "new": save_items(items)}
 
 
+LOCK_WAIT = 30      # 다른 작업이 DB 를 쓰고 있어 'database is locked' 이면 기다렸다 다시 (초)
+LOCK_TRIES = 5
+
+
+def _save_retry(items, log=None, wait: float = LOCK_WAIT, tries: int = LOCK_TRIES) -> int:
+    """save_items 를 'database is locked' 때 wait 초씩 기다리며 tries 번까지 다시 (제안요청서 받기 등과 같이 돌 때)"""
+    from django.db import OperationalError
+    for i in range(tries):
+        try:
+            return save_items(items)
+        except OperationalError as e:
+            if "locked" not in str(e) or i == tries - 1:
+                raise
+            if log:
+                log("DB", f"{e} → {wait:.0f}초 기다렸다 다시")
+            time.sleep(wait)
+    return 0
+
+
 class Stopped(Exception):
     """ITFIND 요청이 잇따라 실패해 멈춤"""
 
@@ -94,7 +113,7 @@ def backfill(since: date, until: date | None = None, lists=None, log=None, progr
                     if d is None:   # 상세를 못 받으면 저장하지 않음 → 다음 실행 때 다시
                         continue
                     todo.append({**r, "desc": d["desc"], "link": d["link"] or itfind.BASE + r["detail"].lstrip("/")})
-                n = save_items(todo)
+                n = _save_retry(todo, log)
                 res["new"] += n
                 if progress:
                     progress(path, page, last, n)
