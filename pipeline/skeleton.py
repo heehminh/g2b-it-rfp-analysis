@@ -142,6 +142,45 @@ SKELETON = {
 TOPICS = {t.key: t for ts in SKELETON.values() for t in ts}
 
 
+# 예전 기본 문구 (2026-12-14 fe93719 ~ 2026-12-15 b829c13 문구 검토 전). 그때 만든 초안의 골격 요구사항을 '고치지 않은 기본 문구'로
+# 알아보는 데만 씀 (초안 정보 수정에서 고른 값을 바꾸면 이 문구 그대로인 것도 새 문구로 다시 씀). 문구를 또 고치면 여기에 더함
+LEGACY_LINES = {
+    "access": (
+        (0, "사용자 역할에 따라 메뉴·데이터 접근 권한을 부여하고 권한 변경 이력을 관리하여야 함"),
+        (0, "관리자 등 중요 권한은 2단계 인증을 적용하여야 함"),
+        (0, "비밀번호 작성 규칙, 로그인 실패 횟수 제한, 일정 시간 미사용 시 자동 로그아웃 기능을 제공하여야 함"),
+        (0, "접속 기록(사용자, 일시, 접속지, 수행 업무)을 남기고 [발주기관 확정 필요: 보관 기간] 이상 보관하여야 함"),
+    ),
+    "privacy": (
+        (0, "「개인정보 보호법」 및 같은 법 시행령, 개인정보의 안전성 확보조치 기준을 준수하여야 함"),
+        (0, "고유식별정보·계좌번호·비밀번호 등은 저장 및 전송 시 암호화하여야 함"),
+        (0, "화면·출력물의 개인정보는 업무에 필요한 범위 외에는 마스킹하여 표시하여야 함"),
+        (0, "개인정보 조회·변경·출력 이력을 남기고 점검할 수 있는 기능을 제공하여야 함"),
+    ),
+    "concurrent": (
+        (0, "동시 접속 사용자 [발주기관 확정 필요: 동시 접속 사용자 수]명에서 응답시간 기준을 충족하여야 함"),
+        (0, "월말·연말 결산 등 업무가 몰리는 시기를 가정한 부하 시험을 실시하고 결과를 보고하여야 함"),
+    ),
+    "test": (
+        (0, "단위·통합·인수 테스트 계획을 수립하고 요구사항별 테스트 시나리오를 작성하여야 함"),
+        (0, "테스트 결과 발견된 결함은 해소될 때까지 수정·재테스트하고 이력을 관리하여야 함"),
+    ),
+    "project": (
+        (0, "사업수행계획서에 수행 조직, 일정, 보고 체계, 위험 관리 방안을 포함하여 착수 시 제출하여야 함"),
+        (0, "주간·월간 보고와 단계별 보고를 하여야 함"),
+    ),
+    "backup": (
+        (0, "데이터 백업 주기·보관 기간을 정하여 백업하고 복구 시험을 [발주기관 확정 필요: 복구 시험 주기] 실시하여야 함"),
+    ),
+    "asis": (
+        (0, "현행 업무·정보시스템·데이터 현황을 분석하여 문제점과 개선 과제를 도출하여야 함"),
+    ),
+    "tobe": (
+        (0, "업무·정보시스템·데이터 목표 모델을 수립하여야 함"),
+    ),
+}
+
+
 def topics(biz_type: str) -> tuple:
     return SKELETON.get(biz_type, ())
 
@@ -152,6 +191,18 @@ def detail(topic: Topic, profile=None, values=None) -> str:
     bullet, sub = (profile.bullet, profile.sub_bullet) if profile else ("○", "-")
     lines = reqparams.apply(topic.key, topic.lines, values)
     return "\n".join(f"  {sub} {t}" if lv else f"{bullet} {t}" for lv, t in lines)
+
+
+def known_details(topic: Topic, profile=None, values=None) -> set[str]:
+    """이 값으로 만들었을 기본 문구들: 지금 문구 + 예전 문구 (LEGACY_LINES). 사람이 고치지 않은 골격 요구사항인지 볼 때"""
+    from . import reqparams
+    bullet, sub = (profile.bullet, profile.sub_bullet) if profile else ("○", "-")
+    out = set()
+    for lines in (topic.lines, LEGACY_LINES.get(topic.key)):
+        if lines:
+            got = reqparams.apply(topic.key, lines, values)
+            out.add("\n".join(f"  {sub} {t}" if lv else f"{bullet} {t}" for lv, t in got).strip())
+    return out
 
 
 def _text(it) -> str:

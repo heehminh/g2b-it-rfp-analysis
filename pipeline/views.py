@@ -449,9 +449,10 @@ def _refresh_skeleton_items(request, draft, old: dict, new: dict):
             if any(reqparams.BY_KEY[k].topic == key for k in new):
                 missing.append(topic.name)
             continue
-        before, after = skeleton.detail(topic, profile, old), skeleton.detail(topic, profile, new)
+        # 지금 문구뿐 아니라 예전 문구(2026-12-15 문구 검토 전에 만든 초안)도 고치지 않은 기본 문구로 봄 → 새 문구로 다시 씀
+        before, after = skeleton.known_details(topic, profile, old), skeleton.detail(topic, profile, new)
         for it in items:
-            if it.detail.strip() != before.strip():
+            if it.detail.strip() not in before:
                 # 골격 문구를 사람이 고친 것만 알림 (같은 이름이라도 비슷한 사업에서 가져온 글은 골격이 아님 — 초안 점검이 다른 값을 알림)
                 if it.assist in (Assist.SKELETON, Assist.MANUAL):
                     kept.append(it.name)

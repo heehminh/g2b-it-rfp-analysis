@@ -275,6 +275,24 @@ class WizardTests(StaffMixin, TestCase):
         self.assertNotIn("params", d.meta)
         self.assertIn("3초 이내에 응답", d.items.get(name="응답시간").detail)
 
+    def test_edit_params_rewrites_legacy_skeleton(self):
+        """문구 검토(2026-12-15) 전에 만든 골격 요구사항도 고치지 않은 기본 문구로 알아보고 새 값·새 문구로 다시 씀"""
+        from .models import Assist, DraftItem
+        d = Draft.objects.create(title="옛 초안", owner=self.user, system="ERP", biz_type="고도화")
+        prof = style.get(d.style_ref)
+        old_text = "\n".join(f"{prof.bullet} {t}" for _, t in skeleton.LEGACY_LINES["access"])
+        it = DraftItem.objects.create(draft=d, category="SER", seq=1, name="접근통제 및 인증", detail=old_text,
+                                      assist=Assist.SKELETON)
+        edited = DraftItem.objects.create(draft=d, category="PER", seq=1, name="동시 사용자 및 처리량", assist=Assist.SKELETON,
+                                          detail=old_text.replace("관리하여야", "관리해야"))   # 사람이 고친 글
+        self.client.post(f"/drafts/{d.pk}/edit/", self.edit_data(d, param_keep="1년", param_conc=reqparams.CUSTOM,
+                                                                param_conc_text="500명"))
+        it.refresh_from_db()
+        self.assertIn("1년 이상 보관", it.detail)
+        self.assertIn("처리한 정보주체 정보", it.detail)   # 새 문구로
+        edited.refresh_from_db()
+        self.assertIn("관리해야", edited.detail)   # 고친 글은 그대로
+
     def test_link_params_from_pool(self):
         """연계 대상 후보는 비교 사업의 연계 줄에서 (분류 가리지 않음), 체크한 것이 초안 연계 골격에 들어감"""
         for p in Project.objects.filter(biz_type="고도화"):
