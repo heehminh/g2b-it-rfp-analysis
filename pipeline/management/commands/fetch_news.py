@@ -7,6 +7,7 @@
     python manage.py fetch_news --stats               # 저장된 기사 수 (월별·수집처별), 유관기관 보고서 수
 
 RSS 를 받을 때 ITFIND 유관기관 보고서(OrgReport, 리포트 1부 용어의 근거 자료)도 함께 받는다 (sources.itfind).
+    python manage.py fetch_news --org-since 2025-01-01   # 지난 유관기관 보고서 채우기 (ITFIND 웹 목록 + 상세 요약, 몇 시간)
 
 피드는 최근 기사만 주므로(어떤 곳은 그날 것만) 하루 여러 번 받는 것이 좋다:
 매일 자동 수집(collect_daily)에 들어 있고, 따로 'schedule_task --install-news' 로 몇 시간마다 돌릴 수 있다.
@@ -38,11 +39,14 @@ class Command(BaseCommand):
         parser.add_argument("--pause", type=float, default=articles.GOOGLE_PAUSE, help="검색 사이 쉬는 초 (기본 %(default)s)")
         parser.add_argument("--restart", action="store_true", help="지난 기사 채우기를 처음부터 (다 받은 기간 기록 무시)")
         parser.add_argument("--stats", action="store_true", help="저장된 기사 수만 보기")
+        parser.add_argument("--org-since", help="지난 유관기관 보고서 채우기 시작일 YYYY-MM-DD (ITFIND 웹 목록, 끝일은 --until)")
 
     def handle(self, *a, **o):
         if o["stats"]:
             return self.stats()
         log = lambda name, e: self.stderr.write(f"[{name}] 받지 못함: {e}")
+        if o["org_since"]:
+            return self.org_backfill(o["org_since"], o["until"], log)
         if o["since"]:
             try:
                 since = date.fromisoformat(o["since"])
@@ -64,6 +68,23 @@ class Command(BaseCommand):
             f"받은 기사: 피드 {r['feeds']:,}건 · Google 뉴스 {r['google']:,}건 → 새로 저장 {r['new']:,}건 "
             f"(전체 {NewsArticle.objects.count():,}건) · 유관기관 보고서 새로 {r['reports']:,}건 (전체 {OrgReport.objects.count():,}건)"
             + (" — Google 이 막아서 일부만 받음" if r["blocked"] else "")))
+
+    def org_backfill(self, since, until, log):
+        from ... import orgreports
+        try:
+            since = date.fromisoformat(since)
+            until = date.fromisoformat(until) if until else None
+        except ValueError:
+            raise CommandError("날짜는 YYYY-MM-DD 로 적어 주세요.")
+        self.stdout.write(f"지난 유관기관 보고서 채우기: {since} ~ {until or date.today()} (이미 있는 것은 건너뜀)")
+        r = orgreports.backfill(since, until, log=log, progress=lambda p, i, n, k: (
+            self.stdout.write(f"  {p} {i}/{n} 쪽  새로 {k}건"), self.stdout.flush()))
+        msg = (f"목록에서 본 보고서 {r['listed']:,}건 → 새로 저장 {r['new']:,}건 (요청 {r['requests']:,}번) · "
+               f"전체 {OrgReport.objects.count():,}건")
+        if r["stopped"]:
+            self.stdout.write(self.style.WARNING(msg + " — 요청이 잇따라 실패해 멈췄습니다. 같은 명령을 다시 실행하면 이어서 받습니다."))
+        else:
+            self.stdout.write(self.style.SUCCESS(msg))
 
     def stats(self):
         self.stdout.write(f"전체 {NewsArticle.objects.count():,}건")

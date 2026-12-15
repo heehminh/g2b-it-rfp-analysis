@@ -106,3 +106,55 @@ class CloudLinkTests(StaffMixin, TestCase):
         self.assertIn("용어 관련 유관기관 보고서", page)
         self.assertIn("기관 보고서 1건", page)
         self.assertIn(KPMG[5], page)
+
+
+LIST_HTML = """<table class="BoardList"><tbody>
+<tr><th scope="row" data-cell-header="번호"> 2 </th><td data-cell-header="분야">AI</td>
+<td data-cell-header="제목"><a href="/trend/relatedOrganDetail.do?id=02-001-250203-000001">AI 컴퓨팅 &amp; 인프라 [디지털 아웃룩]</a></td>
+<td data-cell-header="출처">정보통신기획평가원</td><td data-cell-header="발행일">2025-01-31</td></tr>
+<tr><th scope="row" data-cell-header="번호"> 1 </th><td data-cell-header="분야">SW</td>
+<td data-cell-header="제목"><a href="/trend/relatedOrganDetail.do?id=02-001-250120-000005">RAG 도입 동향</a></td>
+<td data-cell-header="출처">NIPA</td><td data-cell-header="발행일">2025-01-20</td></tr>
+</tbody></table><a class='BtnLast' href='javascript:void(0);' onclick='goToPage(3);'>다음</a>"""
+DETAIL_HTML = """<article id="Cont"><h5>RAG 도입 동향</h5><dl class="filedown"><dt>원문정보 :</dt>
+<dd><a href="https://www.itfind.or.kr/admin/getStreamDocsRegi.htm?identifier=02-001-250120-000005" target="_blank">사본 바로가기</a></dd></dl>
+<div class="view_cont line-to-br">1. 개요
+2. RAG\u200b 사례</div><div class="view_cont"><span class="line-to-br">검색 증강 생성은 …</span></div></article>"""
+
+
+class WebBackfillTests(TestCase):
+    def test_parse_list_and_detail(self):
+        rows, last = itfind.parse_list(LIST_HTML, "periodical")
+        self.assertEqual(last, 3)
+        self.assertEqual([(r["identifier"], r["title"], r["publisher"], r["day"]) for r in rows],
+                         [("02-001-250203-000001", "AI 컴퓨팅 & 인프라 [디지털 아웃룩]", "정보통신기획평가원", date(2025, 1, 31)),
+                          ("02-001-250120-000005", "RAG 도입 동향", "NIPA", date(2025, 1, 20))])
+        self.assertEqual(rows[1]["detail"], "/trend/relatedOrganDetail.do?id=02-001-250120-000005")
+        d = itfind.parse_detail(DETAIL_HTML)
+        self.assertEqual(d["desc"], "1. 개요 2. RAG 사례 검색 증강 생성은 …")
+        self.assertTrue(d["link"].endswith("identifier=02-001-250120-000005"))
+        self.assertEqual(itfind.parse_detail('<dl class="filedown"><dd><a href="x?identifier=">s</a></dd></dl>')["link"], "")
+
+    def test_backfill_skips_known_and_keeps_going_by_page(self):
+        rows, _ = itfind.parse_list(LIST_HTML, "periodical")
+        orgreports.save_items([{**rows[0], "desc": "있음", "link": "l"}])          # 이미 있는 번호: 상세를 받지 않음
+        pages = {1: (rows, 2), 2: ([], 2)}
+        details = []
+        with mock.patch.object(itfind, "list_page", side_effect=lambda p, a, b, i: pages[i]), \
+                mock.patch.object(itfind, "detail", side_effect=lambda p: details.append(p) or {"desc": "요약", "link": ""}):
+            r = orgreports.backfill(date(2025, 1, 1), date(2025, 1, 31), lists=["trend/relatedOrgan.do"], pause=0)
+        self.assertEqual((r["listed"], r["new"], r["requests"], r["stopped"]), (2, 1, 3, False))
+        self.assertEqual(details, ["/trend/relatedOrganDetail.do?id=02-001-250120-000005"])
+        o = OrgReport.objects.get(identifier="02-001-250120-000005")
+        self.assertEqual((o.desc, o.kind, o.link), ("요약", "periodical", "https://www.itfind.or.kr/trend/relatedOrganDetail.do?id=02-001-250120-000005"))
+
+    def test_backfill_stops_after_repeated_failures(self):
+        rows, _ = itfind.parse_list(LIST_HTML, "periodical")
+        logs = []
+        with mock.patch.object(itfind, "list_page", return_value=(rows, 1)), \
+                mock.patch.object(itfind, "detail", side_effect=OSError("503")):
+            r = orgreports.backfill(date(2025, 1, 1), lists=["trend/relatedOrgan.do"], pause=0, max_fails=2,
+                                    log=lambda n, e: logs.append(str(e)))
+        self.assertTrue(r["stopped"])
+        self.assertEqual(OrgReport.objects.count(), 0)                    # 상세를 못 받은 것은 저장하지 않음 → 다음에 다시
+        self.assertIn("잇따라 실패", logs[-1])
