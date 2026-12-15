@@ -308,7 +308,7 @@ class NewsCloudTests(StaffMixin, TestCase):
         self.assertContains(r, "기본 설명")
         Report.objects.create(month="2026-12", data=report.build("2026-12"))
         page = self.client.get("/report/", {"month": "2026-12"}).content.decode()
-        self.assertIn("요즘 IT에선 이런 게 뜬다", page)
+        self.assertIn("IT 산업 동향 키워드", page)
         self.assertIn(f'href="/trends/term/{self.t.pk}/?month=2026-12"', page)
         self.assertIn('role="tooltip"', page)
 

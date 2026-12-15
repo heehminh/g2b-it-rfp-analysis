@@ -1,15 +1,15 @@
-{# 1부 요즘 IT에선 이런 게 뜬다: IT 뉴스 워드클라우드. 값은 Report.data["news"] (newstrend.cloud) #}
+{# 1부 IT 산업 동향 키워드: IT 뉴스 워드클라우드. 값은 Report.data["news"] (newstrend.cloud) #}
 <section class="rp-part" aria-labelledby="rp-p1">
   <div class="rp-part-h"><span class="rp-part-n">1부</span>
-    <h2 id="rp-p1">요즘 IT에선 이런 게 뜬다</h2>
-    <p>{{ report.month|slice:":4" }}년 {{ report.month|slice:"5:"|add:0 }}월 IT 뉴스 기사 {{ news.articles|floatformat:"0g" }}건에 나온 업계 동향 용어 · 글자가 클수록 많이 나온 말</p></div>
+    <h2 id="rp-p1">IT 산업 동향 키워드</h2>
+    <p>{{ report.month|slice:":4" }}년 {{ report.month|slice:"5:"|add:0 }}월 IT 분야 언론 보도 {{ news.articles|floatformat:"0g" }}건 분석 · 글자 크기는 해당 용어가 언급된 기사 수에 비례</p></div>
   {% if cloud %}
   <ul class="wc" aria-label="업계 동향 용어 워드클라우드. 용어에 마우스를 올리거나 Tab 으로 가면 설명이 보이고, 누르면 용어 화면으로 갑니다.">
     {% for r in cloud %}<li class="wc-item">
       {% if r.pk %}<a class="wc-w wc-{{ r.size }} {{ r.trend }}" href="{% url 'pipeline:term_detail' r.pk %}?month={{ report.month }}" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</a>
       {% else %}<span class="wc-w wc-{{ r.size }} {{ r.trend }}" tabindex="0" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</span>{% endif %}
       <div class="wc-tip" id="wc-tip-{{ forloop.counter }}" role="tooltip">
-        <p class="wc-tip-h"><b>{{ r.k }}</b> <span class="wc-badge {{ r.trend }}">{% if r.trend == 'new' %}새로 뜸{% elif r.trend == 'up' %}늘어남{% elif r.trend == 'down' %}줄어듦{% elif r.trend == 'hold' %}비교 보류{% else %}비슷함{% endif %}</span></p>
+        <p class="wc-tip-h"><b>{{ r.k }}</b> <span class="wc-badge {{ r.trend }}">{% if r.trend == 'new' %}신규{% elif r.trend == 'up' %}증가{% elif r.trend == 'down' %}감소{% elif r.trend == 'hold' %}비교 보류{% else %}유지{% endif %}</span></p>
         <p class="wc-tip-n">기사 {{ r.cur|floatformat:"0g" }}건 <span class="muted">(지난달 {{ r.prev|floatformat:"0g" }}건)</span>{% if r.rfp %} · 제안요청서 {{ r.rfp|floatformat:"0g" }}개 사업{% endif %}</p>
         {% if r.definition %}<p class="wc-def">{{ r.definition }}{% if r.def_by == 'ai' %} <span class="muted">(AI 초안)</span>{% endif %}</p>
         {% else %}<p class="wc-def muted">아직 설명이 없습니다. 아래 기사를 보거나 관리 화면에서 설명을 적어 주세요.</p>{% endif %}
@@ -18,7 +18,7 @@
       </div></li>{% endfor %}
   </ul>
   <p class="rp-note wc-legend">글자 크기: 이 달 기사 {{ news.articles|floatformat:"0g" }}건 중 그 말이 제목·요약에 나온 기사 수(한 기사에 여러 번 나와도 1건, 그 말로 검색해 모은 기사는 뺌).
-    색: <span class="wc-key new">새로 뜸</span> 지난달에 없던 말 · <span class="wc-key up">늘어남</span> 비중이 1.5배 넘게 늘어난 말 · <span class="wc-key down">줄어듦</span> · 나머지는 비슷함.
+    색: <span class="wc-key new">신규</span> 전월에 언급되지 않은 용어 · <span class="wc-key up">증가</span> 언급 비중이 전월 대비 1.5배 이상인 용어 · <span class="wc-key down">감소</span> 1.5배 이상 줄어든 용어 · 그 밖은 유지.
     {% if news.cmp_prev_articles is not None %}늘었나·줄었나는 두 달 모두 같은 방식으로 모은 기사(Google 뉴스 기본 검색어, 이 달 {{ news.cmp_articles|floatformat:"0g" }}건 · 지난달 {{ news.cmp_prev_articles|floatformat:"0g" }}건) 안의 비중으로 봅니다.
     {% if news.cmp_prev_articles < news.cmp_min %}<b>지난달 기사가 {{ news.cmp_min }}건보다 적어 비교를 보류했습니다.</b>{% endif %}{% endif %}</p>
   <details class="rp-all wc-list"><summary>용어 설명 목록으로 보기 ({{ cloud|length }}개)</summary>

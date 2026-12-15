@@ -185,8 +185,8 @@ class OverviewTests(TestCase):
         self.client.force_login(u)
         Report.objects.create(month="2026-11", data=report.build("2026-11", months=3))   # 3개월 구간으로 저장
         page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
-        self.assertIn("다른 기관은 RFP에 이런 걸 넣는다", page)
-        self.assertIn("요즘 IT에선 이런 게 뜬다", page)
+        self.assertIn("타 기관 제안요청서 요구사항 동향", page)
+        self.assertIn("IT 산업 동향 키워드", page)
         self.assertIn("2026년 11월", page)
 
 
