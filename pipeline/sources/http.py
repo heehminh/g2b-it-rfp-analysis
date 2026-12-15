@@ -46,8 +46,9 @@ def filename_from_headers(headers, fallback: str) -> str:
 
 
 def safe_name(name: str) -> str:
-    name = re.sub(r'[\\/:*?"<>|\r\n]+', "_", name).strip()
-    return name[:150] or "file"
+    # Windows 에서 못 쓰는 글자 + 탭 같은 제어 문자(공고 제목에 섞여 옴), 끝의 점·공백도 Windows 가 거부
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", name).strip()
+    return name[:150].rstrip(" .") or "file"
 
 
 def download_if(url: str, dest_dir: Path, index: int, accept, given_name: str = "",

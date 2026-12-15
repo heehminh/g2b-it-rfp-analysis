@@ -288,3 +288,11 @@ class DocsTests(TestCase):
         self.assertIn("(다음에 다시 시도)", out.getvalue())
         self.assertIn("(다시 받지 않음)", out.getvalue())
         self.assertEqual(Run.objects.get(kind="g2b_docs").status, Run.Status.FAIL)
+
+
+class SafeNameTests(TestCase):
+    def test_tab_and_trailing_dot(self):
+        from pipeline.sources.http import safe_name
+        self.assertEqual(safe_name("스마트시티 도보네트워크 \tDB 구축"), "스마트시티 도보네트워크 _DB 구축")
+        self.assertEqual(safe_name("a:b?.. "), "a_b_")
+        self.assertEqual(safe_name(" . "), "file")

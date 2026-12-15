@@ -131,7 +131,7 @@ def transient(e: Exception) -> bool:
 def folder_for(n: Notice):
     no = f"{n.notice_no}-{n.notice_ord}" if n.notice_ord else n.notice_no
     posted = f"{n.posted:%Y%m%d}" if n.posted else "00000000"
-    return settings.RFP_DIR / "나라장터" / safe_name(f"{posted}_{no}_{n.title}")[:100]
+    return settings.RFP_DIR / "나라장터" / safe_name(safe_name(f"{posted}_{no}_{n.title}")[:100])
 
 
 class Command(BaseCommand):
