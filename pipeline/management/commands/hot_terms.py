@@ -36,7 +36,7 @@ class Command(BaseCommand):
             return self.define(o["limit"])
         if not o["no_fetch"]:
             r = articles.collect(google=not o["no_google"], log=lambda n, e: self.stderr.write(f"[{n}] 받지 못함: {e}"))
-            self.stdout.write(f"기사 받음: 피드 {r['feeds']:,}건 · Google 뉴스 {r['google']:,}건 → 새로 저장 {r['new']:,}건")
+            self.stdout.write(f"기사 받음: 피드 {r['feeds']:,}건 · Google 뉴스 {r['google']:,}건 → 새로 저장 {r['new']:,}건 · 유관기관 보고서 새로 {r.get('reports', 0):,}건")
         items = articles.recent(o["days"])
         if not items:
             self.stderr.write(self.style.ERROR("저장된 기사가 없습니다."))

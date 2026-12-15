@@ -185,7 +185,7 @@ class NewsArticleTests(TestCase):
                 mock.patch.object(articles.news, "fetch_all", return_value=[]), \
                 mock.patch.object(articles, "_google", return_value=[]) as g, \
                 mock.patch.object(articles.time, "sleep"):
-            r = articles.collect(today=today)
+            r = articles.collect(today=today, reports=False)
         self.assertEqual(r["days"], 4)
         self.assertEqual(g.call_args[0][1], date(2026, 12, 17))   # 금요일 전날부터 검색
 

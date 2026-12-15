@@ -1,7 +1,9 @@
 """IT 산업 동향 키워드 (리포트 1부): 저장한 IT 뉴스 기사(NewsArticle)에서 업계 동향 용어가 나온 기사 수를 센다.
 
 - 리포트 1부 워드클라우드(cloud): 그 달 기사에서 용어마다 나온 기사 수 · 지난달과 비교 · 설명 · 대표 기사
-- 용어 화면(term_page): 설명 · 월별 기사 수 · 기사 목록 · 그 말이 나온 제안요청서·사업명
+- 용어 화면(term_page): 설명 · 월별 기사 수 · 기사 목록 · 관련 유관기관 보고서 · 그 말이 나온 제안요청서·사업명
+유관기관 보고서(OrgReport, ITFIND RSS)는 용어마다 '관련 보고서'로 붙이기만 하고 기사 수·증감·용어 뽑기에는 넣지 않는다
+(요약이 길고 용어가 많아 섞으면 워드클라우드가 흔들림).
 용어 = 관리 화면의 업계 동향 용어 중 '제외'하지 않은 것(잡음 꼴 '통해 AI' 등은 뺌). 별칭으로도 찾는다.
 한 기사에 여러 번 나와도 1건. 기사 = 제목 + 요약(Google 뉴스로 모은 기사는 제목만).
 워드클라우드·용어 화면 기사 수에서는 그 용어를 검색어로 모은 기사는 세지 않는다 (승인한 용어만 따로 검색하므로 공평하게).
@@ -13,13 +15,15 @@ import re
 from collections import defaultdict
 from datetime import date
 
-from . import glossary, hotterms, termdefs
+from . import glossary, hotterms, orgreports, termdefs
 
 CLOUD_MAX = 40        # 워드클라우드에 올릴 용어 수
 CLOUD_MIN = 2         # 그 달 기사가 이보다 적은 용어는 올리지 않음
 SIZES = 6             # 글자 크기 단계 (wc-1 ~ wc-6)
 TIP_ARTICLES = 3      # 마우스를 올렸을 때 보여 줄 대표 기사 수
 CMP_MIN = 300         # 늘었나·줄었나 비교: 지난달 '같은 방식 기사'가 이보다 적으면 비교 보류
+TIP_REPORTS = 2       # 풍선에 보여 줄 관련 유관기관 보고서 수
+MONTH_REPORTS = 12    # 1부 '관련 기관 보고서' 목록에 올릴 수
 
 
 def _month_bounds(month_d: date):
@@ -105,6 +109,7 @@ def cloud(month_d: date, rfp_counts: dict | None = None) -> dict:
     is_cmp = lambda a, qk: a["source"] == "Google 뉴스" and qk in seeds
     base_cur = sum(1 for a, _l, qk in texts if a["day"] >= cur_b and is_cmp(a, qk))
     base_prev = sum(1 for a, _l, qk in texts if a["day"] < cur_b and is_cmp(a, qk))
+    reps = orgreports.in_range(cur_b, end)   # 유관기관 보고서: 근거 자료로만 붙임 (기사 수·증감에는 안 넣음)
     rows = []
     for t in terms():
         hit_cur, n_p, c_cur, c_prev, tk = [], 0, 0, 0, hotterms._key(t["name"])
@@ -138,9 +143,22 @@ def cloud(month_d: date, rfp_counts: dict | None = None) -> dict:
                      "cmp_cur": c_cur, "cmp_prev": c_prev, "per_k": round(sc, 1), "prev_per_k": round(sp, 1),
                      "definition": t["definition"], "def_by": t["def_by"],
                      "rfp": rfp_counts.get(t["name"], 0),
-                     "articles": [_art(a) for a in hit_cur[:TIP_ARTICLES]]})
+                     "articles": [_art(a) for a in hit_cur[:TIP_ARTICLES]],
+                     "_finder": t["finder"]})
     rows.sort(key=lambda r: (-r["cur"], r["k"]))
     rows = rows[:CLOUD_MAX]
+    used = {}   # 보고서 id → {"r": 보고서, "terms": [용어], "title": 용어가 제목에 나왔나}
+    for r in rows:
+        f = r.pop("_finder")
+        hit = orgreports.matching(f, reps)
+        r["reports"] = len(hit)
+        r["report_items"] = [orgreports.brief(x) for x in hit[:TIP_REPORTS]]
+        for x in hit:
+            u = used.setdefault(x["id"], {"r": x, "terms": [], "title": False})
+            u["terms"].append(r["k"])
+            u["title"] = u["title"] or bool(f.search(x["_t"]))
+    # 1부 '관련 기관 보고서': 용어가 제목에 나온 것 → 용어가 많이 걸린 것 → 최근 것
+    org = sorted(used.values(), key=lambda u: (not u["title"], -len(u["terms"]), -u["r"]["day"].toordinal()))[:MONTH_REPORTS]
     if rows:
         lo, hi = min(r["cur"] for r in rows), max(r["cur"] for r in rows)
         for r in rows:
@@ -148,6 +166,8 @@ def cloud(month_d: date, rfp_counts: dict | None = None) -> dict:
     return {"articles": n_cur, "prev_articles": n_prev, "window": [cur_b.isoformat(), end.isoformat()],
             "cmp_articles": base_cur, "cmp_prev_articles": base_prev, "cmp_min": CMP_MIN,
             "terms": rows, "cloud": [r["k"] for r in _center_out(rows)],
+            "org_reports": [dict(orgreports.brief(u["r"], desc=220), terms=u["terms"][:5]) for u in org],
+            "org_reports_total": len(reps), "org_reports_matched": len(used),
             "sources": sorted({a["press"] or a["source"] for a in cur if a["source"] != "Google 뉴스"})[:40]}
 
 
@@ -158,6 +178,9 @@ def cloud_rows(news: dict) -> list[dict]:
 
 
 # ---------------------------------------------------------------- 용어 화면
+
+REPORT_LIMIT = 20    # 용어 화면에 보여 줄 유관기관 보고서 수
+
 
 def term_page(h, months: int = 12, limit: int = 60) -> dict:
     """용어 하나: 설명 · 최근 months 달 월별 기사 수 · 기사 목록(최근 limit 건) · 그 말이 나온 제안요청서 사업 · 사업명에 든 사업"""
@@ -183,8 +206,10 @@ def term_page(h, months: int = 12, limit: int = 60) -> dict:
     rfps = next((r for r in hotterms.find_in_rfps_cached() if r["term"] == h.name), None)
     named = [p for p in Project.objects.only("name", "org", "first_seen", "amount").order_by("-first_seen")
              if f.search(_low(p.name))][:30]
+    reps = orgreports.matching(f, orgreports.in_range(first))
     d, by = definition_of(h)
     return {"definition": d, "def_by": by, "series": [{"m": m, "n": n, "w": round(n / top * 100)} for m, n in series],
+            "reports": [orgreports.brief(x, desc=300) for x in reps[:REPORT_LIMIT]], "reports_n": len(reps),
             "total": sum(per.values()), "articles": hits, "aliases": al,
             "rfp_projects": (rfps or {}).get("projects", [])[:30], "rfp_n": (rfps or {}).get("n_projects", 0),
             "named": named}
@@ -192,17 +217,18 @@ def term_page(h, months: int = 12, limit: int = 60) -> dict:
 
 # ---------------------------------------------------------------- 로컬 AI 설명 초안
 
-DEFINE_SYSTEM = ("너는 공공기관 정보화 담당자에게 IT 용어를 설명한다. 주어진 기사 제목·요약만 근거로, "
+DEFINE_SYSTEM = ("너는 공공기관 정보화 담당자에게 IT 용어를 설명한다. 주어진 기사·기관 보고서의 제목·요약만 근거로, "
                  "용어가 무엇인지 한국어 두 문장 이내로 쓴다. 기사에 없는 숫자·사실은 쓰지 않는다. 설명만 출력한다.")
 
 
 def define_ai(h, model: str | None = None, n: int = 8) -> str:
-    """기사 n 건을 근거로 로컬 AI 가 쓴 설명 초안 (Ollama 가 없거나 기사가 없으면 '')"""
+    """기사 n 건(+ 관련 유관기관 보고서 3건)을 근거로 로컬 AI 가 쓴 설명 초안 (Ollama 가 없거나 근거가 없으면 '')"""
     from . import llm
     page = term_page(h, months=3, limit=n)
-    if not page["articles"] or not llm.available():
+    if not (page["articles"] or page["reports"]) or not llm.available():
         return ""
-    ctx = "\n".join(f"- {a['title']} {a.get('desc', '')}" for a in page["articles"])
+    ctx = "\n".join([f"- {a['title']} {a.get('desc', '')}" for a in page["articles"]]
+                    + [f"- [{r['publisher']} 보고서] {r['title']} {r.get('desc', '')}" for r in page["reports"][:3]])
     out = llm.chat([{"role": "system", "content": DEFINE_SYSTEM},
                     {"role": "user", "content": f"용어: {h.name}\n기사:\n{ctx}"}], model, temperature=0.1, num_predict=200)
     out = re.sub(r"\s+", " ", out or "").strip()

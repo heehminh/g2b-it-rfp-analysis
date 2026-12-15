@@ -26,6 +26,14 @@
   {% else %}<p class="muted">최근 12개월 기사에 이 말이 없습니다.</p>{% endif %}
 </section>
 
+<section aria-labelledby="td-org">
+  <h2 id="td-org">유관기관 보고서 <small class="muted">최근 12개월 · {{ p.reports_n|floatformat:"0g" }}건</small></h2>
+  {% if p.reports %}<ul class="term-arts">{% for a in p.reports %}<li><a href="{{ a.link }}" target="_blank" rel="noopener noreferrer">{{ a.title }}</a>
+    <span class="muted">{{ a.publisher }} · {{ a.kind }} · {{ a.day }}</span>{% if a.desc %}<br><span class="muted">{{ a.desc }}</span>{% endif %}</li>{% endfor %}</ul>
+  <p class="muted">ITFIND(정보통신기획평가원 IT 지식포털)가 모은 정부·연구기관 보고서입니다. 제목에 이 말이 나온 보고서를 먼저 보여 줍니다.</p>
+  {% else %}<p class="muted">이 말이 나온 보고서가 아직 없습니다 (보고서는 2026-12 부터 모음).</p>{% endif %}
+</section>
+
 <section aria-labelledby="td-rfp">
   <h2 id="td-rfp">다른 기관 제안요청서에서는 <small class="muted">{{ p.rfp_n|floatformat:"0g" }}개 사업</small></h2>
   {% if p.rfp_projects %}<div class="table-scroll"><table class="list trend-table">

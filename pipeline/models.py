@@ -428,6 +428,26 @@ class NewsArticle(models.Model):
         return self.title
 
 
+class OrgReport(models.Model):
+    """ICT 유관기관 보고서 (ITFIND RSS: IITP 간행물·유관기관 동향·분석 리포트). 리포트 1부 용어의 근거 자료로 붙인다.
+    뉴스 기사(NewsArticle)와 따로 둔다: 요약이 길고 용어가 많아 워드클라우드 기사 수·용어 뽑기에 섞이면 안 됨 (sources.itfind)"""
+    identifier = models.CharField("ITFIND 번호", max_length=40, unique=True, help_text="예: 02-001-261211-000001")
+    title = models.CharField("제목", max_length=500)
+    desc = models.TextField("요약", blank=True)
+    publisher = models.CharField("발행 기관", max_length=100, blank=True)
+    kind = models.CharField("종류", max_length=20, help_text="periodical=IITP 간행물, trend=유관기관 동향, analysis=분석 리포트")
+    link = models.CharField("원문 링크", max_length=1000, help_text="외부 원문 페이지가 있으면 그 주소, 없으면 ITFIND 파일")
+    day = models.DateField("발행일", db_index=True)
+    fetched = models.DateTimeField("수집 시각", auto_now_add=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "유관기관 보고서"
+        ordering = ["-day", "-id"]
+
+    def __str__(self):
+        return self.title
+
+
 class StdRequirement(models.Model):
     """표준 요구사항 사전 (stdreq): 분야마다, 여러 제안요청서에 나오는 같은 요구사항의 세부내용을 모아 많은 기관에 공통인 항목만 남김.
     manage.py build_std_reqs 로 만들고, 사람이 검토하면 status=reviewed (다시 만들어도 검토한 글은 바꾸지 않음).

@@ -66,6 +66,7 @@
 | `pipeline/drafting.py`, `pipeline/coverage.py` | 초안 점검(자리표시·중복·다른 값 등), 사업 범위·목표 대조 |
 | `pipeline/report.py`, `pipeline/newstrend.py` | 월간 동향 리포트 (아래 1.4) |
 | `pipeline/articles.py`, `pipeline/sources/news.py`, `pipeline/hotterms.py`, `pipeline/termdefs.py` | IT 뉴스 기사 저장, 업계 동향 용어 뽑기, 기본 설명 |
+| `pipeline/orgreports.py`, `pipeline/sources/itfind.py` | 유관기관 보고서(`OrgReport`, ITFIND RSS) 저장·용어별 찾기 |
 | `manage.py eval_wizard` | 마법사 요구사항 고르기·초안을 실제 제안요청서와 맞춰 보는 검증 (결과 `05_산출물/검증/`) |
 
 장 종류(`kind`): `overview`(사업 개요, 새로 씀) · `requirements`(요구사항, 새로 씀) · `keep`(원문 유지) · `common`(표준 양식 공통 장) · `guide`(작성 안내만).
@@ -96,8 +97,10 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 - **1부 IT 산업 동향 키워드**: 그 달 IT 뉴스 기사(`NewsArticle`)에 나온 업계 동향 용어 워드클라우드(40개). 용어에 마우스·Tab →
   설명·기사 수·대표 기사, 누르면 용어 화면 `/trends/term/<pk>/`(설명·월별 기사 수·기사·제안요청서·사업명 공고).
   증가·감소는 두 달 모두 같은 방식으로 모은 기사(Google 뉴스, 검색어 `articles.SEEDS`) 안의 비중으로 봄.
+  **유관기관 보고서**(ITFIND: IITP 간행물·유관기관 동향·분석 리포트, `OrgReport`)는 용어마다 '기관 보고서 N건'(풍선·설명 목록),
+  1부 아래 '용어 관련 유관기관 보고서'(용어가 제목에 나온 것 먼저 12건), 용어 화면 '유관기관 보고서'로만 붙임 — 기사 수·증감·용어 뽑기에는 안 넣음.
 - **2부 타 기관 제안요청서 요구사항 동향**: 기능 요구사항 명칭 키워드 변화(최근 N개월 vs 그 앞), 주요 요구사항 키워드, 분야별 사업 수.
-- 기사 모으기: `fetch_news` (RSS 22곳 + 과기정통부 보도자료 + Google 뉴스). 작업 스케줄러 `RFP-Trend-News` 가 08:45 부터 3시간마다 피드,
+- 기사 모으기: `fetch_news` (RSS 22곳 + 과기정통부 보도자료 + Google 뉴스 + ITFIND 유관기관 보고서 RSS 4종 → `OrgReport`). 작업 스케줄러 `RFP-Trend-News` 가 08:45 부터 3시간마다 피드,
   매일 자동 수집(`collect_daily` → `hot_terms`)이 Google 뉴스 최근 2일과 용어 뽑기. 지난 기사 채우기 `fetch_news --since YYYY-MM-DD`(이어받기).
 - 용어 관리: 관리 화면 '업계 동향 용어'(직접 더하기·별칭·뉴스 검색어·설명·제외). `<피클>` 꺾쇠 별칭은 낱말로만 찾음.
   '승인' 용어만 Google 뉴스에서 따로 검색. 설명이 비면 `termdefs.py` 기본 설명, `hot_terms --define` 은 로컬 AI 초안.
@@ -135,10 +138,17 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
   - 다 받은 뒤: 2부 리포트(2025-01~) 다시 만들기. 그 전까지는 달 비교의 '신규·증가'가 채워진 정도 차이로 부풀 수 있음.
     검색 색인은 밀린 요구사항(수십만 개)을 하루 8,000개씩 따라잡음 → 빨리 하려면 `embed_requirements` 를 따로 (초안 작성 보류 중이라 급하지 않음).
 
-### T-4. 리포트 1부에 '이달의 업계·정책 이슈' — ⬜
-- 이슈(용어 묶음, 예: 모두의 AI·AI 에이전트 접근 차단) 마다 ① 기사 수 추이·대표 기사(지금 워드클라우드 풍선에 있음)
+### T-4. 리포트 1부에 '이달의 업계·정책 이슈' — 🟡 근거 자료(유관기관 보고서)만 붙임
+- **된 것 (2026-12-15)**: ITFIND RSS 수집기(`sources/itfind.py`, `orgreports.py`, 모델 `OrgReport`)를 뉴스 수집(`articles.collect`)에 넣어
+  3시간마다 피드·매일 수집 때 같이 받음. 리포트 1부 풍선·설명 목록·'용어 관련 유관기관 보고서', 용어 화면 '유관기관 보고서',
+  `hot_terms --define` 로컬 AI 설명 초안의 근거에 보고서 3건을 더함.
+  - 피드마다 최근 50건쯤(유관기관 동향은 약 1주)만 줌 → 2026-11-26 이전 보고서가 없음. 지난 자료는 웹 '유관기관 간행물'
+    목록(`itfind.or.kr/trend/relatedOrgan.do`, 15,560건)을 페이지로 읽거나, 공공데이터포털 '한국연구재단_ICT동향정보' API
+    (`open.itfind.or.kr/openapi/service`, 16개 서비스)가 살아나면 발행기간 검색으로 채우기. **API 는 2026-12-15 에 16개 모두
+    resultCode 99 'connect timed out'**(키와 상관없음, 제공기관 서버 고장. 문의 한국연구재단 AI정보혁신총괄팀 042-869-6073).
+- 남은 것: 이슈(용어 묶음, 예: 모두의 AI·AI 에이전트 접근 차단) 마다 ① 기사 수 추이·대표 기사(지금 워드클라우드 풍선에 있음)
   ② **관련 공고**: 사업명 기준(사업 37,000여 건 전체)으로 그 달 공고를 금액·기관과 함께 (지금은 용어 화면에만 사업명 목록, 금액 없음)
-  ③ **RFP 시사점** 문장(예: 기관 서비스 API 개방·외부 AI 에이전트 접근 정책): 로컬 AI 가 기사만 근거로 초안, 관리자가 고치는 칸을 Report 에 둠.
+  ③ **RFP 시사점** 문장(예: 기관 서비스 API 개방·외부 AI 에이전트 접근 정책): 로컬 AI 가 기사·**유관기관 보고서 요약**을 근거로 초안, 관리자가 고치는 칸을 Report 에 둠.
 - 용어 **분류**(정책·서비스·기술)를 HotTerm 에 두고 관리 화면에서 정하게 → 이슈 묶기·워드클라우드 색에 씀.
 
 ### T-5. 사전규격 공고를 선행 지표로 — ⬜
