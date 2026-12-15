@@ -1,4 +1,4 @@
-{# 2부 한 장 요약: 숫자 타일 · 분야 도넛 · 주요 키워드 · 비중 변화 · 주시 용어 · 새로 나온/사라진 말. 값은 report.overview() #}
+{# 2부 한 장 요약: 숫자 타일 · 분야 도넛 · 주요 키워드 · 비중 변화 · 주시 용어. 값은 report.overview() #}
 <section class="rp-one" aria-label="제안요청서 요구사항 키워드 변화 요약">
   <div class="rp-tiles">
     <div class="rp-tile"><span class="rp-tile-l">비교한 사업 · 최근 {{ one.months }}개월</span>
@@ -57,22 +57,6 @@
     </div>
   </figure>
 
-  <figure class="rp-chart">
-    <figcaption><b>새로 나온 말</b><span>최근 {{ one.months }}개월 사업 수 · 이전엔 없음</span></figcaption>
-    <div role="img" aria-label="새로 나온 말.{% for r in one.new %} {{ r.k }} {{ r.cur }}개{% endfor %}">
-    {% for r in one.new %}<div class="rp-hb" title="{{ r.k }} · {{ r.cur }}개 사업"><span class="rp-hb-k">{{ r.k }}</span>
-      <span class="rp-hb-t"><i class="tr-new" style="width:{{ r.w }}%"></i></span><span class="rp-hb-v">{{ r.cur }}</span></div>
-    {% empty %}<p class="rp-empty">없음</p>{% endfor %}
-    </div>
-  </figure>
-  <figure class="rp-chart">
-    <figcaption><b>사라진 말</b><span>이전 {{ one.months }}개월 사업 수 · 최근엔 없음</span></figcaption>
-    <div role="img" aria-label="사라진 말.{% for r in one.gone %} {{ r.k }} {{ r.prev }}개{% endfor %}">
-    {% for r in one.gone %}<div class="rp-hb" title="{{ r.k }} · {{ r.prev }}개 사업"><span class="rp-hb-k">{{ r.k }}</span>
-      <span class="rp-hb-t"><i class="gone" style="width:{{ r.w }}%"></i></span><span class="rp-hb-v">{{ r.prev }}</span></div>
-    {% empty %}<p class="rp-empty">없음</p>{% endfor %}
-    </div>
-  </figure>
   {% if one.watch %}
   <figure class="rp-chart rp-wide">
     <figcaption><b>주시 기술 용어</b><span>요구사항에 나온 사업 수</span></figcaption>
