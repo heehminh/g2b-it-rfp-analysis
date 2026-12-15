@@ -164,6 +164,31 @@ class NewsArticleTests(TestCase):
         self.assertEqual((got[0]["press"], got[0]["desc"], got[0]["query"], got[0]["day"]),
                          ("매일일보", "", "피클 에이전트", date(2026, 12, 15)))
 
+    def test_catchup_days_after_pc_off(self):
+        """주말·휴가로 PC 를 끈 뒤 첫 수집은 마지막으로 Google 뉴스를 받은 날부터 다시 봄 (2~14일)"""
+        from datetime import datetime, timedelta
+        from unittest import mock
+        from django.utils import timezone
+        from . import articles
+        from .models import NewsArticle
+        today = date(2026, 12, 21)   # 월요일
+        self.assertEqual(articles.catchup_days(today), 2)   # 받은 적 없음
+        a = NewsArticle.objects.create(title="t", link="https://g/1", title_key="t", source=news.GOOGLE,
+                                       query="인공지능", day=date(2026, 12, 18))
+        for fetched, want in [(date(2026, 12, 18), 4), (date(2026, 12, 21), 2), (date(2026, 11, 1), 14)]:
+            NewsArticle.objects.filter(pk=a.pk).update(
+                fetched=timezone.make_aware(datetime.combine(fetched, datetime.min.time()) + timedelta(hours=9)))
+            self.assertEqual(articles.catchup_days(today), want, fetched)
+        NewsArticle.objects.filter(pk=a.pk).update(
+            fetched=timezone.make_aware(datetime(2026, 12, 18, 9)))   # 금요일에 마지막으로 받음
+        with mock.patch.object(articles, "queries", return_value=["인공지능"]), \
+                mock.patch.object(articles.news, "fetch_all", return_value=[]), \
+                mock.patch.object(articles, "_google", return_value=[]) as g, \
+                mock.patch.object(articles.time, "sleep"):
+            r = articles.collect(today=today, reports=False)
+        self.assertEqual(r["days"], 4)
+        self.assertEqual(g.call_args[0][1], date(2026, 12, 17))   # 금요일 전날부터 검색
+
     def test_save_items_skips_same_link_or_title(self):
         from . import articles
         from .models import NewsArticle

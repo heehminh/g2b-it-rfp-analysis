@@ -4,7 +4,9 @@
     python manage.py fetch_news --no-google           # RSS 피드만 (몇 초)
     python manage.py fetch_news --since 2026-06-01    # 지난 기사 채우기: Google 뉴스를 7일씩 나눠 검색
     python manage.py fetch_news --since 2026-11-01 --step 3 --split --query "모두의 AI" --query "피클 에이전트"
-    python manage.py fetch_news --stats               # 저장된 기사 수 (월별·수집처별)
+    python manage.py fetch_news --stats               # 저장된 기사 수 (월별·수집처별), 유관기관 보고서 수
+
+RSS 를 받을 때 ITFIND 유관기관 보고서(OrgReport, 리포트 1부 용어의 근거 자료)도 함께 받는다 (sources.itfind).
 
 피드는 최근 기사만 주므로(어떤 곳은 그날 것만) 하루 여러 번 받는 것이 좋다:
 매일 자동 수집(collect_daily)에 들어 있고, 따로 'schedule_task --install-news' 로 몇 시간마다 돌릴 수 있다.
@@ -18,7 +20,7 @@ from django.db.models import Count
 from django.db.models.functions import TruncMonth
 
 from ... import articles
-from ...models import NewsArticle
+from ...models import NewsArticle, OrgReport
 
 
 class Command(BaseCommand):
@@ -26,7 +28,8 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--no-google", action="store_true", help="Google 뉴스 검색은 하지 않음")
-        parser.add_argument("--days", type=int, default=2, help="평소 수집 때 Google 뉴스에서 볼 최근 일수 (기본 2)")
+        parser.add_argument("--days", type=int, default=None,
+                            help="평소 수집 때 Google 뉴스에서 볼 최근 일수 (기본: 마지막 수집 뒤로 빠진 날까지, 2~14일)")
         parser.add_argument("--since", help="지난 기사 채우기 시작일 YYYY-MM-DD (Google 뉴스 검색)")
         parser.add_argument("--until", help="지난 기사 채우기 끝일 (기본 오늘)")
         parser.add_argument("--step", type=int, default=7, help="지난 기사 채우기 때 한 번에 물을 기간(일, 기본 7)")
@@ -59,7 +62,8 @@ class Command(BaseCommand):
         r = articles.collect(o["days"], google=not o["no_google"], log=log)
         self.stdout.write(self.style.SUCCESS(
             f"받은 기사: 피드 {r['feeds']:,}건 · Google 뉴스 {r['google']:,}건 → 새로 저장 {r['new']:,}건 "
-            f"(전체 {NewsArticle.objects.count():,}건)" + (" — Google 이 막아서 일부만 받음" if r["blocked"] else "")))
+            f"(전체 {NewsArticle.objects.count():,}건) · 유관기관 보고서 새로 {r['reports']:,}건 (전체 {OrgReport.objects.count():,}건)"
+            + (" — Google 이 막아서 일부만 받음" if r["blocked"] else "")))
 
     def stats(self):
         self.stdout.write(f"전체 {NewsArticle.objects.count():,}건")
@@ -67,3 +71,6 @@ class Command(BaseCommand):
             self.stdout.write(f"  {r['m']:%Y-%m}  {r['n']:>7,}건")
         src = Counter(NewsArticle.objects.values_list("source", flat=True))
         self.stdout.write("수집처: " + ", ".join(f"{k} {v:,}" for k, v in src.most_common()))
+        self.stdout.write(f"유관기관 보고서(ITFIND) {OrgReport.objects.count():,}건")
+        for r in OrgReport.objects.annotate(m=TruncMonth("day")).values("m").annotate(n=Count("id")).order_by("m"):
+            self.stdout.write(f"  {r['m']:%Y-%m}  {r['n']:>7,}건")

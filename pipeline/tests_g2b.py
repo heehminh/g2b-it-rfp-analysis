@@ -219,10 +219,17 @@ class DocsTests(TestCase):
         self.assertIsNotNone(c.docs_checked)
 
     def test_lock_skips_when_other_run_holds_it(self):
-        from pipeline.management.commands.collect_daily import Lock, log_dir
+        import tempfile
+        from pathlib import Path
+        from pipeline.management.commands.collect_daily import Lock
+        tmp = tempfile.TemporaryDirectory()   # 실제 한꺼번에 받기가 쥔 잠금과 부딪히지 않게 임시 폴더
+        self.addCleanup(tmp.cleanup)
+        p = mock.patch("pipeline.management.commands.collect_daily.log_dir", return_value=Path(tmp.name))
+        p.start()
+        self.addCleanup(p.stop)
         n = self.notice("bid", bid("R25BK00000050", "OO 그룹웨어 구축",
                                    ntceSpecFileNm1="제안요청서.hwp", ntceSpecDocUrl1="https://example.invalid/e"))
-        held = Lock(log_dir() / "g2b_docs.lock")
+        held = Lock(Path(tmp.name) / "g2b_docs.lock")
         self.assertTrue(held.acquire())
         try:
             out = StringIO()

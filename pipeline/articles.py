@@ -92,11 +92,39 @@ def _google(q, after, before, log, backoff: float = 0, tries: int = 1):
     return []
 
 
-def collect(days: int = 2, google: bool = True, log=None, today: date | None = None) -> dict:
-    """RSS 피드 전부 + (google 이면) 검색어마다 최근 days 일. 반환: {"feeds", "google": 받은 수, "new": 새로 저장, "blocked"}"""
+CATCHUP_MIN, CATCHUP_MAX = 2, 14
+
+
+def catchup_days(today: date) -> int:
+    """Google 뉴스에서 볼 최근 일수: 마지막으로 Google 뉴스 기사를 받은 날부터 오늘까지 (+1일 여유).
+    PC 를 끈 주말·휴가 뒤 첫 수집에서 빠진 날을 채움. 최소 2일, 최대 14일 (더 길면 fetch_news --since 로)"""
+    from django.utils import timezone
+    from .models import NewsArticle
+    last = (NewsArticle.objects.filter(source=news.GOOGLE).exclude(query="")
+            .order_by("-fetched").values_list("fetched", flat=True).first())
+    if not last:
+        return CATCHUP_MIN
+    gap = (today - timezone.localtime(last).date()).days + 1
+    return max(CATCHUP_MIN, min(CATCHUP_MAX, gap))
+
+
+def collect(days: int | None = None, google: bool = True, log=None, today: date | None = None,
+            reports: bool = True) -> dict:
+    """RSS 피드 전부 + (google 이면) 검색어마다 최근 days 일(없으면 catchup_days: 마지막 수집 뒤로 빠진 날까지)
+    + (reports 면) ITFIND 유관기관 보고서(OrgReport, 따로 저장).
+    반환: {"feeds", "google": 받은 수, "new": 새로 저장, "blocked", "reports": 새 보고서 수, "days": 본 일수}"""
     today = today or date.today()
+    if days is None:
+        days = catchup_days(today)
     items = news.fetch_all(log=log)
-    got = {"feeds": len(items), "google": 0, "blocked": False}
+    got = {"feeds": len(items), "google": 0, "blocked": False, "reports": 0}
+    if reports:   # 보고서는 뉴스 기사와 따로 쌓음. ITFIND 가 안 돼도 뉴스 수집은 계속
+        from . import orgreports
+        try:
+            got["reports"] = orgreports.collect(log=log)["new"]
+        except Exception as e:
+            if log:
+                log("ITFIND", e)
     new = save_items(items, today)
     if google:
         after = today - timedelta(days=days)
@@ -110,7 +138,7 @@ def collect(days: int = 2, google: bool = True, log=None, today: date | None = N
             got["blocked"] = True
             if log:
                 log(news.GOOGLE, e)
-    return {**got, "new": new}
+    return {**got, "new": new, "days": days}
 
 
 DONE_FILE = "news_backfill_done.json"   # 05_산출물/logs/ 아래: 다 받은 (검색어, 기간) — 멈췄다 다시 돌리면 이어서
