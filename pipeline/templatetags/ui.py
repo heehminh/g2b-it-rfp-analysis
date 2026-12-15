@@ -75,3 +75,12 @@ def who(user) -> str:
     """{{ 사용자|who }} → '부서 이름(사번)' (부서·이름이 없으면 생략, 모두 없으면 사번)"""
     from .. import collab
     return collab.label(user)
+
+
+@register.simple_tag
+def term_url(name: str, month: str = "") -> str:
+    """업계 동향 용어 화면 주소: /trends/term/?term=용어[&month=YYYY-MM] (번호 대신 용어 이름이 보이게)"""
+    from urllib.parse import urlencode
+    from django.urls import reverse
+    q = {"term": name, **({"month": month} if month else {})}
+    return reverse("pipeline:term_detail") + "?" + urlencode(q)

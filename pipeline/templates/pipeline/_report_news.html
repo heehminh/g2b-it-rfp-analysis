@@ -1,4 +1,5 @@
 {# 1부 IT 산업 동향 키워드: 숫자 타일 · 워드클라우드 · 그래프 4개 · 관련 보고서 표. 값은 Report.data["news"](newstrend.cloud) 와 p1(newstrend.charts) #}
+{% load ui %}
 <section class="rp-part" aria-labelledby="rp-p1">
   <div class="rp-part-h"><span class="rp-part-n">1부</span>
     <h2 id="rp-p1">IT 산업 동향 키워드</h2>
@@ -18,11 +19,11 @@
 
   <ul class="wc" aria-label="업계 동향 용어 워드클라우드. 용어에 마우스를 올리거나 Tab 으로 가면 설명이 보이고, 누르면 용어 화면으로 갑니다.">
     {% for r in cloud %}<li class="wc-item">
-      {% if r.pk %}<a class="wc-w wc-{{ r.size }} {{ r.trend }}" href="{% url 'pipeline:term_detail' r.pk %}?month={{ report.month }}" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</a>
+      {% if r.pk %}<a class="wc-w wc-{{ r.size }} {{ r.trend }}" href="{% term_url r.k report.month %}" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</a>
       {% else %}<span class="wc-w wc-{{ r.size }} {{ r.trend }}" tabindex="0" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</span>{% endif %}
       <div class="wc-tip" id="wc-tip-{{ forloop.counter }}" role="tooltip">
         <p class="wc-tip-h"><b>{{ r.k }}</b> <span class="wc-badge {{ r.trend }}">{% if r.trend == 'new' %}신규{% elif r.trend == 'up' %}증가{% elif r.trend == 'down' %}감소{% elif r.trend == 'hold' %}비교 보류{% else %}유지{% endif %}</span>
-          {% if r.pk %}<a class="wc-go" href="{% url 'pipeline:term_detail' r.pk %}?month={{ report.month }}" title="용어 화면으로" aria-label="{{ r.k }} 용어 화면으로"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></a>{% endif %}</p>
+          {% if r.pk %}<a class="wc-go" href="{% term_url r.k report.month %}" title="용어 화면으로" aria-label="{{ r.k }} 용어 화면으로"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></a>{% endif %}</p>
         <p class="wc-tip-n">기사 {{ r.cur|floatformat:"0g" }}건 <span class="muted">(지난달 {{ r.prev|floatformat:"0g" }}건)</span>{% if r.rfp %} · 제안요청서 {{ r.rfp|floatformat:"0g" }}개 사업{% endif %}</p>
         {% if r.definition %}<p class="wc-def">{{ r.definition }}{% if r.def_by == 'ai' %} <span class="muted">(AI 초안)</span>{% endif %}</p>
         {% else %}<p class="wc-def muted">아직 설명이 없습니다.</p>{% endif %}
@@ -38,7 +39,7 @@
       <figcaption><b>기사 많은 용어</b><span>이 달 기사 수</span></figcaption>
       <div role="img" aria-label="기사 많은 용어 막대 그래프.{% for r in p1.top %} {{ r.k }} {{ r.cur }}건{% endfor %}">
       {% for r in p1.top %}<div class="rp-hb" title="{{ r.k }} · 기사 {{ r.cur }}건 (지난달 {{ r.prev }}건) · {{ r.tl }}">
-        <span class="rp-hb-k">{% if r.pk %}<a href="{% url 'pipeline:term_detail' r.pk %}?month={{ report.month }}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %}</span>
+        <span class="rp-hb-k">{% if r.pk %}<a href="{% term_url r.k report.month %}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %}</span>
         <span class="rp-hb-t"><i class="tr-{{ r.trend }}" style="width:{{ r.w }}%"></i></span>
         <span class="rp-hb-v">{{ r.cur|floatformat:"0g" }}{% if r.trend == 'new' or r.trend == 'up' or r.trend == 'down' %} <em class="rp-tag tr-{{ r.trend }}">{{ r.tl }}</em>{% endif %}</span></div>{% endfor %}
       </div>
@@ -60,7 +61,7 @@
       <figcaption><b>용어별 기관 보고서</b><span>그 말이 나온 보고서 수</span></figcaption>
       <div role="img" aria-label="용어별 기관 보고서 수.{% for r in p1.reports %} {{ r.k }} {{ r.reports }}건{% endfor %}">
       {% for r in p1.reports %}<div class="rp-hb" title="{{ r.k }} · 보고서 {{ r.reports }}건">
-        <span class="rp-hb-k">{% if r.pk %}<a href="{% url 'pipeline:term_detail' r.pk %}?month={{ report.month }}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %}</span>
+        <span class="rp-hb-k">{% if r.pk %}<a href="{% term_url r.k report.month %}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %}</span>
         <span class="rp-hb-t"><i class="org" style="width:{{ r.w }}%"></i></span><span class="rp-hb-v">{{ r.reports }}</span></div>{% endfor %}
       </div>
     </figure>{% endif %}
@@ -90,7 +91,7 @@
   <details class="rp-all wc-list"><summary>용어 표로 보기 ({{ news.terms|length }}개)</summary>
     <div class="table-scroll" tabindex="0" role="region" aria-label="업계 동향 용어 표">
     <table class="list"><tr><th scope="col">용어</th><th scope="col" class="num">기사</th><th scope="col" class="num">지난달</th><th scope="col">증감</th><th scope="col" class="num">기관 보고서</th><th scope="col" class="num">제안요청서</th><th scope="col">설명</th></tr>
-    {% for r in news.terms %}<tr><td>{% if r.pk %}<a href="{% url 'pipeline:term_detail' r.pk %}?month={{ report.month }}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %}</td>
+    {% for r in news.terms %}<tr><td>{% if r.pk %}<a href="{% term_url r.k report.month %}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %}</td>
       <td class="num">{{ r.cur|floatformat:"0g" }}</td><td class="num">{{ r.prev|floatformat:"0g" }}</td>
       <td>{% if r.trend == 'new' %}신규{% elif r.trend == 'up' %}증가{% elif r.trend == 'down' %}감소{% elif r.trend == 'hold' %}보류{% else %}유지{% endif %}</td>
       <td class="num">{{ r.reports|default:0|floatformat:"0g" }}</td><td class="num">{{ r.rfp|default:0|floatformat:"0g" }}</td><td>{{ r.definition|default:"—" }}</td></tr>{% endfor %}
