@@ -125,8 +125,9 @@ DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": BASE_DIR / "db.sqlite3",
-        # 자동 수집이 공고를 저장하는 동안(구간당 수십 초까지) 화면 저장이 바로 실패하지 않게 기다림
-        "OPTIONS": {"timeout": 30},
+        # 자동 수집이 공고를 저장하는 동안(구간당 수십 초까지) 화면 저장이 바로 실패하지 않게 기다림.
+        # 제안요청서 한꺼번에 받기·기사 받기가 함께 돌 때 긴 읽기(받을 공고 고르기 등)에 막혀 30초로는 모자라 120초
+        "OPTIONS": {"timeout": 120},
     }
 }
 
