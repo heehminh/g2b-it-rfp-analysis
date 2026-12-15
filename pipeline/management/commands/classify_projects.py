@@ -31,7 +31,8 @@ class Command(BaseCommand):
         self.stdout.write(f"분류할 사업 {total}개 (규칙 버전 {RULE_VERSION})")
         fields, primary, biz, org = Counter(), Counter(), Counter(), Counter()
         batch, done = [], 0
-        for p in qs.only("id", "name", "org", "demand_org").iterator(chunk_size=BATCH):
+        # 먼저 다 읽어 둔다: 읽는 커서를 연 채 저장하면 다른 수집 작업이 같이 쓸 때 서로 기다리다 database is locked
+        for p in list(qs.only("id", "name", "org", "demand_org")):
             r = classify(p.name, p.demand_org or p.org)
             p.fields, p.field, p.biz_type, p.org_type, p.rule_version = (
                 r["fields"], r["primary_field"], r["biz_type"], r["org_type"], r["rule_version"])

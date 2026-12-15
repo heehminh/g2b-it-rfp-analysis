@@ -1,5 +1,5 @@
 """
-매일 자동 수집 (작업 스케줄러가 실행): 나라장터 공고 → 코레일 제안요청서 → 나라장터 제안요청서 → 업계 동향 용어(IT 뉴스)
+매일 자동 수집 (작업 스케줄러가 실행): 나라장터 공고 → 코레일 제안요청서 → 나라장터 제안요청서 → 사업 분류 → 업계 동향 용어(IT 뉴스)
 
     python manage.py collect_daily                 # 전체
     python manage.py collect_daily --docs-limit 300 # 제안요청서를 하루 300건까지 (기본 200)
@@ -99,7 +99,7 @@ class Command(BaseCommand):
         parser.add_argument("--docs-limit", type=int, default=200, help="나라장터 제안요청서 하루 최대 건수 (기본 200)")
         parser.add_argument("--max-calls", type=int, default=900, help="나라장터 API 하루 호출 상한 (기본 900)")
         parser.add_argument("--korail-days", type=int, default=60, help="코레일 사전공개를 며칠 전부터 볼지 (기본 60)")
-        parser.add_argument("--skip", nargs="*", default=[], choices=["g2b", "korail", "docs", "hot", "embed"], help="건너뛸 단계")
+        parser.add_argument("--skip", nargs="*", default=[], choices=["g2b", "korail", "docs", "classify", "hot", "embed"], help="건너뛸 단계")
 
     def steps(self, o) -> list[tuple[str, str, str, list]]:
         """(키, 이름, 명령, 인자)"""
@@ -108,6 +108,8 @@ class Command(BaseCommand):
             ("g2b", "나라장터 공고", "g2b_collect", ["--max-calls", str(o["max_calls"])]),
             ("korail", "코레일 제안요청서", "korail_rfps", ["--begin", korail_begin]),
             ("docs", "나라장터 제안요청서", "g2b_docs", ["--all-fields", "--limit", str(o["docs_limit"]), "--lock"]),
+            # 새로 들어온 사업의 분야·사업유형 (안 하면 유지보수 사업이 동향 리포트 2부에 섞이고 분야가 비어 '기타'로 셈)
+            ("classify", "사업 분류", "classify_projects", []),
             ("hot", "IT 뉴스 기사·업계 동향 용어", "hot_terms", []),   # 기사 모으기(fetch_news) 포함
             # 하루 최대 8,000개 (약 16분, 제안요청서 200건이면 요구사항 약 5,000개). 처음 전체 색인은 따로: python manage.py embed_requirements
             ("embed", "요구사항 검색 색인", "embed_requirements", ["--limit", "8000"]),
