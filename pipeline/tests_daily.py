@@ -173,3 +173,40 @@ class ScheduleTaskTests(TestCase):
         self.assertIn("상태 : Ready", out)
         run, out = self.ps("--run-now")
         self.assertIn("Start-ScheduledTask -TaskName 'RFP-Trend-Daily'", run.call_args.args[0][4])
+
+    def test_backfill_task_runs_at_logon_without_time_limit(self):
+        run, out = self.ps("--backfill", "--install")
+        script = run.call_args.args[0][4]
+        for part in ("Register-ScheduledTask -TaskName 'RFP-Trend-Backfill'", "-AtLogOn", "$t.Delay = 'PT5M'",
+                     "run_daily.py\" --backfill", "-ExecutionTimeLimit (New-TimeSpan -Seconds 0)",
+                     "-MultipleInstances IgnoreNew"):
+            self.assertIn(part, script)
+        self.assertNotIn("-Password", script)
+        self.assertIn("로그인할 때", out)
+        with self.assertRaises(CommandError):
+            self.ps("--backfill", "--news", "--status")
+
+
+class RunDailyBackfillTests(unittest.TestCase):
+    """run_daily.py --backfill: 제안요청서 전부·지난 기사 채우기를 나란히 실행하고 둘 다 기다림"""
+
+    def test_starts_both_and_waits(self):
+        import tempfile
+        from pathlib import Path
+        import run_daily
+        started = []
+
+        class P:
+            def __init__(self, cmd, **kw):
+                started.append(cmd)
+                self.kw = kw
+
+            def wait(self):
+                return 0
+
+        with tempfile.TemporaryDirectory() as d, mock.patch("subprocess.Popen", P):
+            self.assertEqual(run_daily.backfill(Path(d)), 0)
+            logs = sorted(p.name.split("_")[1] for p in Path(d).glob("backfill_*.log"))
+        self.assertEqual(logs, ["docs", "news"])
+        self.assertEqual([c[2:4] for c in started], [["g2b_docs", "--all-fields"], ["fetch_news", "--since"]])
+        self.assertIn("--lock", started[0])   # 매일 수집의 제안요청서 단계와 겹치지 않게

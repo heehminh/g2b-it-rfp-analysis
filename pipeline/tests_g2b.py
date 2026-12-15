@@ -239,8 +239,11 @@ class DocsTests(TestCase):
             self.assertIn("실행 중", out.getvalue())
         finally:
             held.release()
-        with mock.patch("pipeline.management.commands.g2b_docs.download", side_effect=self.fake_download) as dl:
-            call_command("g2b_docs", "--lock", stdout=StringIO())  # 풀리면 받음
+        # --lock-wait: 다른 받기가 끝나기를 기다렸다가 받음 (기다리는 동안 잠금이 풀림)
+        self.assertTrue(held.acquire())
+        with mock.patch("pipeline.management.commands.g2b_docs.time.sleep", side_effect=lambda s: held.release()), \
+                mock.patch("pipeline.management.commands.g2b_docs.download", side_effect=self.fake_download) as dl:
+            call_command("g2b_docs", "--lock", "--lock-wait", "5", stdout=StringIO())
         self.assertEqual(dl.call_count, 1)
         n.refresh_from_db()
         self.assertIsNotNone(n.docs_checked)

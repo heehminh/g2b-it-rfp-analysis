@@ -119,7 +119,7 @@ Django 관리자 화면(`/admin/`)은 쓰지 않습니다(주소 자체를 없�
 | `g2b_collect` | 나라장터 입찰공고(용역)·사전규격(용역) 중 정보화사업을 DB에 모음 (공공조달분류 'ICT 서비스'·SW사업 여부·세부품명·사업명 키워드). 구간(입찰 7일, 사전규격 30일)별로 받고 이미 받은 구간은 건너뛰어 이어 받음. 하루 호출 한도에 걸리면 멈췄다가 다음 실행에 이어서. 담당자 개인정보는 저장하지 않음 |
 | `g2b_docs` | DB에 모은 나라장터 공고 중 중점 분야(ERP·경영지원·업무포털·정보계, 정보시스템 구축·컨설팅) 건의 제안요청서·과업지시서만 받아 바로 텍스트 추출 → 요구사항 저장 (`--limit` 건씩, 최근 공고부터, 같은 사업은 한 번만) |
 | `collect_daily` | 매일 자동 수집: `g2b_collect` → `korail_rfps`(최근 60일) → `g2b_docs`(정보화 공고 전체에서 하루 200건, 한꺼번에 받기가 돌고 있으면 건너뜀) → `hot_terms`(IT 뉴스에서 업계 동향 용어 갱신). 한 단계가 실패해도 다음 단계 진행, 이미 실행 중이면 건너뜀. 기록은 관리 화면 '실행 기록'(`/manage/runs/`)(작업 daily)과 `05_산출물/logs/daily_YYYYMMDD.log` |
-| `schedule_task` | Windows 작업 스케줄러에 `collect_daily` 매일 실행 등록(`--install [--time HH:MM]`)·확인(`--status`)·지금 실행(`--run-now`)·삭제(`--remove`) |
+| `schedule_task` | Windows 작업 스케줄러에 `collect_daily` 매일 실행 등록(`--install [--time HH:MM]`)·확인(`--status`)·지금 실행(`--run-now`)·삭제(`--remove`). `--news` 는 기사만 몇 시간마다, `--backfill` 은 로그인할 때(5분 뒤) 밀린 것 이어 받기(제안요청서 전부 `g2b_docs --all-fields --limit 0 --lock` + 지난 기사 `fetch_news --since 2025-01-01`, 로그 `05_산출물/logs/backfill_*_YYYYMMDD.log`) |
 | `hot_terms` | 업계 동향 기술 용어 가져오기: IT 뉴스 기사를 모아 저장(`fetch_news`)하고 최근 30일 기사에서 RAG·피지컬 AI 같은 용어를 뽑아 DB에 반영 (`--no-fetch`: 저장된 기사로만) (`--dry-run`). `--report [--csv]` 는 업계 동향 용어가 나온 제안요청서·사업을 출력. 화면은 '업계 동향 용어'(`/trends/`), 잡음은 관리 화면 '업계 동향 용어'(`/manage/hot-terms/`)에서 상태를 '제외'로 |
 | `fetch_news` | IT 뉴스 기사 모으기(DB `NewsArticle`): IT 전문 매체 RSS 22곳 + 과기정통부 보도자료 + Google 뉴스 검색(검색어 = `articles.SEEDS` + '승인'한 업계 동향 용어, 마지막으로 받은 날부터 — 주말에 PC 를 꺼도 월요일에 채움, 2~14일). `--no-google` 피드만, `--since YYYY-MM-DD [--step 7] [--split]` 지난 기사 채우기(최근 기간부터, Google 이 막으면 멈추고 다시 실행하면 이어서), `--stats` 월별 건수. 같은 때 ITFIND 유관기관 보고서 RSS(정기간행물·기술·산업 동향·분석 리포트, DB `OrgReport`)도 받음, `--org-since YYYY-MM-DD` 는 지난 보고서를 ITFIND 웹 목록에서 채움(이어받기). 피드는 최근 기사만 주므로 `schedule_task --news --install` 로 3시간마다 받게 할 수 있음 |
 | `trend_keywords` | 동향 키워드 집계: IT 용어 사전(RAG·피지컬 AI·생성형 AI 등, 별칭 포함)의 용어가 사업(사업명·공고명·요구사항)에 몇 건 나오는지 월별/연별로 셈 (`--by year`, `--top N`, `--csv`). 용어 추가는 `99_참고자료/IT용어사전.csv` 에 `용어,별칭1|별칭2,분류` (사본 `IT용어사전.csv.bak` 을 자동으로 맞춰 둠) |
@@ -185,6 +185,7 @@ Django 관리자 화면(`/admin/`)은 쓰지 않습니다(주소 자체를 없�
 .venv\Scripts\python manage.py schedule_task --install        # 매일 07:30 실행 등록 (--time 12:10 처럼 바꿀 수 있음)
 .venv\Scripts\python manage.py schedule_task --status         # 마지막 실행 시각·결과·다음 실행
 .venv\Scripts\python manage.py schedule_task --remove         # 등록 삭제
+.venv\Scripts\python manage.py schedule_task --backfill --install   # PC 를 켜고 로그인할 때 밀린 것 이어 받기 (다 받은 뒤엔 --remove 해도 됨)
 ```
 
 - 작업 스케줄러가 창 없이(`pythonw`) `run_daily.py` 를 실행합니다. 현재 Windows 사용자로, 로그인해 있을 때만 실행하며 비밀번호를 저장하지 않습니다.

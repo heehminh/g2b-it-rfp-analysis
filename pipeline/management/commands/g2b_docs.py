@@ -6,6 +6,7 @@ DB에 모은 나라장터 공고 중 중점 분야(ERP·경영지원·업무포�
     python manage.py g2b_docs --all-fields --limit 50   # 중점 분야가 아닌 정보화 공고도
     python manage.py g2b_docs --notice R25BK00554056    # 이 공고만 (분야와 무관)
     python manage.py g2b_docs --all-fields --limit 0 --lock   # 남은 정보화 공고 전부 (오래 걸림, 멈추면 다시 실행하면 이어 받음)
+    (PC 를 켤 때 자동으로 이어 받기: python manage.py schedule_task --backfill --install)
 
 - 같은 공고번호는 가장 큰 차수만 받고, 취소공고는 건너뜁니다.
 - 이미 요구사항이 저장된 사업은 건너뜁니다 (사전규격·입찰공고에 같은 제안요청서가 두 번 들어가지 않게).
@@ -35,6 +36,7 @@ from pipeline.sources.http import download, download_if, safe_name
 DEFAULT_SINCE = "20250101"
 DELAY = 1.0
 CHUNK = 500
+LOCK_POLL = 30   # --lock-wait 때 몇 초마다 다시 볼지
 
 
 def ymd(s: str) -> date:
@@ -144,6 +146,8 @@ class Command(BaseCommand):
                             help="입찰공고 첨부 파일명에 제안요청서형이 없는 공고도 받기 (기본은 뺌)")
         parser.add_argument("--lock", action="store_true",
                             help="다른 받기(--lock)가 실행 중이면 건너뜀 (매일 수집·한꺼번에 받기가 같은 공고를 겹쳐 받지 않게)")
+        parser.add_argument("--lock-wait", type=int, default=0, metavar="분",
+                            help="--lock 일 때 다른 받기가 끝나기를 최대 몇 분 기다릴지 (기본 0: 바로 건너뜀)")
         parser.add_argument("--notice", nargs="*", metavar="공고번호",
                             help="이 공고번호만 받음 (중점 분야 여부·이미 확인했는지와 무관, 같은 번호는 가장 큰 차수)")
 
@@ -151,7 +155,11 @@ class Command(BaseCommand):
         if o["lock"] and not o["list_only"]:
             from pipeline.management.commands.collect_daily import Lock, log_dir
             lock = Lock(log_dir() / "g2b_docs.lock")
-            if not lock.acquire():
+            waited = 0
+            while not lock.acquire() and waited < o["lock_wait"] * 60:
+                time.sleep(LOCK_POLL)
+                waited += LOCK_POLL
+            if not lock.f:
                 self.stdout.write("다른 제안요청서 받기가 실행 중이라 이번에는 건너뜁니다.")
                 return
             try:

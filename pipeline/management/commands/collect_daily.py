@@ -175,9 +175,9 @@ class Command(BaseCommand):
     @staticmethod
     def _cleanup(logs):
         limit = date.today() - timedelta(days=KEEP_LOG_DAYS)
-        for f in logs.glob("daily_*.log"):
+        for f in [*logs.glob("daily_*.log"), *logs.glob("backfill_*_*.log")]:   # 이어 받기 로그(run_daily --backfill)도
             try:
-                if datetime.strptime(f.stem[6:], "%Y%m%d").date() < limit:
+                if datetime.strptime(f.stem[-8:], "%Y%m%d").date() < limit:
                     f.unlink()
             except ValueError:
                 continue
