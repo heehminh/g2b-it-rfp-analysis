@@ -1,0 +1,69 @@
+"""IT 뉴스 기사 모으기 (NewsArticle 에 쌓음)
+
+    python manage.py fetch_news                       # RSS 피드 전부 + Google 뉴스(검색어마다 최근 2일)
+    python manage.py fetch_news --no-google           # RSS 피드만 (몇 초)
+    python manage.py fetch_news --since 2026-06-01    # 지난 기사 채우기: Google 뉴스를 7일씩 나눠 검색
+    python manage.py fetch_news --since 2026-11-01 --step 3 --split --query "모두의 AI" --query "피클 에이전트"
+    python manage.py fetch_news --stats               # 저장된 기사 수 (월별·수집처별)
+
+피드는 최근 기사만 주므로(어떤 곳은 그날 것만) 하루 여러 번 받는 것이 좋다:
+매일 자동 수집(collect_daily)에 들어 있고, 따로 'schedule_task --install-news' 로 몇 시간마다 돌릴 수 있다.
+검색어는 articles.SEEDS + 관리 화면에서 '승인'한 업계 동향 용어.
+"""
+from collections import Counter
+from datetime import date
+
+from django.core.management.base import BaseCommand, CommandError
+from django.db.models import Count
+from django.db.models.functions import TruncMonth
+
+from ... import articles
+from ...models import NewsArticle
+
+
+class Command(BaseCommand):
+    help = "IT 뉴스 기사를 모아 저장 (RSS + Google 뉴스 검색)"
+
+    def add_arguments(self, parser):
+        parser.add_argument("--no-google", action="store_true", help="Google 뉴스 검색은 하지 않음")
+        parser.add_argument("--days", type=int, default=2, help="평소 수집 때 Google 뉴스에서 볼 최근 일수 (기본 2)")
+        parser.add_argument("--since", help="지난 기사 채우기 시작일 YYYY-MM-DD (Google 뉴스 검색)")
+        parser.add_argument("--until", help="지난 기사 채우기 끝일 (기본 오늘)")
+        parser.add_argument("--step", type=int, default=7, help="지난 기사 채우기 때 한 번에 물을 기간(일, 기본 7)")
+        parser.add_argument("--split", action="store_true", help="한 기간에 100건이 꽉 차면 반으로 나눠 다시 물음 (요청 수 늘어남)")
+        parser.add_argument("--query", action="append", help="검색어 직접 지정 (여러 번 가능). 없으면 기본 검색어 전부")
+        parser.add_argument("--pause", type=float, default=articles.GOOGLE_PAUSE, help="검색 사이 쉬는 초 (기본 %(default)s)")
+        parser.add_argument("--restart", action="store_true", help="지난 기사 채우기를 처음부터 (다 받은 기간 기록 무시)")
+        parser.add_argument("--stats", action="store_true", help="저장된 기사 수만 보기")
+
+    def handle(self, *a, **o):
+        if o["stats"]:
+            return self.stats()
+        log = lambda name, e: self.stderr.write(f"[{name}] 받지 못함: {e}")
+        if o["since"]:
+            try:
+                since = date.fromisoformat(o["since"])
+                until = date.fromisoformat(o["until"]) if o["until"] else None
+            except ValueError:
+                raise CommandError("날짜는 YYYY-MM-DD 로 적어 주세요.")
+            qs = o["query"] or articles.queries()
+            self.stdout.write(f"지난 기사 채우기: {since} ~ {until or date.today()}, 검색어 {len(qs)}개, {o['step']}일씩")
+            r = articles.backfill(since, until, o["step"], qs, log, split=o["split"], pause=o["pause"], resume=not o["restart"],
+                                  progress=lambda a, b, k: self.stdout.write(f"  {a} ~ {b}  새 기사 {k:,}건", ending="\n") or self.stdout.flush())
+            msg = f"새로 저장 {r['new']:,}건 (요청 {r['requests']:,}번) · 전체 {NewsArticle.objects.count():,}건"
+            if r["blocked"]:
+                self.stdout.write(self.style.WARNING(msg + " — Google 이 막아서 멈췄습니다. 나중에 같은 명령을 다시 실행하면 이어서 받습니다."))
+            else:
+                self.stdout.write(self.style.SUCCESS(msg))
+            return
+        r = articles.collect(o["days"], google=not o["no_google"], log=log)
+        self.stdout.write(self.style.SUCCESS(
+            f"받은 기사: 피드 {r['feeds']:,}건 · Google 뉴스 {r['google']:,}건 → 새로 저장 {r['new']:,}건 "
+            f"(전체 {NewsArticle.objects.count():,}건)" + (" — Google 이 막아서 일부만 받음" if r["blocked"] else "")))
+
+    def stats(self):
+        self.stdout.write(f"전체 {NewsArticle.objects.count():,}건")
+        for r in NewsArticle.objects.annotate(m=TruncMonth("day")).values("m").annotate(n=Count("id")).order_by("m"):
+            self.stdout.write(f"  {r['m']:%Y-%m}  {r['n']:>7,}건")
+        src = Counter(NewsArticle.objects.values_list("source", flat=True))
+        self.stdout.write("수집처: " + ", ".join(f"{k} {v:,}" for k, v in src.most_common()))

@@ -4,6 +4,7 @@
     .venv\\Scripts\\pythonw.exe run_daily.py      # schedule_task --install 이 이렇게 등록함
     .venv\\Scripts\\python.exe run_daily.py       # 직접 실행해도 됨 (화면에 진행 상황 표시)
     .venv\\Scripts\\python.exe run_daily.py --skip korail docs   # collect_daily 옵션을 그대로 넘김
+    .venv\\Scripts\\pythonw.exe run_daily.py --news   # IT 뉴스 기사만 모으기 (schedule_task --news --install 이 등록, 몇 시간마다)
 
 수집 내용은 collect_daily 가 05_산출물/logs/daily_YYYYMMDD.log 에 남깁니다.
 pythonw 에는 화면이 없으므로, 그 로그를 열기 전에 난 오류(설정·DB 문제 등)는
@@ -31,7 +32,10 @@ def main(argv):
         import django
         django.setup()
         from django.core.management import call_command
-        call_command("collect_daily", *argv)
+        if argv[:1] == ["--news"]:
+            call_command("fetch_news", "--no-google", *argv[1:])
+        else:
+            call_command("collect_daily", *argv)
     except BaseException:
         sys.stderr.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] 자동 수집 오류\n{traceback.format_exc()}")
         sys.stderr.flush()

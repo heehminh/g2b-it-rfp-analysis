@@ -7,6 +7,9 @@ Windows 작업 스케줄러에 매일 자동 수집(collect_daily) 등록·확�
     python manage.py schedule_task --run-now               # 지금 한 번 실행
     python manage.py schedule_task --remove
     python manage.py schedule_task --print                 # 등록할 스크립트만 보기
+    python manage.py schedule_task --news --install        # IT 뉴스 기사만 3시간마다 모으기 (피드는 최근 기사만 줘서 하루 1번이면 빠짐)
+    python manage.py schedule_task --news --install --every 2 --time 06:00
+    python manage.py schedule_task --news --status | --run-now | --remove
 
 - 창 없이(pythonw) 저장소의 run_daily.py 를 실행합니다. 결과는 05_산출물/logs/daily_YYYYMMDD.log 와
   관리자 화면 '실행 기록'(작업 daily)에서 봅니다.
@@ -22,35 +25,45 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 TASK = "RFP-Trend-Daily"
+TASK_NEWS = "RFP-Trend-News"
 
 
 def ps_quote(s: str) -> str:
     return "'" + str(s).replace("'", "''") + "'"
 
 
-def install_script(time: str) -> str:
+def install_script(time: str, news: bool = False, every: int = 3) -> str:
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     if not pythonw.exists():
         pythonw = Path(sys.executable)
     script = settings.BASE_DIR / "run_daily.py"
-    arg = f'"{script}"'
+    arg = f'"{script}"' + (" --news" if news else "")
+    task = TASK_NEWS if news else TASK
+    trigger = (f"$t = New-ScheduledTaskTrigger -Once -At {ps_quote(time)} -RepetitionInterval (New-TimeSpan -Hours {int(every)})"
+               if news else f"$t = New-ScheduledTaskTrigger -Daily -At {ps_quote(time)}")
+    desc = ("정보화사업 동향: IT 뉴스 기사 모으기 (python manage.py fetch_news --no-google)" if news
+            else "정보화사업 동향: 나라장터·코레일 자동 수집 (python manage.py collect_daily)")
     return "\n".join([
         f"$a = New-ScheduledTaskAction -Execute {ps_quote(pythonw)} -Argument {ps_quote(arg)} "
         f"-WorkingDirectory {ps_quote(settings.BASE_DIR)}",
-        f"$t = New-ScheduledTaskTrigger -Daily -At {ps_quote(time)}",
+        trigger,
         "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew "
         "-ExecutionTimeLimit (New-TimeSpan -Hours 4) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries",
-        f"Register-ScheduledTask -TaskName {ps_quote(TASK)} -Action $a -Trigger $t -Settings $s "
-        f"-Description {ps_quote('정보화사업 동향: 나라장터·코레일 자동 수집 (python manage.py collect_daily)')} -Force | Out-Null",
-        f"Get-ScheduledTask -TaskName {ps_quote(TASK)} | Get-ScheduledTaskInfo | "
+        f"Register-ScheduledTask -TaskName {ps_quote(task)} -Action $a -Trigger $t -Settings $s "
+        f"-Description {ps_quote(desc)} -Force | Out-Null",
+        f"Get-ScheduledTask -TaskName {ps_quote(task)} | Get-ScheduledTaskInfo | "
         "Select-Object TaskName, NextRunTime | Format-List",
     ])
 
 
-STATUS = (f"$t = Get-ScheduledTask -TaskName {ps_quote(TASK)} -ErrorAction Stop; "
-          "$i = $t | Get-ScheduledTaskInfo; "
-          "[pscustomobject]@{상태=$t.State; 마지막실행=$i.LastRunTime; 결과코드=$i.LastTaskResult; 다음실행=$i.NextRunTime} "
-          "| Format-List")
+def status_script(task: str = TASK) -> str:
+    return (f"$t = Get-ScheduledTask -TaskName {ps_quote(task)} -ErrorAction Stop; "
+            "$i = $t | Get-ScheduledTaskInfo; "
+            "[pscustomobject]@{상태=$t.State; 마지막실행=$i.LastRunTime; 결과코드=$i.LastTaskResult; 다음실행=$i.NextRunTime} "
+            "| Format-List")
+
+
+STATUS = status_script()
 
 
 def powershell(script: str) -> subprocess.CompletedProcess:
@@ -69,33 +82,39 @@ class Command(BaseCommand):
         g.add_argument("--run-now", action="store_true", help="지금 한 번 실행")
         g.add_argument("--remove", action="store_true", help="등록 삭제")
         g.add_argument("--print", action="store_true", help="등록할 PowerShell 스크립트만 출력 (등록하지 않음)")
-        parser.add_argument("--time", default="07:30", help="매일 실행 시각 HH:MM (기본 07:30)")
+        parser.add_argument("--time", default="07:30", help="매일 실행 시각 HH:MM (기본 07:30). --news 면 첫 실행 시각")
+        parser.add_argument("--news", action="store_true", help="매일 자동 수집 대신 'IT 뉴스 기사 모으기' 작업을 다룸")
+        parser.add_argument("--every", type=int, default=3, help="--news 작업을 몇 시간마다 (기본 3)")
 
     def handle(self, *args, **o):
         if sys.platform != "win32":
             raise CommandError("Windows 작업 스케줄러용입니다. 다른 OS에서는 cron 으로 collect_daily 를 실행하세요.")
+        task = TASK_NEWS if o["news"] else TASK
+        if not 1 <= o["every"] <= 24:
+            raise CommandError("--every 는 1~24 시간입니다.")
         if o["install"] or o["print"]:
             if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", o["time"]):
                 raise CommandError("--time 은 HH:MM 형식입니다 (예: 07:30).")
             if o["print"]:
-                self.stdout.write(install_script(o["time"]))
+                self.stdout.write(install_script(o["time"], o["news"], o["every"]))
                 return
-            r = powershell(install_script(o["time"]))
-            done = f"등록했습니다: 매일 {o['time']} '{TASK}'"
+            r = powershell(install_script(o["time"], o["news"], o["every"]))
+            done = (f"등록했습니다: {o['time']} 부터 {o['every']}시간마다 '{task}'" if o["news"]
+                    else f"등록했습니다: 매일 {o['time']} '{task}'")
         elif o["status"]:
-            r = powershell(STATUS)
+            r = powershell(status_script(task))
             done = ""
         elif o["run_now"]:
-            r = powershell(f"Start-ScheduledTask -TaskName {ps_quote(TASK)}")
+            r = powershell(f"Start-ScheduledTask -TaskName {ps_quote(task)}")
             done = "시작했습니다. 결과는 05_산출물/logs/daily_YYYYMMDD.log 에서 확인하세요."
         else:
-            r = powershell(f"Unregister-ScheduledTask -TaskName {ps_quote(TASK)} -Confirm:$false")
-            done = f"삭제했습니다: '{TASK}'"
+            r = powershell(f"Unregister-ScheduledTask -TaskName {ps_quote(task)} -Confirm:$false")
+            done = f"삭제했습니다: '{task}'"
         if r.returncode != 0:
             msg = (r.stderr or r.stdout).strip()
             # 오류 문장은 Windows 언어마다 달라서 언어와 무관한 오류 ID로 확인
             if "CmdletizationQuery_NotFound" in msg or "ObjectNotFound" in msg:
-                raise CommandError(f"'{TASK}' 작업이 등록되어 있지 않습니다. --install 로 등록하세요.")
+                raise CommandError(f"'{task}' 작업이 등록되어 있지 않습니다. --install 로 등록하세요.")
             raise CommandError(f"작업 스케줄러 오류 (회사 보안 정책으로 막혔을 수 있음):\n{msg[:800]}")
         if r.stdout.strip():
             self.stdout.write(r.stdout.strip())

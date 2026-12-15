@@ -1,46 +1,106 @@
-"""IT 뉴스 RSS: 업계에서 요즘 나오는 말을 뽑기 위한 기사 제목·요약"""
+"""IT 뉴스: RSS 피드 + Google 뉴스 검색 RSS 에서 기사 제목·요약을 받는다 (저장은 pipeline.articles).
+
+- FEEDS: IT 전문 매체·정책 보도자료 피드만 넣는다. 종합 뉴스(속보·산업 전체)는 정치·경제 말이 섞여 용어가 흐려지므로 넣지 않음.
+  2026-12-15 에 확인: 디지털데일리·보안뉴스는 RSS 주소가 HTML 을 돌려주고, 매일경제·바이라인·플래텀은 403 이라 뺐다.
+- 피드는 최근 기사(보통 20~100건, 어떤 곳은 그날 것만)만 주므로 자주 받아 쌓아야 빠지는 기사가 없다.
+- Google 뉴스 검색은 검색어 하나에 최대 100건, after:/before: 로 기간을 정할 수 있어 지난 기사를 채우는 데 쓴다.
+"""
 import html
 import re
+import urllib.parse
 import xml.etree.ElementTree as ET
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 from .http import fetch
+
+KST = timezone(timedelta(hours=9))
 
 FEEDS = {
     "전자신문 SW": "https://rss.etnews.com/04043.xml",
     "전자신문 AI": "https://rss.etnews.com/04046.xml",
     "전자신문 보안": "https://rss.etnews.com/04045.xml",
+    "전자신문 IT": "https://rss.etnews.com/02.xml",
+    "전자신문 통신": "https://rss.etnews.com/03.xml",
+    "전자신문 SW·IT": "https://rss.etnews.com/04.xml",
+    "전자신문 전체": "https://rss.etnews.com/Section901.xml",
+    "전자신문 속보": "https://rss.etnews.com/Section902.xml",
     "ZDNet Korea": "https://feeds.feedburner.com/zdkorea",
     "ITWorld": "https://www.itworld.co.kr/feed",
+    "CIO Korea": "https://www.ciokorea.com/feed",
+    "아이뉴스24 IT": "https://www.inews24.com/rss/news_it.xml",
+    "블로터": "https://www.bloter.net/rss/allArticle.xml",
+    "AI타임스": "https://www.aitimes.com/rss/allArticle.xml",
+    "인공지능신문": "https://www.aitimes.kr/rss/allArticle.xml",
+    "데일리시큐": "https://www.dailysecu.com/rss/allArticle.xml",
+    "IT조선": "https://it.chosun.com/rss/allArticle.xml",
+    "디지털투데이": "https://www.digitaltoday.co.kr/rss/allArticle.xml",
+    "데이터넷": "https://www.datanet.co.kr/rss/allArticle.xml",
+    "컴퓨터월드": "https://www.comworld.co.kr/rss/allArticle.xml",
+    "IT비즈뉴스": "https://www.itbiznews.com/rss/allArticle.xml",
+    "한국경제 IT": "https://www.hankyung.com/feed/it",
+    "과기정통부 보도자료": "https://www.msit.go.kr/user/rss/rss.do?bbsSeqNo=94",
 }
+
+GOOGLE = "Google 뉴스"
+GOOGLE_URL = "https://news.google.com/rss/search?q={q}&hl=ko&gl=KR&ceid=KR:ko"
 
 
 def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
 
 
+def parse_day(s: str) -> date | None:
+    """RSS 날짜 → 한국 날짜. RFC 822('Mon, 07 Dec 2026 09:00:00 +0900', GMT 포함)와
+    '2026-12-15 14:05:23'(한국 언론 CMS, 시간대 없음 = 한국 시간) 둘 다 읽는다"""
+    s = (s or "").strip()
+    if not s:
+        return None
+    try:
+        d = parsedate_to_datetime(s)
+        return (d.astimezone(KST) if d.tzinfo else d).date()
+    except (TypeError, ValueError, IndexError):
+        pass
+    m = re.match(r"(\d{4})[-./](\d{1,2})[-./](\d{1,2})", s)
+    if m:
+        try:
+            return date(*map(int, m.groups()))
+        except ValueError:
+            return None
+    try:
+        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return (d.astimezone(KST) if d.tzinfo else d).date()
+    except ValueError:
+        return None
+
+
 def parse_rss(data: bytes) -> list[dict]:
-    """RSS 2.0 → [{title, desc, day}]"""
+    """RSS 2.0 → [{title, desc, day, link, press}] (press 는 Google 뉴스의 <source> 언론사, 없으면 '')"""
     out = []
     for it in ET.fromstring(data).iter("item"):
-        try:
-            day = parsedate_to_datetime(it.findtext("pubDate") or "").date()
-        except (TypeError, ValueError):
-            day = None
-        out.append({"title": _clean(it.findtext("title")), "desc": _clean(it.findtext("description")), "day": day,
-                    "link": (it.findtext("link") or "").strip()})
+        out.append({"title": _clean(it.findtext("title")), "desc": _clean(it.findtext("description")),
+                    "day": parse_day(it.findtext("pubDate")), "link": (it.findtext("link") or "").strip(),
+                    "press": _clean(it.findtext("source"))})
     return out
 
 
-def _title_key(title: str) -> str:
-    return re.sub(r"\s+", "", title).lower()
+def title_key(title: str, press: str = "") -> str:
+    """같은 기사인지 볼 제목 열쇠: Google 뉴스 제목 끝의 ' - 언론사' 를 떼고 띄어쓰기·문장부호를 무시"""
+    t = title or ""
+    if press and t.endswith(" - " + press):
+        t = t[: -len(press) - 3]
+    return re.sub(r"[\s\W_]+", "", t).lower()
+
+
+def _title_key(title: str) -> str:   # 옛 이름 (테스트·다른 곳 호환)
+    return title_key(title)
 
 
 def fetch_all(feeds=None, log=None) -> list[dict]:
     """모든 피드의 기사. 한 피드가 실패해도 나머지는 계속 (log(이름, 오류) 로 알림).
     같은 기사가 여러 피드에 실리므로(전자신문 SW·AI·보안 등) 링크나 제목이 같으면 한 번만 넣는다.
-    그러지 않으면 기사 1건이 피드 3곳에 실린 것만으로 '기사 3건 이상' 기준을 넘는다"""
+    그러지 않으면 기사 1건이 피드 3곳에 실린 것만으로 '기사 3건 이상' 기준을 넘는다.
+    각 기사에 source(피드 이름)를 붙인다"""
     items, seen = [], set()
     for name, url in (feeds or FEEDS).items():
         try:
@@ -51,11 +111,25 @@ def fetch_all(feeds=None, log=None) -> list[dict]:
                 log(name, e)
             continue
         for it in got:
-            keys = {("t", _title_key(it["title"]))} if it["title"] else set()
+            keys = {("t", title_key(it["title"]))} if it["title"] else set()
             if it["link"]:
                 keys.add(("l", it["link"]))
             if keys & seen:
                 continue
             seen |= keys
-            items.append(it)
+            items.append({**it, "source": name, "press": it.get("press") or name.split()[0]})
     return items
+
+
+def google_search(query: str, after: date | None = None, before: date | None = None, timeout: int = 30) -> list[dict]:
+    """Google 뉴스 검색 RSS (최대 100건). after·before 는 기간(before 날은 빠짐).
+    제목 끝의 ' - 언론사' 는 떼고 press 에 넣는다. 요약은 제목과 같은 말뿐이라 비운다.
+    HTTP 오류(429 등)는 그대로 올려 보내 부르는 쪽이 멈출 수 있게 한다"""
+    q = query + (f" after:{after:%Y-%m-%d}" if after else "") + (f" before:{before:%Y-%m-%d}" if before else "")
+    data, _ = fetch(GOOGLE_URL.format(q=urllib.parse.quote(q)), timeout=timeout, retries=2)
+    out = []
+    for it in parse_rss(data):
+        press = it["press"]
+        title = it["title"][: -len(press) - 3] if press and it["title"].endswith(" - " + press) else it["title"]
+        out.append({**it, "title": title, "desc": "", "source": GOOGLE, "query": query})
+    return out

@@ -392,6 +392,11 @@ class HotTerm(models.Model):
     last_seen = models.DateField("마지막 확인일", null=True, blank=True)
     status = models.CharField("상태", max_length=10, choices=Status.choices, default=Status.AUTO,
                               help_text="잡음이면 '제외'. 제외한 용어는 다시 수집해도 살아나지 않음")
+    definition = models.TextField("설명", blank=True, help_text="이 용어가 무엇인지 한두 문장. 리포트 워드클라우드·용어 화면에 보임")
+    definition_by = models.CharField("설명 출처", max_length=10, blank=True,
+                                     help_text="manual=사람이 씀, ai=로컬 AI 초안(기사 근거), builtin=기본 설명")
+    search = models.CharField("뉴스 검색어", max_length=100, blank=True,
+                              help_text="Google 뉴스에서 이 용어 기사를 모을 때 쓸 검색어 (비우면 용어 이름). '승인' 용어만 검색함")
     updated = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -400,6 +405,27 @@ class HotTerm(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class NewsArticle(models.Model):
+    """IT 뉴스 기사 (RSS·Google 뉴스 검색). 업계 동향 용어를 뽑고, 리포트 워드클라우드·용어 설명의 근거 기사로 쓴다.
+    같은 기사는 링크나 제목(띄어쓰기·꼬리 언론사 이름 무시)이 같으면 한 번만 저장한다 (news.title_key)."""
+    title = models.CharField("제목", max_length=500)
+    desc = models.TextField("요약", blank=True)
+    link = models.CharField("링크", max_length=1000, unique=True)
+    title_key = models.CharField(max_length=500, db_index=True)
+    source = models.CharField("수집처", max_length=50, help_text="RSS 피드 이름 또는 'Google 뉴스'")
+    press = models.CharField("언론사", max_length=100, blank=True)
+    query = models.CharField("검색어", max_length=100, blank=True, help_text="Google 뉴스 검색으로 모은 기사의 검색어")
+    day = models.DateField("기사 날짜", db_index=True, help_text="기사 날짜를 알 수 없으면 수집한 날")
+    fetched = models.DateTimeField("수집 시각", auto_now_add=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "뉴스 기사"
+        ordering = ["-day", "-id"]
+
+    def __str__(self):
+        return self.title
 
 
 class StdRequirement(models.Model):

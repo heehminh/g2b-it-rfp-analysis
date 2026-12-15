@@ -137,3 +137,107 @@ class HotTermManageTests(StaffMixin, TestCase):
         r = self.client.get(r["Location"])
         self.assertContains(r, f'<tr id="ht-{self.t.pk}" class="just-saved">')
         self.assertNotContains(r, "hl=")           # 다음 저장의 back 에는 이전 표시가 남지 않음
+
+
+class NewsArticleTests(TestCase):
+    """IT 뉴스 기사 저장 (articles·sources.news)"""
+
+    def test_parse_day_formats(self):
+        self.assertEqual(news.parse_day("Mon, 07 Dec 2026 09:00:00 +0900"), date(2026, 12, 7))
+        self.assertEqual(news.parse_day("2026-12-15 14:05:23"), date(2026, 12, 15))       # 한국 언론 CMS 형식
+        self.assertEqual(news.parse_day("Mon, 14 Dec 2026 19:30:00 GMT"), date(2026, 12, 15))   # GMT → 한국 날짜
+        self.assertIsNone(news.parse_day(""))
+        self.assertIsNone(news.parse_day("언젠가"))
+
+    def test_title_key_drops_google_press_tail(self):
+        self.assertEqual(news.title_key("'모두의 AI' 15일 출시 - 경향신문", "경향신문"), news.title_key("'모두의 AI'  15일 출시!"))
+
+    def test_google_search_strips_press(self):
+        from unittest import mock
+        rss = ('<?xml version="1.0"?><rss><channel><item><title>피클 120만명 돌파 - 매일일보</title><link>https://news.google.com/a</link>'
+               '<pubDate>Mon, 14 Dec 2026 19:30:00 GMT</pubDate><description>&lt;a&gt;피클 120만명 돌파&lt;/a&gt; 매일일보</description>'
+               '<source url="https://www.m-i.kr">매일일보</source></item></channel></rss>').encode()
+        with mock.patch.object(news, "fetch", return_value=(rss, {})) as f:
+            got = news.google_search("피클 에이전트", date(2026, 12, 1), date(2026, 12, 8))
+        self.assertIn("after%3A2026-12-01", f.call_args[0][0])
+        self.assertEqual(got[0]["title"], "피클 120만명 돌파")
+        self.assertEqual((got[0]["press"], got[0]["desc"], got[0]["query"], got[0]["day"]),
+                         ("매일일보", "", "피클 에이전트", date(2026, 12, 15)))
+
+    def test_save_items_skips_same_link_or_title(self):
+        from . import articles
+        from .models import NewsArticle
+        a = {"title": "피지컬 AI 투자 확대", "desc": "d", "link": "https://x.kr/1", "day": date(2026, 12, 1), "source": "A"}
+        self.assertEqual(articles.save_items([a]), 1)
+        again = [a, dict(a, link="https://x.kr/other"),                                   # 같은 제목, 다른 링크
+                 {"title": "피지컬 AI 투자 확대 - 블로터", "press": "블로터", "link": "https://news.google.com/z",
+                  "source": news.GOOGLE},                                                  # Google 뉴스 꼬리만 다름
+                 dict(a, title="다른 기사", link="https://x.kr/1"),                        # 같은 링크
+                 {"title": "날짜 없는 기사", "link": "https://x.kr/3", "source": "A"}]
+        self.assertEqual(articles.save_items(again, today=date(2026, 12, 15)), 1)
+        self.assertEqual(NewsArticle.objects.count(), 2)
+        self.assertEqual(NewsArticle.objects.get(title="날짜 없는 기사").day, date(2026, 12, 15))   # 날짜를 모르면 수집한 날
+
+    def test_rank_ignores_term_of_its_own_search_query(self):
+        """'피클 에이전트' 로 모은 기사는 '피클 에이전트'·그 안의 말을 세지 않는다 (검색어가 스스로 용어를 살리지 않게)"""
+        items = [{"title": f"RAG 와 피지컬 AI {i}", "desc": "", "day": date(2026, 12, i), "query": "피지컬 AI"} for i in (1, 2, 3)]
+        self.assertEqual(hotterms.rank(items, 3), [("RAG", 3, date(2026, 12, 3))])
+
+    def test_backfill_splits_full_windows(self):
+        from unittest import mock
+        from . import articles
+        calls = []
+
+        def fake(q, after, before):
+            calls.append((after, before))
+            n = 100 if (before - after).days > 2 else 5
+            return [{"title": f"{q} {after} {before} {i}", "link": f"https://x/{after}{before}{i}", "day": after,
+                     "source": news.GOOGLE, "query": q} for i in range(n)]
+        with mock.patch.object(articles.news, "google_search", side_effect=fake):
+            r = articles.backfill(date(2026, 12, 1), date(2026, 12, 7), step=7, qs=["AI"], split=True, pause=0, resume=False)
+            self.assertEqual(calls[0], (date(2026, 12, 1), date(2026, 12, 8)))
+            self.assertGreater(len(calls), 1)
+            calls.clear()
+            articles.backfill(date(2026, 12, 1), date(2026, 12, 7), step=7, qs=["AI"], pause=0, resume=False)   # split 없으면 한 번
+            self.assertEqual(len(calls), 1)
+        self.assertGreater(r["new"], 100)
+        self.assertFalse(r["blocked"])
+
+    def test_backfill_newest_first_resume_and_stop_when_blocked(self):
+        import tempfile
+        import urllib.error
+        from pathlib import Path
+        from unittest import mock
+        from . import articles
+        self.assertEqual(articles.windows(date(2026, 11, 1), date(2026, 11, 20), 7),
+                         [(date(2026, 11, 15), date(2026, 11, 21)), (date(2026, 11, 8), date(2026, 11, 15)),
+                          (date(2026, 11, 1), date(2026, 11, 8))])
+        calls = []
+
+        def fake(q, after, before):
+            calls.append((q, after))
+            if len(calls) == 3:
+                raise urllib.error.HTTPError("u", 429, "Too Many Requests", {}, None)
+            return [{"title": f"{q} {after}", "link": f"https://x/{q}{after}", "day": after, "source": news.GOOGLE}]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(articles, "_done_path", lambda: Path(tmp) / "done.json"), \
+                mock.patch.object(articles.news, "google_search", side_effect=fake):
+            r = articles.backfill(date(2026, 11, 1), date(2026, 11, 20), 7, ["A", "B"], pause=0, backoff=0, tries=1)
+            self.assertTrue(r["blocked"])
+            self.assertEqual((r["new"], r["requests"]), (2, 2))          # 첫 기간(A·B)을 받고 둘째 기간에서 막힘
+            self.assertEqual(calls[:2], [("A", date(2026, 11, 15)), ("B", date(2026, 11, 15))])
+            calls.clear()
+            calls.append("skip")                                            # 다음 실행에서는 막히지 않게
+            r = articles.backfill(date(2026, 11, 1), date(2026, 11, 20), 7, ["A", "B"], pause=0, backoff=0, tries=1)
+            self.assertNotIn(("A", date(2026, 11, 15)), calls)               # 다 받은 (검색어, 기간)은 건너뜀
+            self.assertFalse(r["blocked"])
+            self.assertEqual(r["requests"], 4)
+
+    def test_queries_include_approved_terms_once(self):
+        from . import articles
+        HotTerm.objects.create(name="피클", search="피클 에이전트", status=HotTerm.Status.APPROVED)
+        HotTerm.objects.create(name="MCP", status=HotTerm.Status.APPROVED)
+        HotTerm.objects.create(name="통해 AI")                                   # 자동 상태는 검색하지 않음
+        qs = articles.queries()
+        self.assertEqual(qs.count("피클 에이전트"), 1)
+        self.assertIn("MCP", qs)
+        self.assertNotIn("통해 AI", qs)

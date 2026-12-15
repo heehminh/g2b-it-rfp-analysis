@@ -48,11 +48,16 @@ def extract(text: str) -> set:
 
 
 def rank(items, min_articles: int = MIN_ARTICLES) -> list[tuple]:
-    """기사 목록 → [(용어, 기사 수, 마지막 날짜)] 기사 수 많은 순"""
+    """기사 목록 → [(용어, 기사 수, 마지막 날짜)] 기사 수 많은 순.
+    Google 뉴스에서 어떤 검색어로 모은 기사는 그 검색어 안에 든 용어의 수에는 넣지 않는다
+    (검색어로 모았으니 당연히 나오는 것 — 세면 한 번 올라온 용어가 영영 떨어지지 않음)"""
     count, last, names = defaultdict(int), {}, {}
     for it in items:
+        q = _key(it.get("query") or "")
         for w in extract(f"{it['title']} {it['desc']}"):
             k = _key(w)
+            if q and k in q:
+                continue
             count[k] += 1
             names.setdefault(k, w)
             if it.get("day") and it["day"] > last.get(k, it["day"].min):

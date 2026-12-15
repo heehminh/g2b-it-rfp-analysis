@@ -1,7 +1,8 @@
 """업계 동향 용어 가져오기 + 제안요청서에서 찾기
 
-    python manage.py hot_terms                # IT 뉴스 RSS에서 용어를 뽑아 DB에 반영
-    python manage.py hot_terms --dry-run      # 저장하지 않고 후보만 보기
+    python manage.py hot_terms                # IT 뉴스를 모아 저장(fetch_news)하고, 최근 30일 기사에서 용어를 뽑아 DB에 반영
+    python manage.py hot_terms --no-fetch     # 기사는 새로 받지 않고 저장된 기사로만
+    python manage.py hot_terms --dry-run      # 용어는 저장하지 않고 후보만 보기 (기사는 저장)
     python manage.py hot_terms --report [--csv]   # 업계 동향 용어가 나온 제안요청서·사업 (--csv: 05_산출물/업계동향용어_제안요청서.csv)
 잡음 용어는 관리자 화면 '업계 동향 용어'에서 상태를 '제외'로 바꿉니다.
 """
@@ -10,8 +11,7 @@ import csv
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
-from ... import hotterms
-from ...sources import news
+from ... import articles, hotterms
 
 
 class Command(BaseCommand):
@@ -20,18 +20,24 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--min-articles", type=int, default=hotterms.MIN_ARTICLES, help="용어로 올릴 최소 기사 수")
         parser.add_argument("--dry-run", action="store_true")
+        parser.add_argument("--no-fetch", action="store_true", help="기사를 새로 받지 않음")
+        parser.add_argument("--no-google", action="store_true", help="기사를 받을 때 Google 뉴스 검색은 하지 않음")
+        parser.add_argument("--days", type=int, default=30, help="용어를 뽑을 최근 기사 일수 (기본 30)")
         parser.add_argument("--report", action="store_true", help="수집하지 않고 제안요청서 매칭 결과만 출력")
         parser.add_argument("--csv", action="store_true", help="--report 결과를 CSV로도 저장")
 
     def handle(self, *a, **o):
         if o["report"]:
             return self.report(o["csv"])
-        items = news.fetch_all(log=lambda n, e: self.stderr.write(f"[{n}] 받지 못함: {e}"))
+        if not o["no_fetch"]:
+            r = articles.collect(google=not o["no_google"], log=lambda n, e: self.stderr.write(f"[{n}] 받지 못함: {e}"))
+            self.stdout.write(f"기사 받음: 피드 {r['feeds']:,}건 · Google 뉴스 {r['google']:,}건 → 새로 저장 {r['new']:,}건")
+        items = articles.recent(o["days"])
         if not items:
-            self.stderr.write(self.style.ERROR("받은 기사가 없습니다."))
+            self.stderr.write(self.style.ERROR("저장된 기사가 없습니다."))
             return
         rows = hotterms.rank(items, o["min_articles"])
-        self.stdout.write(f"기사 {len(items)}건 → 용어 {len(rows)}개")
+        self.stdout.write(f"최근 {o['days']}일 기사 {len(items):,}건 → 용어 {len(rows)}개")
         for name, n, day in rows[:30]:
             self.stdout.write(f"  {name:<16}{n:>4}건  {day or ''}")
         if not o["dry_run"]:

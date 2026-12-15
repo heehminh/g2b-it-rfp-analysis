@@ -10,7 +10,8 @@
 - 나라장터 공고(g2b_collect)는 받은 구간을 건너뛰므로 PC가 며칠 꺼져 있었어도 빠진 날을 이어서 받습니다.
   하루 호출 한도에 걸리면 멈췄다가 다음 날 이어서 받습니다.
 - 제안요청서(g2b_docs)는 최근 공고부터 하루 --docs-limit 건씩 받습니다 (남은 과거 공고도 날마다 조금씩).
-- 업계 동향 용어(hot_terms)는 IT 뉴스 RSS에서 용어를 새로 뽑아 갱신합니다 (사람이 '제외'한 용어는 그대로 둠).
+- 업계 동향 용어(hot_terms)는 IT 뉴스 기사(RSS + Google 뉴스)를 모아 저장하고, 최근 30일 기사에서 용어를 새로 뽑아 갱신합니다
+  (사람이 '제외'한 용어는 그대로 둠).
 - 이미 실행 중이면(이전 실행이 길어진 경우) 바로 끝납니다.
 - 기록: 실행 기록(Run, 작업 'daily')과 05_산출물/logs/daily_YYYYMMDD.log (60일 지난 로그는 지움)
 """
@@ -106,7 +107,7 @@ class Command(BaseCommand):
             ("g2b", "나라장터 공고", "g2b_collect", ["--max-calls", str(o["max_calls"])]),
             ("korail", "코레일 제안요청서", "korail_rfps", ["--begin", korail_begin]),
             ("docs", "나라장터 제안요청서", "g2b_docs", ["--limit", str(o["docs_limit"])]),
-            ("hot", "업계 동향 용어", "hot_terms", []),
+            ("hot", "IT 뉴스 기사·업계 동향 용어", "hot_terms", []),   # 기사 모으기(fetch_news) 포함
             # 하루 최대 3,000개 (약 6분). 처음 전체 색인은 따로: python manage.py embed_requirements
             ("embed", "요구사항 검색 색인", "embed_requirements", ["--limit", "3000"]),
         ] if s[0] not in o["skip"]]
