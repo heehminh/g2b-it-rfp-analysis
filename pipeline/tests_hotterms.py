@@ -291,7 +291,8 @@ class NewsCloudTests(StaffMixin, TestCase):
         c = newstrend.cloud(date(2026, 12, 1), rfp_counts={"RAG": 4})
         by = {r["k"]: r for r in c["terms"]}
         self.assertEqual(set(by), {"피클", "RAG"})
-        self.assertEqual((by["피클"]["cur"], by["피클"]["prev"], by["피클"]["trend"]), (2, 0, "new"))   # 해피클릭은 세지 않음
+        self.assertEqual((by["피클"]["cur"], by["피클"]["prev"]), (2, 0))   # 해피클릭은 세지 않음
+        self.assertEqual(by["피클"]["trend"], "hold")                     # 같은 방식(Google 기본 검색어) 지난달 기사가 적어 비교 보류
         self.assertEqual((by["RAG"]["cur"], by["RAG"]["prev"], by["RAG"]["rfp"]), (2, 1, 4))
         self.assertIn("AI 에이전트", by["피클"]["definition"])                         # 기본 설명
         self.assertEqual(by["피클"]["articles"][0]["title"], "AI 에이전트 피클 차단")     # 최근 기사 먼저
@@ -325,3 +326,31 @@ class NewsCloudTests(StaffMixin, TestCase):
         t.refresh_from_db()
         self.assertEqual((t.definition, t.definition_by), ("", ""))
         self.assertContains(self.client.get("/manage/hot-terms/", {"q": "뮤즈"}), "메타 뮤즈" if t.search else "뮤즈")
+
+
+class CloudTrendTests(TestCase):
+    """늘었나·줄었나는 두 달 모두 Google 뉴스 기본 검색어로 모은 기사 안의 비중으로만 본다 (RSS 는 최근 달에만 있음)"""
+    def test_trend_uses_same_method_articles_and_skips_own_query(self):
+        from unittest import mock
+        from . import newstrend
+        from .models import NewsArticle
+        HotTerm.objects.create(name="RAG", status=HotTerm.Status.APPROVED)
+        HotTerm.objects.create(name="MCP")
+        rows = []
+        for m, n_rag, n_mcp in ((11, 2, 2), (12, 2, 6)):
+            for i in range(20):
+                title = "RAG 소식" if i < n_rag else ("MCP 소식" if i < n_rag + n_mcp else "기타 소식")
+                rows.append(NewsArticle(title=f"{title} {m}-{i}", link=f"g{m}{i}", title_key=f"g{m}{i}", source="Google 뉴스",
+                                        query="인공지능", day=date(2026, m, 1 + i)))
+        for i in range(10):   # 12월에만 있는 RSS 기사: 크기에는 넣지만 늘었나 비교에는 안 씀
+            rows.append(NewsArticle(title=f"RAG 확산 {i}", link=f"r{i}", title_key=f"r{i}", source="블로터", day=date(2026, 12, 3)))
+        for i in range(5):    # RAG 로 검색해 모은 기사: 세지 않음
+            rows.append(NewsArticle(title=f"RAG 검색 {i}", link=f"q{i}", title_key=f"q{i}", source="Google 뉴스", query="RAG",
+                                    day=date(2026, 12, 4)))
+        NewsArticle.objects.bulk_create(rows)
+        with mock.patch.object(newstrend, "CMP_MIN", 10):
+            c = newstrend.cloud(date(2026, 12, 1), rfp_counts={})
+        by = {r["k"]: r for r in c["terms"]}
+        self.assertEqual((by["RAG"]["cur"], by["RAG"]["cmp_cur"], by["RAG"]["cmp_prev"], by["RAG"]["trend"]), (12, 2, 2, "same"))
+        self.assertEqual((by["MCP"]["cmp_cur"], by["MCP"]["cmp_prev"], by["MCP"]["trend"]), (6, 2, "up"))
+        self.assertEqual((c["cmp_articles"], c["cmp_prev_articles"]), (20, 20))

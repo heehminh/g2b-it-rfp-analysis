@@ -33,11 +33,12 @@
   {% if one.most %}
   <div class="rp-blk">
     <h3 class="rp-h">많이 넣는 말</h3>
-    <div class="rp-say"><p>최근 {{ one.months }}개월 제안요청서에서 가장 많은 사업이 기능 요구사항 명칭에 넣은 말입니다. 내 RFP에도 있는지 확인하세요.</p></div>
+    <div class="rp-say"><p>최근 {{ one.months }}개월 제안요청서에서 가장 많은 사업이 기능 요구사항 명칭에 넣은 말입니다('연계·분석' 같은 상투어는 뺌). 예는 다른 기관이 실제로 쓴 요구사항 이름입니다. 내 RFP에도 있는지 확인하세요.</p></div>
   </div>
   <div class="rp-diverge rp-most">
     {% for r in one.most %}<div class="rp-most-row"><span class="rp-dv-k">{% if r.diff > 0 %}<span class="rp-up" aria-label="늘어남">▲</span> {% endif %}{{ r.k }}</span>
-      <span class="rp-dv-r"><i class="cur" style="width:{{ r.w }}%"></i><em>{{ r.share }}% · {{ r.cur|floatformat:"0g" }}개 사업</em></span></div>{% endfor %}
+      <span class="rp-dv-r"><i class="cur" style="width:{{ r.w }}%"></i><em>{{ r.share }}% · {{ r.cur|floatformat:"0g" }}개 사업</em></span>
+      {% if r.ex %}<span class="rp-most-ex">예: {{ r.ex|truncatechars:60 }}</span>{% endif %}</div>{% endfor %}
   </div>
   <p class="rp-note">사업 중 그 말이 요구사항 명칭에 나온 비중입니다. ▲는 바로 앞 {{ one.months }}개월보다 비중이 늘어난 말입니다.</p>
   {% endif %}

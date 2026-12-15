@@ -536,3 +536,6 @@ a.btn.is-busy { opacity:.6; cursor:progress; }
 .ht-add-form label { display:flex; flex-direction:column; gap:2px; font-size:var(--fs-sm); }
 .ht-add-form .ht-def { grid-column:1 / -1; }
 main > h1.shown { position:static; width:auto; height:auto; margin:var(--s2) 0 var(--s4); overflow:visible; clip:auto; clip-path:none; white-space:normal; }
+.rp-most-ex { grid-column:2; font-size:var(--fs-xs); color:var(--muted); margin:0 0 4px; word-break:keep-all; overflow-wrap:anywhere; }
+.wc-w.hold { color:#2e4a8f; }
+.wc-tip { transform:translateX(calc(-50% + var(--dx, 0px))); }

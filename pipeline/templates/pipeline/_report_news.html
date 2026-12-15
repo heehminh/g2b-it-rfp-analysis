@@ -9,7 +9,7 @@
       {% if r.pk %}<a class="wc-w wc-{{ r.size }} {{ r.trend }}" href="{% url 'pipeline:term_detail' r.pk %}?month={{ report.month }}" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</a>
       {% else %}<span class="wc-w wc-{{ r.size }} {{ r.trend }}" tabindex="0" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</span>{% endif %}
       <div class="wc-tip" id="wc-tip-{{ forloop.counter }}" role="tooltip">
-        <p class="wc-tip-h"><b>{{ r.k }}</b> <span class="wc-badge {{ r.trend }}">{% if r.trend == 'new' %}새로 뜸{% elif r.trend == 'up' %}늘어남{% elif r.trend == 'down' %}줄어듦{% else %}비슷함{% endif %}</span></p>
+        <p class="wc-tip-h"><b>{{ r.k }}</b> <span class="wc-badge {{ r.trend }}">{% if r.trend == 'new' %}새로 뜸{% elif r.trend == 'up' %}늘어남{% elif r.trend == 'down' %}줄어듦{% elif r.trend == 'hold' %}비교 보류{% else %}비슷함{% endif %}</span></p>
         <p class="wc-tip-n">기사 {{ r.cur|floatformat:"0g" }}건 <span class="muted">(지난달 {{ r.prev|floatformat:"0g" }}건)</span>{% if r.rfp %} · 제안요청서 {{ r.rfp|floatformat:"0g" }}개 사업{% endif %}</p>
         {% if r.definition %}<p class="wc-def">{{ r.definition }}{% if r.def_by == 'ai' %} <span class="muted">(AI 초안)</span>{% endif %}</p>
         {% else %}<p class="wc-def muted">아직 설명이 없습니다. 아래 기사를 보거나 관리 화면에서 설명을 적어 주세요.</p>{% endif %}
@@ -17,8 +17,10 @@
         {% if r.pk %}<p class="wc-more"><a href="{% url 'pipeline:term_detail' r.pk %}?month={{ report.month }}">용어 화면에서 자세히 →</a></p>{% endif %}
       </div></li>{% endfor %}
   </ul>
-  <p class="rp-note wc-legend"><span class="wc-key new">새로 뜸</span> 지난달 기사에 없던 말 · <span class="wc-key up">늘어남</span> 기사 비중이 1.5배 넘게 늘어난 말 · <span class="wc-key down">줄어듦</span> · 나머지는 비슷함.
-    기사 {{ news.articles|floatformat:"0g" }}건(지난달 {{ news.prev_articles|floatformat:"0g" }}건) 중 그 말이 제목·요약에 나온 기사 수로 크기를 정했습니다. 한 기사에 여러 번 나와도 1건입니다.</p>
+  <p class="rp-note wc-legend">글자 크기: 이 달 기사 {{ news.articles|floatformat:"0g" }}건 중 그 말이 제목·요약에 나온 기사 수(한 기사에 여러 번 나와도 1건, 그 말로 검색해 모은 기사는 뺌).
+    색: <span class="wc-key new">새로 뜸</span> 지난달에 없던 말 · <span class="wc-key up">늘어남</span> 비중이 1.5배 넘게 늘어난 말 · <span class="wc-key down">줄어듦</span> · 나머지는 비슷함.
+    {% if news.cmp_prev_articles is not None %}늘었나·줄었나는 두 달 모두 같은 방식으로 모은 기사(Google 뉴스 기본 검색어, 이 달 {{ news.cmp_articles|floatformat:"0g" }}건 · 지난달 {{ news.cmp_prev_articles|floatformat:"0g" }}건) 안의 비중으로 봅니다.
+    {% if news.cmp_prev_articles < news.cmp_min %}<b>지난달 기사가 {{ news.cmp_min }}건보다 적어 비교를 보류했습니다.</b>{% endif %}{% endif %}</p>
   <details class="rp-all wc-list"><summary>용어 설명 목록으로 보기 ({{ cloud|length }}개)</summary>
     <div class="table-scroll" tabindex="0" role="region" aria-label="업계 동향 용어 설명 표">
     <table class="list"><tr><th scope="col">용어</th><th scope="col" class="num">기사</th><th scope="col" class="num">지난달</th><th scope="col">설명</th></tr>
@@ -40,6 +42,18 @@ window.addEventListener("beforeprint", function () {   /* 인쇄할 때는 풍�
   document.querySelectorAll("details.wc-list").forEach(function (d) { d.open = true; });
 });
 document.querySelectorAll(".wc-item").forEach(function (li) {
+  var tip = li.querySelector(".wc-tip");
+  function place() {   /* 화면 왼쪽·오른쪽 끝 단어의 풍선이 잘리지 않게 안쪽으로 밀기 */
+    tip.style.setProperty("--dx", "0px");
+    requestAnimationFrame(function () {
+      var r = tip.getBoundingClientRect(), w = document.documentElement.clientWidth, dx = 0;
+      if (!r.width) return;
+      if (r.left < 8) dx = 8 - r.left; else if (r.right > w - 8) dx = w - 8 - r.right;
+      tip.style.setProperty("--dx", dx + "px");
+    });
+  }
+  li.addEventListener("mouseenter", place);
+  li.addEventListener("focusin", place);
   li.addEventListener("mouseleave", function () { li.classList.remove("wc-closed"); });
   li.addEventListener("focusout", function () { li.classList.remove("wc-closed"); });
 });

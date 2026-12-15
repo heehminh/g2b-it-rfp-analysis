@@ -4,7 +4,9 @@
 - 용어 화면(term_page): 설명 · 월별 기사 수 · 기사 목록 · 그 말이 나온 제안요청서·사업명
 용어 = 관리 화면의 업계 동향 용어 중 '제외'하지 않은 것(잡음 꼴 '통해 AI' 등은 뺌). 별칭으로도 찾는다.
 한 기사에 여러 번 나와도 1건. 기사 = 제목 + 요약(Google 뉴스로 모은 기사는 제목만).
-워드클라우드에서는 그 용어를 검색어로 모은 기사는 세지 않는다 (승인한 용어만 따로 검색하므로 공평하게).
+워드클라우드·용어 화면 기사 수에서는 그 용어를 검색어로 모은 기사는 세지 않는다 (승인한 용어만 따로 검색하므로 공평하게).
+늘었나·줄었나(trend)는 두 달 모두 같은 방식으로 모은 기사 — Google 뉴스 기본 검색어(articles.SEEDS)로 모은 기사 — 안의 비중으로 본다.
+매체 RSS 는 2026-12-15 부터 모았고 지난 기사는 Google 뉴스로만 채웠기 때문 (전체 기사 수로 비교하면 RSS 가 있는 달만 늘어 보임).
 """
 import math
 import re
@@ -17,6 +19,7 @@ CLOUD_MAX = 40        # 워드클라우드에 올릴 용어 수
 CLOUD_MIN = 2         # 그 달 기사가 이보다 적은 용어는 올리지 않음
 SIZES = 6             # 글자 크기 단계 (wc-1 ~ wc-6)
 TIP_ARTICLES = 3      # 마우스를 올렸을 때 보여 줄 대표 기사 수
+CMP_MIN = 300         # 늘었나·줄었나 비교: 지난달 '같은 방식 기사'가 이보다 적으면 비교 보류
 
 
 def _month_bounds(month_d: date):
@@ -96,26 +99,43 @@ def cloud(month_d: date, rfp_counts: dict | None = None) -> dict:
             rfp_counts = {r["term"]: r["n_projects"] for r in hotterms.find_in_rfps_cached()}
         except Exception:
             rfp_counts = {}
+    from .articles import SEEDS
+    seeds = {hotterms._key(q) for q in SEEDS}
     texts = [(a, _low(f"{a['title']} {a['desc']}"), hotterms._key(a["query"] or "")) for a in arts]
+    is_cmp = lambda a, qk: a["source"] == "Google 뉴스" and qk in seeds
+    base_cur = sum(1 for a, _l, qk in texts if a["day"] >= cur_b and is_cmp(a, qk))
+    base_prev = sum(1 for a, _l, qk in texts if a["day"] < cur_b and is_cmp(a, qk))
     rows = []
     for t in terms():
-        hit_cur, n_p, tk = [], 0, hotterms._key(t["name"])
+        hit_cur, n_p, c_cur, c_prev, tk = [], 0, 0, 0, hotterms._key(t["name"])
         for a, low, qk in texts:
             # 그 용어로 검색해 모은 기사는 세지 않음: 승인한 용어만 Google 뉴스에서 따로 찾으므로, 세면 승인한 용어만 커짐
             if qk and tk in qk:
                 continue
             if t["finder"].search(low):
-                if a["day"] >= cur_b:
+                cur_m = a["day"] >= cur_b
+                if cur_m:
                     hit_cur.append(a)
                 else:
                     n_p += 1
+                if is_cmp(a, qk):
+                    if cur_m:
+                        c_cur += 1
+                    else:
+                        c_prev += 1
         if len(hit_cur) < CLOUD_MIN:
             continue
         hit_cur.sort(key=lambda a: (a["source"] == "Google 뉴스", -a["day"].toordinal()))   # 매체 RSS(요약 있음)·최근 것 먼저
-        sc, sp = len(hit_cur) / n_cur * 1000 if n_cur else 0, n_p / n_prev * 1000 if n_prev else 0
-        trend = "new" if n_p == 0 else ("up" if sc >= sp * 1.5 else ("down" if sc <= sp / 1.5 else "same"))
+        sc = c_cur / base_cur * 1000 if base_cur else 0
+        sp = c_prev / base_prev * 1000 if base_prev else 0
+        if base_prev < CMP_MIN or not base_cur:
+            trend = "hold"
+        elif c_prev == 0:
+            trend = "new" if c_cur >= CLOUD_MIN else "same"
+        else:
+            trend = "up" if sc >= sp * 1.5 else ("down" if sc <= sp / 1.5 else "same")
         rows.append({"pk": t["pk"], "k": t["name"], "cur": len(hit_cur), "prev": n_p, "trend": trend,
-                     "per_k": round(sc, 1), "prev_per_k": round(sp, 1),
+                     "cmp_cur": c_cur, "cmp_prev": c_prev, "per_k": round(sc, 1), "prev_per_k": round(sp, 1),
                      "definition": t["definition"], "def_by": t["def_by"],
                      "rfp": rfp_counts.get(t["name"], 0),
                      "articles": [_art(a) for a in hit_cur[:TIP_ARTICLES]]})
@@ -126,6 +146,7 @@ def cloud(month_d: date, rfp_counts: dict | None = None) -> dict:
         for r in rows:
             r["size"] = _size(r["cur"], lo, hi)
     return {"articles": n_cur, "prev_articles": n_prev, "window": [cur_b.isoformat(), end.isoformat()],
+            "cmp_articles": base_cur, "cmp_prev_articles": base_prev, "cmp_min": CMP_MIN,
             "terms": rows, "cloud": [r["k"] for r in _center_out(rows)],
             "sources": sorted({a["press"] or a["source"] for a in cur if a["source"] != "Google 뉴스"})[:40]}
 
@@ -149,12 +170,14 @@ def term_page(h, months: int = 12, limit: int = 60) -> dict:
     f = glossary.Finder(al)
     first = add_months(date.today().replace(day=1), -(months - 1))
     per, hits = defaultdict(int), []
+    tk = hotterms._key(h.name)
     for a in NewsArticle.objects.filter(day__gte=first).order_by("-day", "-id").values(
-            "title", "desc", "day", "press", "source", "link").iterator():
+            "title", "desc", "day", "press", "source", "link", "query").iterator():
         if f.search(_low(f"{a['title']} {a['desc']}")):
-            per[month_str(a["day"])] += 1
             if len(hits) < limit:
-                hits.append(dict(_art(a), desc=a["desc"][:200]))
+                hits.append(dict(_art(a), desc=a["desc"][:200]))   # 기사 목록은 모두 보여 줌
+            if not (a["query"] and tk in hotterms._key(a["query"])):
+                per[month_str(a["day"])] += 1                      # 월별 수는 워드클라우드와 같게: 그 용어로 검색해 모은 기사는 뺌
     series = [(month_str(add_months(first, i)), per.get(month_str(add_months(first, i)), 0)) for i in range(months)]
     top = max([n for _m, n in series] + [1])
     rfps = next((r for r in hotterms.find_in_rfps_cached() if r["term"] == h.name), None)

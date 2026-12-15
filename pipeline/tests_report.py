@@ -33,7 +33,7 @@ class ReportTests(TestCase):
         for i in range(2):
             make_project(f"최근{i}", date(2026, 11, 1 + i), fields=("기타",), reqs=["대시보드 조회"])
         d = report.build("2026-11", months=3)
-        self.assertEqual(set(d), {"month", "scope", "news", "keywords", "keywords_all", "fields"})
+        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "fields"})
         self.assertIn("대시보드", [r["k"] for r in d["keywords"]["new"]])
 
     def test_examples_carry_definition_org_and_biz(self):
@@ -104,6 +104,13 @@ class ReportTests(TestCase):
         self.assertIsNotNone(report.ensure_monthly(date(2026, 12, 2)))
         self.assertIsNone(report.ensure_monthly(date(2026, 12, 3)))
         self.assertTrue(Report.objects.get(month="2026-11").auto)
+
+    def test_ensure_monthly_remakes_report_made_mid_month(self):
+        """12월 중간(12/15)에 만든 12월 리포트는 1월 첫 자동 수집 때 다시 만들고, 그다음 날부터는 그대로 둔다"""
+        report.generate("2026-12", today=date(2026, 12, 15))
+        self.assertIsNotNone(report.ensure_monthly(date(2027, 1, 2)))
+        self.assertEqual(Report.objects.get(month="2026-12").data["as_of"], "2027-01-02")
+        self.assertIsNone(report.ensure_monthly(date(2027, 1, 3)))
 
 
 class ReportViewTests(TestCase):

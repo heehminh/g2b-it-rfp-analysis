@@ -13,6 +13,8 @@ from pathlib import Path
 from collections import Counter, defaultdict
 from datetime import date
 
+from django.utils import timezone
+
 
 from . import glossary, hotterms
 from .gaps import category_of
@@ -137,7 +139,7 @@ def watch_terms() -> list[tuple]:
     아직 하나도 가져오지 않았으면 기본 사전(glossary.BUILTIN)으로 대신한다. 반환: [(용어, [별칭들])]
     report_words.txt 의 [watch] 는 더 쓰지 않는다 (용어는 사전에서 관리)."""
     terms = hotterms.active_terms() or [t for t in glossary.load_terms() if t[2] != "업무시스템"]
-    return [(name, aliases) for name, aliases, _cat in terms]
+    return [(name, aliases) for name, aliases, _cat in terms if not hotterms.is_noise(name)]   # '통해 AI'·'비상' 같은 잡음 꼴은 뺌
 
 
 def _watch_hits(projects, sfr_only: bool, compiled) -> dict:
@@ -283,13 +285,14 @@ def field_mix(month_d: date, months: int, maint: bool | None = False) -> list:
              "draft": f in DRAFT} for f in names]
 
 
-def build(month: str, months: int | None = None) -> dict:
-    """한 달 치 리포트 내용(JSON 으로 저장할 사전)"""
+def build(month: str, months: int | None = None, today: date | None = None) -> dict:
+    """한 달 치 리포트 내용(JSON 으로 저장할 사전). as_of = 만든 날 (그 달이 끝나기 전에 만든 것이면 ensure_monthly 가 다시 만듦)"""
     d = month_start(month)
     kw = keyword_change(d, sfr_only=True, months=months, maint=False)   # 기능 요구사항(SFR)만: RFP 에 넣을 기능을 고를 때 보는 목록
     from . import newstrend
     return {
-        "month": month, "scope": "정보화사업 (요구사항을 읽어 둔 사업, 분야 제한 없음 · 유지보수·인력지원 사업 제외)",
+        "month": month, "as_of": (today or date.today()).isoformat(),
+        "scope": "정보화사업 (요구사항을 읽어 둔 사업, 분야 제한 없음 · 유지보수·인력지원 사업 제외)",
         "news": newstrend.cloud(d),                                                   # 1부: 그 달 IT 뉴스 워드클라우드
         "keywords": kw,
         "keywords_all": keyword_change(d, months=months, maint=False),               # 모든 분류(보안·성능·테스트 포함)
@@ -297,9 +300,9 @@ def build(month: str, months: int | None = None) -> dict:
     }
 
 
-def generate(month: str, user=None, auto: bool = False) -> Report:
+def generate(month: str, user=None, auto: bool = False, today: date | None = None) -> Report:
     """리포트를 만들어 저장 (같은 달이 이미 있으면 새로 계산해 덮어씀)"""
-    data = build(month)
+    data = build(month, today=today)
     obj, _ = Report.objects.update_or_create(
         month=month, defaults={"data": data, "generated_by": user, "auto": auto})
     return obj
@@ -323,12 +326,22 @@ def previous_month(today: date | None = None) -> str:
     return month_str(add_months((today or date.today()).replace(day=1), -1))
 
 
+def made_before_month_end(obj: Report) -> bool:
+    """그 달이 끝나기 전에 만든 리포트인가 (월중에 '이번 달까지' 보려고 만든 것)"""
+    end = add_months(month_start(obj.month), 1)
+    as_of = obj.data.get("as_of")
+    made = date.fromisoformat(as_of) if as_of else timezone.localdate(obj.generated)
+    return made < end
+
+
 def ensure_monthly(today: date | None = None) -> Report | None:
-    """지난달 리포트가 아직 없으면 만든다 (매일 수집이 끝난 뒤 호출 → 매월 첫 실행에서 한 번만 만들어짐)"""
+    """지난달 리포트가 아직 없거나 그 달 중간에 만든 것이면 (다시) 만든다
+    (매일 수집이 끝난 뒤 호출 → 매월 첫 실행에서 한 번만 만들어짐)"""
     m = previous_month(today)
-    if Report.objects.filter(month=m).exists():
+    old = Report.objects.filter(month=m).first()
+    if old and not made_before_month_end(old):
         return None
-    obj = generate(m, auto=True)
+    obj = generate(m, auto=True, today=today)
     try:  # AI 해설은 덤: 실패해도 리포트는 그대로 둠
         add_ai(obj)
     except Exception:
@@ -365,12 +378,13 @@ MOST = 10
 
 def most_used(k: dict) -> list:
     """최근 구간에 가장 많은 사업이 요구사항에 넣은 말 (늘 쓰는 말·늘어난 말·새로 나온 말에서, 사업 비중 순).
-    막대 길이는 1등 = 100%"""
-    pool = {r["k"]: r for g in ("steady", "up", "new") for r in k.get(g, [])}
+    '연계·분석·관리자'처럼 등록부 [common] 에 올린 상투어는 뺀다. 말마다 실제 요구사항 이름 예시 하나. 막대 길이는 1등 = 100%"""
+    pool = {r["k"]: r for g in ("steady", "up", "new") for r in k.get(g, []) if r["k"] not in WORDS["common"]}
     rows = sorted(pool.values(), key=lambda r: (-r["share_cur"], -r["cur"], r["k"]))[:MOST]
     top = max([r["share_cur"] for r in rows] + [1])
     return [{"k": r["k"], "cur": r["cur"], "share": r["share_cur"], "w": round(r["share_cur"] / top * 100),
-             "diff": r["share_cur"] - r["share_prev"]} for r in rows]
+             "diff": r["share_cur"] - r["share_prev"],
+             "ex": next((e["req"] for e in r.get("examples", []) if e.get("req")), "")} for r in rows]
 
 
 def overview(k: dict, fields: list | None = None) -> dict:
