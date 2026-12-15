@@ -108,23 +108,14 @@ def catchup_days(today: date) -> int:
     return max(CATCHUP_MIN, min(CATCHUP_MAX, gap))
 
 
-def collect(days: int | None = None, google: bool = True, log=None, today: date | None = None,
-            reports: bool = True) -> dict:
-    """RSS 피드 전부 + (google 이면) 검색어마다 최근 days 일(없으면 catchup_days: 마지막 수집 뒤로 빠진 날까지)
-    + (reports 면) ITFIND 유관기관 보고서(OrgReport, 따로 저장).
-    반환: {"feeds", "google": 받은 수, "new": 새로 저장, "blocked", "reports": 새 보고서 수, "days": 본 일수}"""
+def collect(days: int | None = None, google: bool = True, log=None, today: date | None = None) -> dict:
+    """RSS 피드 전부 + (google 이면) 검색어마다 최근 days 일(없으면 catchup_days: 마지막 수집 뒤로 빠진 날까지).
+    반환: {"feeds", "google": 받은 수, "new": 새로 저장, "blocked", "days": 본 일수}"""
     today = today or date.today()
     if days is None:
         days = catchup_days(today)
     items = news.fetch_all(log=log)
-    got = {"feeds": len(items), "google": 0, "blocked": False, "reports": 0}
-    if reports:   # 보고서는 뉴스 기사와 따로 쌓음. ITFIND 가 안 돼도 뉴스 수집은 계속
-        from . import orgreports
-        try:
-            got["reports"] = orgreports.collect(log=log)["new"]
-        except Exception as e:
-            if log:
-                log("ITFIND", e)
+    got = {"feeds": len(items), "google": 0, "blocked": False}
     new = save_items(items, today)
     if google:
         after = today - timedelta(days=days)
