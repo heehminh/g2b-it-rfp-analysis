@@ -546,7 +546,7 @@ main > h1.shown { position:static; width:auto; height:auto; margin:var(--s2) 0 v
 /* 동향 리포트 그래프 (2026-12-15): 글은 '읽는 법'으로 접고 숫자는 막대로.
    색: 막대 하나 = 파랑 550, 지난달·이전 구간 = 파랑 250 (순서 있는 두 단계, 검사 통과),
    신규·증가·유지·감소 = 기준 팔레트 빨강·초록·파랑·주황 (이웃 색 색각 검사 통과, 주황은 3:1 미만이라 숫자 글을 늘 같이 씀), 보류 = 회색 */
-.rp { --bar:#1b64be; --bar-prev:#84b9f3; --tr-new:#ec4647; --tr-up:#008a17; --tr-same:#257de0; --tr-down:#f47230; --tr-hold:#c6c9d0; --bar-gone:#9aa3af; --track:#eef1f6; }
+.rp, .wk { --bar:#1b64be; --bar-prev:#84b9f3; --tr-new:#ec4647; --tr-up:#008a17; --tr-same:#257de0; --tr-down:#f47230; --tr-hold:#c6c9d0; --bar-gone:#9aa3af; --track:#eef1f6; }
 .rp-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:var(--s3); margin:0 0 var(--s4); }
 .rp-tile { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--s1) var(--s2); background:#fff; border:1px solid var(--line-box); border-radius:var(--r-lg); padding:var(--s3) var(--s4); }
 .rp-tile-l { flex-basis:100%; color:var(--muted); font-size:var(--fs-sm); }
@@ -631,3 +631,9 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 .term-admin { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2) var(--s3); margin:0 0 var(--s4); padding:var(--s2) var(--s3);
   border:1px solid var(--line-box); border-radius:var(--r); background:#fafbfd; font-size:var(--fs-sm); }
 .term-admin form { margin:0; }
+/* 업계 동향 용어: 이번 주 뜨는 용어 */
+.wk { margin:var(--s4) 0 var(--s5); }
+.wk .rp-hb { grid-template-columns:minmax(70px,9em) minmax(120px,1fr) minmax(6.5em,auto) minmax(0,1.3fr); }
+.wk-x { font-style:normal; font-size:var(--fs-xs); color:var(--tr-up); font-weight:700; }
+.wk-art { font-size:var(--fs-xs); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (max-width:720px) { .wk .rp-hb { grid-template-columns:minmax(70px,8em) 1fr auto; } .wk-art { display:none; } }

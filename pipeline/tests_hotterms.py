@@ -418,3 +418,53 @@ class CloudTrendTests(TestCase):
         self.assertEqual((by["RAG"]["cur"], by["RAG"]["cmp_cur"], by["RAG"]["cmp_prev"], by["RAG"]["trend"]), (12, 2, 2, "same"))
         self.assertEqual((by["MCP"]["cmp_cur"], by["MCP"]["cmp_prev"], by["MCP"]["trend"]), (6, 2, "up"))
         self.assertEqual((c["cmp_articles"], c["cmp_prev_articles"]), (20, 20))
+
+
+class WeekTermsTests(StaffMixin, TestCase):
+    """업계 동향 용어 화면의 '이번 주 뜨는 용어' (최근 7일 vs 그 앞 7일, 같은 방식 기사만 비교)"""
+
+    def setUp(self):
+        super().setUp()
+        from .models import NewsArticle
+        HotTerm.objects.create(name="RAG")
+        HotTerm.objects.create(name="피클", aliases="<피클>")
+        HotTerm.objects.create(name="MCP")
+        HotTerm.objects.create(name="NPU")
+        self.n = 0
+
+        def add(title, day, source="Google 뉴스", query="인공지능"):
+            self.n += 1
+            NewsArticle.objects.create(title=title, link=f"https://x/{self.n}", title_key=f"k{self.n}", source=source,
+                                       query=query, press="매체", day=day)
+        for i in range(10):                                   # 두 주 모두 비교 기사 10건씩
+            add(f"그 앞 주 기사 {i}" + (" RAG" if i < 2 else "") + (" MCP" if i < 5 else ""), date(2026, 12, 3 + i % 5))
+            add(f"이번 주 기사 {i}" + (" RAG" if i < 6 else "") + (" 피클" if i < 3 else "") + (" MCP" if i < 5 else ""),
+                date(2026, 12, 10 + i % 5))
+        for i in range(5):                                    # 매체 RSS 는 이번 주에만 있음 → 비교에 안 넣음
+            add(f"RSS NPU 기사 {i}", date(2026, 12, 12), source="전자신문 IT", query="")
+
+    def test_week_rising_and_new_only(self):
+        from . import newstrend
+        w = newstrend.week(date(2026, 12, 15))
+        by = {r["k"]: r for r in w["rows"]}
+        self.assertEqual((w["articles"], w["prev_articles"]), (10, 10))
+        self.assertEqual(set(by), {"RAG", "피클"})              # MCP 는 그대로(5→5), NPU 는 RSS 에만 있어 뺌
+        self.assertEqual((by["RAG"]["prev"], by["RAG"]["cur"], by["RAG"]["x"], by["RAG"]["new"]), (2, 6, 3.0, False))
+        self.assertTrue(by["피클"]["new"])
+        self.assertEqual(w["rows"][0]["k"], "RAG")              # 많이 는 순
+        self.assertEqual(w["window"], ["2026-12-09", "2026-12-15"])
+
+    def test_trends_page_shows_week_and_removed_term_disappears(self):
+        from unittest import mock
+        from . import newstrend
+        real = newstrend.week
+        with mock.patch.object(newstrend, "week", lambda: real(date(2026, 12, 15))):
+            newstrend.week_forget()
+            page = self.client.get("/trends/").content.decode()
+            self.assertIn("이번 주 뜨는 용어", page)
+            self.assertIn('href="/trends/term?word=RAG"', page)
+            self.user.is_staff = True
+            self.user.save()
+            self.client.post("/trends/term/remove", {"word": "RAG"})
+            page = self.client.get("/trends/").content.decode()
+            self.assertNotIn('href="/trends/term?word=RAG"', page)

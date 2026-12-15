@@ -172,6 +172,77 @@ def cloud(month_d: date, rfp_counts: dict | None = None) -> dict:
             "sources": sorted({a["press"] or a["source"] for a in cur if a["source"] != "Google 뉴스"})[:40]}
 
 
+# ---------------------------------------------------------------- 이번 주 뜨는 용어 (업계 동향 용어 화면)
+
+WEEK_DAYS = 7
+WEEK_MIN = 3          # 이번 주 기사가 이보다 적으면 올리지 않음
+WEEK_RISE = 1.5       # 기사 1,000건당 비율이 지난주의 이 배 이상이면 '뜸'
+WEEK_BARS = 12
+WEEK_CMP_MIN = 300   # 두 주 중 비교 기사가 이보다 적으면 '방향만 참고' 표시
+
+
+def week(today: date | None = None) -> dict:
+    """최근 7일 vs 그 앞 7일, 기사가 갑자기 늘었거나 새로 나온 용어. 저장하지 않고 화면에서 계산(1시간 캐시).
+    매체 RSS 는 최근 기사만 주므로 지난주 몫이 거의 없다 → 늘었나는 두 주 모두 같은 방식(Google 뉴스 기본 검색어)으로 모은
+    기사만, 그 기사 1,000건당 비율로 비교한다 (월간 워드클라우드와 같은 규칙). 보여 주는 숫자도 그 비교 기사 수"""
+    from datetime import timedelta
+    from .articles import SEEDS
+    today = today or date.today()
+    end = today + timedelta(days=1)
+    cur_b, prev_b = end - timedelta(days=WEEK_DAYS), end - timedelta(days=2 * WEEK_DAYS)
+    seeds = {hotterms._key(q) for q in SEEDS}
+    arts = [a for a in _articles(prev_b, end) if a["source"] == "Google 뉴스" and hotterms._key(a["query"] or "") in seeds]
+    texts = [(a["day"] >= cur_b, _low(f"{a['title']} {a['desc']}"), a) for a in arts]
+    n_cur = sum(1 for c, *_ in texts if c)
+    n_prev = len(texts) - n_cur
+    rows = []
+    for t in terms():
+        cur, prev = [], 0
+        for is_cur, low, a in texts:
+            if t["finder"].search(low):
+                if is_cur:
+                    cur.append(a)
+                else:
+                    prev += 1
+        if len(cur) < WEEK_MIN:
+            continue
+        rc = len(cur) / n_cur * 1000 if n_cur else 0
+        rp = prev / n_prev * 1000 if n_prev else 0
+        if prev and rc < rp * WEEK_RISE:
+            continue
+        cur.sort(key=lambda a: -a["day"].toordinal())
+        rows.append({"pk": t["pk"], "k": t["name"], "cur": len(cur), "prev": prev, "new": prev == 0,
+                     "x": round(rc / rp, 1) if prev else None, "definition": t["definition"],
+                     "article": _art(cur[0])})
+    rows.sort(key=lambda r: (-(r["cur"] - r["prev"]), r["k"]))   # 많이 는 순
+    rows = rows[:WEEK_BARS]
+    top = max([max(r["cur"], r["prev"]) for r in rows] + [1])
+    for r in rows:
+        r["w_cur"], r["w_prev"] = _w(r["cur"], top), _w(r["prev"], top)
+    return {"rows": rows, "articles": n_cur, "prev_articles": n_prev, "enough": min(n_cur, n_prev) >= WEEK_CMP_MIN,
+            "window": [cur_b.isoformat(), today.isoformat()], "prev_window": [prev_b.isoformat(), (cur_b - timedelta(days=1)).isoformat()]}
+
+
+def _week_key() -> str:
+    return f"newstrend.week:{date.today().isoformat()}"
+
+
+def week_forget():
+    """용어를 제거했을 때 '이번 주 뜨는 용어' 캐시를 비움"""
+    from django.core.cache import cache
+    cache.delete(_week_key())
+
+
+def week_cached(timeout: int = 3600) -> dict:
+    from django.core.cache import cache
+    key = _week_key()
+    res = cache.get(key)
+    if res is None:
+        res = week()
+        cache.set(key, res, timeout)
+    return res
+
+
 TREND_LABEL = {"new": "신규", "up": "증가", "same": "유지", "down": "감소", "hold": "비교 보류"}
 TOP_BARS = 15        # '기사 많은 용어' 막대 수
 CHANGE_BARS = 10     # '지난달과 비교' 막대 수

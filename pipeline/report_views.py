@@ -94,6 +94,7 @@ def term_remove(request):
         return redirect(_term_url(h.name, request.POST.get("month", "")))
     h.status = HotTerm.Status.IGNORED
     h.save(update_fields=["status", "updated"])
+    newstrend.week_forget()
     messages.info(request, f"'{h.name}' 을(를) 업계 동향 용어에서 제거했습니다. 다시 수집해도 살아나지 않습니다.")
     back = request.POST.get("month", "")
     return redirect(reverse("pipeline:report") + (f"?month={back}" if MONTH.match(back) else ""))

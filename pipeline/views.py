@@ -67,8 +67,13 @@ def trends(request):
     from .models import HotTerm
     res = [dict(r, projects=r["projects"][:10]) for r in hotterms.find_in_rfps_cached()]   # 캐시 안의 목록은 건드리지 않음
     n_terms = HotTerm.objects.exclude(status=HotTerm.Status.IGNORED).count()
-    return render(request, "pipeline/trends.html", {"results": res, "n_terms": n_terms,
-                  "updated": HotTerm.objects.aggregate(m=Max("updated"))["m"]})
+    from . import newstrend
+    try:
+        wk = newstrend.week_cached()
+    except Exception:                      # 뜨는 용어는 덤: 실패해도 화면은 그대로
+        wk = None
+    return render(request, "pipeline/trends.html", {"results": res, "n_terms": n_terms, "wk": wk,
+                  "wk_rise": newstrend.WEEK_RISE, "updated": HotTerm.objects.aggregate(m=Max("updated"))["m"]})
 
 
 # ---------------------------------------------------------------- 가입 신청
