@@ -1,0 +1,7 @@
+{# 1부 읽는 법: 화면(접는 상자)과 인쇄(1부 끝 주석)에서 같이 씀 #}
+<ul>
+      <li>기사 수: 그 달 IT 기사 {{ news.articles|floatformat:"0g" }}건 중 그 말이 제목·요약에 나온 기사 수입니다(한 기사에 여러 번 나와도 1건, 그 말로 검색해 모은 기사는 뺌).</li>
+      <li>신규·증가·감소: 두 달 모두 같은 방식으로 모은 기사(Google 뉴스 기본 검색어{% if news.cmp_prev_articles is not None %}, 이 달 {{ news.cmp_articles|floatformat:"0g" }}건 · 지난달 {{ news.cmp_prev_articles|floatformat:"0g" }}건{% endif %}) 1,000건당 비중으로 봅니다. 1.5배 이상이면 증가·감소, 지난달에 없던 말이면 신규입니다.{% if p1.held %} 지난달 기사가 {{ news.cmp_min }}건보다 적어 이번에는 비교를 보류했습니다.{% endif %}</li>
+      <li>기관 보고서: 정부·연구기관 보고서(ITFIND, 정보통신기획평가원 IT 지식포털)입니다. 기사 수에는 넣지 않았습니다. 표의 보고서 제목에 마우스를 올리면 요약이 보입니다.</li>
+      <li>출처: IT 전문 매체 RSS·과학기술정보통신부 보도자료·Google 뉴스 검색{% if news.org_reports_total %}, 유관기관 보고서는 ITFIND{% endif %}. 용어는 관리 화면 '업계 동향 용어'에서 더하거나 '제외'할 수 있습니다.</li>
+    </ul>

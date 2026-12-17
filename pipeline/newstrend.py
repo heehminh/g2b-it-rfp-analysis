@@ -282,6 +282,23 @@ def charts(news: dict) -> dict:
     }
 
 
+def current_definitions(news: dict) -> dict:
+    """저장된 리포트의 용어 설명을 지금 설명으로 (리포트를 만든 뒤 관리자가 고치거나 AI 초안을 붙인 설명이 화면·인쇄 부록에 보이게).
+    지금 설명이 없으면 저장된 설명을 그대로 둠. 기사 수 같은 숫자는 그대로"""
+    terms = news.get("terms") or []
+    if not terms:
+        return news
+    from .models import HotTerm
+    now = {}
+    for h in HotTerm.objects.filter(name__in=[r["k"] for r in terms]):
+        d, by = definition_of(h)
+        if d:
+            now[h.name] = (d, by)
+    if not now:
+        return news
+    return {**news, "terms": [dict(r, definition=now[r["k"]][0], def_by=now[r["k"]][1]) if r["k"] in now else r for r in terms]}
+
+
 def without_ignored(news: dict) -> dict:
     """저장된 리포트 자료에서 나중에 관리자가 '제외'한 용어를 뺀 사본 (워드클라우드·그래프·보고서 표 모두).
     용어만 남았던 보고서는 표에서도 뺀다. 기사 수 같은 합계는 그대로 둔다"""

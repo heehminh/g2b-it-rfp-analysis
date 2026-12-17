@@ -36,7 +36,7 @@ def report_view(request):
     ctx = {"months": months, "report": obj, "default_month": report.previous_month()}
     if obj:
         d = obj.data
-        news = newstrend.without_ignored(d.get("news") or {})   # 리포트를 만든 뒤 '제외'한 용어는 화면에서 뺌
+        news = newstrend.current_definitions(newstrend.without_ignored(d.get("news") or {}))   # 만든 뒤 '제외'한 용어는 빼고, 설명은 지금 것으로
         kw_groups = _groups(d["keywords"], ("watch", "new", "up", "down", "gone"))
         all_groups = _groups(d["keywords_all"], ("new", "up", "down"))
         common_groups = _groups(d["keywords"], ("steady",))
@@ -46,6 +46,11 @@ def report_view(request):
             news=news, cloud=newstrend.cloud_rows(news), p1=newstrend.charts(news),
             d=d, one=report.overview(d["keywords"], d.get("fields"), d.get("sectors")) if d["keywords"].get("enough") else None, kw_groups=kw_groups, all_groups=all_groups, common_groups=common_groups,
         )
+        if months and obj.month == months[0]:   # '이번 주 뜨는 용어'는 지금 이야기라 가장 최근 리포트에만 (메뉴 '업계 동향 용어'를 빼며 옮김)
+            try:
+                ctx.update(wk=newstrend.week_cached(), wk_rise=newstrend.WEEK_RISE)
+            except Exception:              # 덤: 실패해도 리포트는 그대로
+                pass
     return render(request, "pipeline/report.html", ctx)
 
 

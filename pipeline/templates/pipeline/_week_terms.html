@@ -1,0 +1,18 @@
+{% load ui %}{# 이번 주 뜨는 용어 (newstrend.week_cached): 업계 동향 용어 화면·이번 달 동향 리포트 1부에서 씀 #}
+<figure class="rp-chart wk" aria-labelledby="wk-h">
+  <figcaption><b id="wk-h">이번 주 뜨는 용어</b><span>최근 7일({{ wk.window.0|slice:"5:" }}~{{ wk.window.1|slice:"5:" }}) 기사가 그 앞 7일보다 {{ wk_rise }}배 이상 늘었거나 새로 나온 용어</span></figcaption>
+  {% if wk.rows %}
+  <p class="rp-pair-lg" aria-hidden="true"><span class="prev">그 앞 7일</span><span class="cur">최근 7일</span></p>
+  <div role="img" aria-label="이번 주 뜨는 용어.{% for r in wk.rows %} {{ r.k }} 기사 {{ r.prev }}에서 {{ r.cur }}건{% endfor %}">
+  {% for r in wk.rows %}<div class="rp-hb rp-hb-pair wk-row" title="{{ r.k }} · 기사 {{ r.prev }} → {{ r.cur }}건{% if r.definition %} · {{ r.definition|truncatechars:80 }}{% endif %}">
+    <span class="rp-hb-k">{% if r.pk %}<a href="{% term_url r.k %}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %}</span>
+    <span class="rp-hb-t"><i class="prev" style="width:{{ r.w_prev }}%"></i><i class="cur" style="width:{{ r.w_cur }}%"></i></span>
+    <span class="rp-hb-v">{{ r.prev }}→{{ r.cur }} {% if r.new %}<em class="rp-tag tr-new">신규</em>{% else %}<em class="wk-x">×{{ r.x }}</em>{% endif %}</span>
+    <a class="wk-art muted" href="{{ r.article.link }}" target="_blank" rel="noopener noreferrer">{{ r.article.title|truncatechars:60 }}</a>
+  </div>{% endfor %}
+  </div>
+  {% else %}<p class="muted">이번 주에 눈에 띄게 늘어난 용어가 없습니다.</p>{% endif %}
+  <p class="rp-note">숫자는 두 주 모두 같은 방식(Google 뉴스 기본 검색어)으로 모은 기사 수입니다 (최근 7일 {{ wk.articles|floatformat:"0g" }}건 · 그 앞 7일 {{ wk.prev_articles|floatformat:"0g" }}건). 늘었나는 기사 1,000건당 비율로 봅니다.
+  {% if not wk.enough %}비교 기사가 적어 방향만 참고하세요.{% endif %}
+  한 주 단위는 행사·사건 하나에도 크게 출렁입니다.{% if user.is_staff %} 잡음 용어는 용어 화면에서 제거하세요.{% endif %}</p>
+</figure>

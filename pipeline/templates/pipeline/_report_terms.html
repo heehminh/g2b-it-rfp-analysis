@@ -1,0 +1,7 @@
+{% load ui %}{# 업계 동향 용어 표: 1부 '용어 표로 보기'(화면)와 인쇄 부록에서 같이 씀 #}
+<table class="list"><tr><th scope="col">용어</th><th scope="col" class="num">기사</th><th scope="col" class="num">지난달</th><th scope="col">증감</th><th scope="col" class="num">기관 보고서</th><th scope="col" class="num">제안요청서</th><th scope="col">설명</th></tr>
+    {% for r in news.terms %}<tr><td>{% if r.pk %}<a href="{% term_url r.k report.month %}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %}</td>
+      <td class="num">{{ r.cur|floatformat:"0g" }}</td><td class="num">{{ r.prev|floatformat:"0g" }}</td>
+      <td>{% if r.trend == 'new' %}신규{% elif r.trend == 'up' %}증가{% elif r.trend == 'down' %}감소{% elif r.trend == 'hold' %}보류{% else %}유지{% endif %}</td>
+      <td class="num">{{ r.reports|default:0|floatformat:"0g" }}</td><td class="num">{{ r.rfp|default:0|floatformat:"0g" }}</td><td>{{ r.definition|default:"—" }}</td></tr>{% endfor %}
+    </table>

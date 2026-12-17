@@ -678,3 +678,22 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 .rp-stack a { display:block; height:100%; min-width:2px; }
 .rp-stack a:last-child { border-radius:0 4px 4px 0; }
 .rp-stack a:hover, .rp-stack a:focus-visible { filter:brightness(.85); outline-offset:1px; }
+
+/* ── 동향 리포트 인쇄 (2026-12-17 사용자 요청): 유관기관 보고서는 접힌 것까지 다 · 1부·2부 끝에 읽는 법 주석 · 맨 뒤 용어 부록 ── */
+.print-only { display:none; }
+.rp-wk { margin:var(--s3) 0 var(--s4); }
+.rp-more-link { margin:var(--s3) 0 0; font-size:var(--fs-sm); }
+@media print {
+  .print-only { display:block; }
+  .rp-otable.rp-folded .rp-extra { display:table-row; }
+  .rp-printnote { margin:var(--s3) 0 0; padding-top:var(--s2); border-top:1px solid var(--line); font-size:9pt; color:#444; break-inside:avoid; }
+  .rp-printnote ul { margin:var(--s1) 0 0; padding-left:1.1em; }
+  .rp-printnote li { margin:1px 0; }
+  .rp-printnote a { color:inherit; }
+  .rp .rp-appendix { break-inside:auto; margin-top:var(--s5); }   /* 2부 그래프 뒤에 이미 쪽 나눔이 있어 2부 읽는 법 바로 뒤에 이어 씀 */
+  .rp-appendix table { font-size:9pt; width:100%; table-layout:auto; }
+  .rp-appendix th, .rp-appendix td { padding:3px 6px; }
+  .rp-appendix td:last-child { width:62%; }
+  .rp-appendix tr { break-inside:avoid; }
+  .rp-appendix th, .rp-appendix td:not(:last-child) { white-space:nowrap; }   /* 용어·숫자 칸이 글자마다 끊기지 않게 */
+}
