@@ -1,4 +1,4 @@
-"""동향 리포트 인쇄(유관기관 보고서 전부·읽는 법 주석·용어 부록)와 '이번 주 뜨는 용어'를 리포트로 옮긴 것 (2026-12-17)"""
+"""동향 리포트 인쇄(유관기관 보고서 전부·용어 부록, 읽는 법은 빼기)와 '이번 주 뜨는 용어'를 리포트로 옮긴 것 (2026-12-17)"""
 from datetime import date
 from pathlib import Path
 from unittest import mock
@@ -35,8 +35,7 @@ class ReportPrintTests(StaffMixin, TestCase):
         html = self.page("2026-12")
         self.assertIn("부록. 업계 동향 용어", html)
         self.assertIn("스스로 일을 처리하는 AI.", html)                  # 종이에서는 풍선을 못 보므로 부록 표에 설명
-        self.assertEqual(html.count('class="rp-printnote print-only"'), 2)   # 1부·2부 끝 읽는 법
-        self.assertIn("2부 읽는 법", html.split('class="rp-detail"')[0])   # 인쇄에서 숨기는 2부 상세 영역 밖에 있어야 인쇄됨
+        self.assertNotIn("rp-printnote", html)                          # 읽는 법은 인쇄하지 않음 (사용자 결정, 화면 접는 상자만)
         HotTerm.objects.filter(name="RAG").update(definition="리포트를 만든 뒤 붙인 설명.", definition_by="ai")
         self.assertIn("리포트를 만든 뒤 붙인 설명.", self.page("2026-12"))   # 저장된 리포트도 지금 설명으로
         css = (Path(__file__).parent / "static/pipeline/app.css").read_text(encoding="utf-8")
