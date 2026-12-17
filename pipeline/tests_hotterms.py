@@ -257,6 +257,41 @@ class NewsArticleTests(TestCase):
             self.assertFalse(r["blocked"])
             self.assertEqual(r["requests"], 4)
 
+    def test_backfill_waits_for_db_lock_then_stops_cleanly(self):
+        """제안요청서 받기 등이 DB 를 붙잡아 'database is locked' 이면 같은 기사로 다시 저장. 끝내 안 되면 죽지 않고 locked 로 멈춤"""
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from django.db import OperationalError
+        from . import articles
+        real, fails = articles.save_items, {"n": 2}
+
+        def flaky(items, today=None):
+            if fails["n"]:
+                fails["n"] -= 1
+                raise OperationalError("database is locked")
+            return real(items, today)
+
+        def fake(q, after, before):
+            return [{"title": f"{q} {after}", "link": f"https://x/{q}{after}", "day": after, "source": news.GOOGLE}]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(articles, "_done_path", lambda: Path(tmp) / "done.json"), \
+                mock.patch.object(articles.news, "google_search", side_effect=fake), \
+                mock.patch.object(articles, "save_items", side_effect=flaky), mock.patch.object(articles.time, "sleep") as sl:
+            logs = []
+            r = articles.backfill(date(2026, 11, 1), date(2026, 11, 7), 7, ["A"], pause=0, log=lambda n, e: logs.append(n))
+            self.assertEqual((r["new"], r["locked"]), (1, False))       # 두 번 잠겼다가 세 번째에 저장
+            self.assertEqual(logs, ["DB", "DB"])
+            self.assertIn(mock.call(articles.LOCK_WAIT), sl.call_args_list)
+
+            fails["n"] = 99                                              # 끝내 잠겨 있음
+            r = articles.backfill(date(2026, 11, 8), date(2026, 11, 14), 7, ["A"], pause=0)
+            self.assertTrue(r["locked"])
+            self.assertNotIn("A|2026-11-08|2026-11-15", articles._load_done())   # 다음 실행 때 그 기간을 다시 받음
+            self.assertIn("A|2026-11-01|2026-11-08", articles._load_done())
+        with mock.patch.object(articles, "save_items", side_effect=OperationalError("no such table")):
+            with self.assertRaises(OperationalError):                   # 잠김이 아닌 DB 오류는 그대로 알림
+                articles.save_retry([{}], wait=0)
+
     def test_queries_include_approved_terms_once(self):
         from . import articles
         HotTerm.objects.create(name="피클", search="피클 에이전트", status=HotTerm.Status.APPROVED)

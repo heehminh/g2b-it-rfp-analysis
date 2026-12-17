@@ -73,6 +73,34 @@ class Blocked(Exception):
     """Google 뉴스가 너무 많은 요청이라며 막음(429 등). 기다려도 안 풀려서 이번 수집을 멈춤"""
 
 
+class DbLocked(Exception):
+    """다른 작업(제안요청서 한꺼번에 받기 등)이 DB 를 오래 붙잡아 기다려도 저장하지 못함"""
+
+
+# DB 가 잠겼을 때(database is locked) 기다렸다 다시. settings 의 timeout(120초)을 넘겨 실패한 뒤의 재시도라
+# 한 번에 최대 약 3분, 10번이면 30분쯤 기다림. 2026-12-17 지난 기사 채우기가 제안요청서 받기(g2b_docs)와 같이 돌다
+# 120초 만에 죽고 받은 기사도 버렸음 → 같은 기사로 다시 저장해 봄
+LOCK_WAIT = 60
+LOCK_TRIES = 10
+
+
+def save_retry(items, today: date | None = None, log=None, wait: float = LOCK_WAIT, tries: int = LOCK_TRIES) -> int:
+    """save_items 를 'database is locked' 때 wait 초씩 기다리며 tries 번까지 다시. 그래도 안 되면 DbLocked"""
+    from django.db import OperationalError
+    for i in range(tries):
+        try:
+            return save_items(items, today)
+        except OperationalError as e:
+            if "locked" not in str(e):
+                raise
+            if i == tries - 1:
+                raise DbLocked(f"DB 가 잠겨 {tries}번 다시 해도 기사를 저장하지 못했습니다 ({e}).") from e
+            if log:
+                log("DB", f"{e} → {wait:.0f}초 기다렸다 다시 ({i + 1}/{tries - 1})")
+            time.sleep(wait)
+    return 0
+
+
 def _google(q, after, before, log, backoff: float = 0, tries: int = 1):
     """Google 뉴스 검색 한 번. 막히면(403·429·503) backoff 초 기다렸다 tries 번까지 다시, 그래도 막히면 Blocked.
     그 밖의 오류는 log 로 알리고 빈 목록"""
@@ -125,14 +153,14 @@ def collect(days: int | None = None, google: bool = True, log=None, today: date 
         except Exception as e:
             if log:
                 log("ITFIND", e)
-    new = save_items(items, today)
+    new = save_retry(items, today, log)
     if google:
         after = today - timedelta(days=days)
         try:
             for q in queries():
                 g = _google(q, after, None, log)
                 got["google"] += len(g)
-                new += save_items(g, today)
+                new += save_retry(g, today, log)
                 time.sleep(GOOGLE_PAUSE)
         except Blocked as e:   # 받은 것까지는 저장됨. 다음 수집 때 다시
             got["blocked"] = True
@@ -182,12 +210,13 @@ def backfill(since: date, until: date | None = None, step: int = 7, qs=None, log
     - split 이면 한 구간에서 100건(상한)이 꽉 찰 때 반으로 나눠 다시 물어 빠지는 기사를 줄인다(하루 단위까지).
       '인공지능' 같은 넓은 검색어는 하루에도 100건이 넘어 요청 수가 크게 늘어난다.
     progress(기간 시작, 기간 끝, 새 기사 수) 를 기간마다 부른다.
-    반환: {"new": 새로 저장, "requests": 요청 수, "blocked": 막혀서 멈췄나}"""
+    - DB 가 잠기면 기다렸다 다시 저장(save_retry). 그래도 안 되면 locked 로 멈춤 (그 (검색어, 기간)은 다음 실행 때 다시)
+    반환: {"new": 새로 저장, "requests": 요청 수, "blocked": Google 이 막아 멈췄나, "locked": DB 가 잠겨 멈췄나}"""
     until = until or date.today()
     pause = GOOGLE_PAUSE if pause is None else pause
     qs = qs or queries()
     done = _load_done() if resume else set()
-    res = {"new": 0, "requests": 0, "blocked": False}
+    res = {"new": 0, "requests": 0, "blocked": False, "locked": False}
     try:
         for a, b in windows(since, until, step):
             n_w = 0
@@ -200,7 +229,7 @@ def backfill(since: date, until: date | None = None, step: int = 7, qs=None, log
                     x, y = stack.pop(0)
                     got = _google(q, x, y, log, backoff, tries)
                     res["requests"] += 1
-                    n_w += save_items(got)
+                    n_w += save_retry(got, log=log)
                     time.sleep(pause)
                     if split and len(got) >= 100 and (y - x).days > 1:
                         mid = x + timedelta(days=(y - x).days // 2)
@@ -215,6 +244,10 @@ def backfill(since: date, until: date | None = None, step: int = 7, qs=None, log
         res["blocked"] = True
         if log:
             log(news.GOOGLE, e)
+    except DbLocked as e:
+        res["locked"] = True
+        if log:
+            log("DB", e)
     return res
 
 

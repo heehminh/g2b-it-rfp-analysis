@@ -58,7 +58,9 @@ class Command(BaseCommand):
             r = articles.backfill(since, until, o["step"], qs, log, split=o["split"], pause=o["pause"], resume=not o["restart"],
                                   progress=lambda a, b, k: self.stdout.write(f"  {a} ~ {b}  새 기사 {k:,}건", ending="\n") or self.stdout.flush())
             msg = f"새로 저장 {r['new']:,}건 (요청 {r['requests']:,}번) · 전체 {NewsArticle.objects.count():,}건"
-            if r["blocked"]:
+            if r.get("locked"):
+                self.stdout.write(self.style.WARNING(msg + " — 다른 작업이 DB 를 오래 써서 멈췄습니다. 나중에 같은 명령을 다시 실행하면 이어서 받습니다."))
+            elif r["blocked"]:
                 self.stdout.write(self.style.WARNING(msg + " — Google 이 막아서 멈췄습니다. 나중에 같은 명령을 다시 실행하면 이어서 받습니다."))
             else:
                 self.stdout.write(self.style.SUCCESS(msg))
