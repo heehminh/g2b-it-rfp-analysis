@@ -568,6 +568,18 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 .rp-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:var(--s4); margin:0 0 var(--s4); }
 .rp-chart { margin:0; background:#fff; border:1px solid var(--line-box); border-radius:var(--r-lg); padding:var(--s3) var(--s4) var(--s4); break-inside:avoid; min-width:0; }
 .rp-chart.rp-wide { grid-column:1 / -1; }
+/* 1부 보도량 × 제안요청서 반영 2×2 (T-9). 새 색 없이 표면·선·글자색만, '검토 후보' 칸만 진한 테두리 */
+.rp-quad-fig { margin:var(--s4) 0; }
+.rp-quad { display:grid; grid-template-columns:1fr 1fr; gap:var(--s2); }
+.rp-quad-ax { margin:0; grid-column:1 / -1; color:var(--muted); font-size:var(--fs-xs); }
+.rp-quad-ax.x { text-align:right; }
+.rp-qc { margin:0; border:1px solid var(--line-box); border-radius:var(--r-lg); padding:var(--s2) var(--s3); background:#fafbfc; min-width:0; }
+.rp-qc h4 { margin:0 0 var(--s2); color:var(--navy); font-size:var(--fs); }
+.rp-qc h4 small { color:var(--muted); font-weight:normal; font-size:var(--fs-xs); }
+.rp-qc ul { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:var(--s1) var(--s2); }
+.rp-qc li { font-size:var(--fs-sm); white-space:nowrap; }
+.rp-qc li small { color:var(--muted); font-variant-numeric:tabular-nums; }
+.rp-qc-early { border:2px solid var(--navy); background:#fff; }
 .rp-chart figcaption { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 var(--s2); margin-bottom:var(--s3); }
 .rp-chart figcaption b { color:var(--navy); font-size:var(--fs-lg); }
 .rp-chart figcaption span { color:var(--muted); font-size:var(--fs-xs); }

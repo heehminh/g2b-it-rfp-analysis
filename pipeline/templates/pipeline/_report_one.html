@@ -1,7 +1,7 @@
 {# 2부 한 장 요약: 숫자 타일 · 분야 도넛 · 주요 키워드 · 비중 변화 · 업계 동향 용어. 값은 report.overview() #}
 <section class="rp-one" aria-label="제안요청서 요구사항 키워드 변화 요약">
   <div class="rp-tiles">
-    <div class="rp-tile"><span class="rp-tile-l">분석 사업 · 최근 {{ one.months }}개월</span>
+    <div class="rp-tile"><span class="rp-tile-l">분석 사업 · 최근 {{ one.months }}개월{% if one.biz %} · {{ one.biz }}{% endif %}</span>
       <b class="rp-tile-v">{{ one.projects|floatformat:"0g" }}<small>개</small></b>
       {% if one.projects_pct is not None %}<span class="rp-chip {% if one.projects_pct < 0 %}down{% endif %}">{% if one.projects_pct >= 0 %}▲{% else %}▼{% endif %} {{ one.projects_pct|cut:"-" }}%</span>{% endif %}</div>
     <div class="rp-tile"><span class="rp-tile-l">분석 요구사항</span>
@@ -12,7 +12,7 @@
   <div class="rp-grid">
   {% if one.sectors %}
   <figure class="rp-chart rp-wide">
-    <figcaption><b>분야별 사업 · 사업유형</b><span>막대: 최근 {{ one.months }}개월 사업 수 · ▲▼ 직전 {{ one.months }}개월 대비</span></figcaption>
+    <figcaption><b>분야별 사업 · 사업유형</b><span>막대: 최근 {{ one.months }}개월 사업 수{% if one.biz %}(모든 사업유형){% endif %} · ▲▼ 직전 {{ one.months }}개월 대비</span></figcaption>
     <ul class="rp-legend" aria-hidden="true">{% for b in one.biz_legend %}<li><i style="background:{{ b.color }}"></i>{{ b.biz }}</li>{% endfor %}</ul>
     <div class="rp-sectors">
     {% for r in one.sectors %}<div class="rp-sec{% if r.sector == '기타' %} other{% endif %}" title="{{ r.sector }} · {{ r.cur }}개 ({{ r.share }}%){% if r.hint %} · {{ r.hint }}{% endif %}">

@@ -31,7 +31,7 @@
 <section class="rp-part" aria-labelledby="rp-p2">
   <div class="rp-part-h"><span class="rp-part-n">2부</span>
     <h2 id="rp-p2">타 기관 제안요청서 요구사항 동향</h2>
-    <p>구축·고도화 사업 제안요청서의 기능 요구사항</p></div>
+    <p>{% if d.keywords.biz %}{{ d.keywords.biz|join:"·" }} 사업 제안요청서의 기능 요구사항 (ISP·감리는 자세히 보기){% else %}구축·고도화 사업 제안요청서의 기능 요구사항{% endif %}</p></div>
 {% if one %}{% include "pipeline/_report_one.html" %}{% else %}<p class="empty">비교 가능한 제안요청서 요구사항 부족</p>{% endif %}
 </section>
 <section class="rp-detail" aria-labelledby="rp-kw">
@@ -55,7 +55,10 @@
 <div><h5>직전 {{ k.months }}개월</h5><ul>{% for p in k.prev_basis %}<li><a href="{% url 'pipeline:project_detail' p.pid %}">{{ p.name|truncatechars:60 }}</a></li>{% endfor %}</ul></div>
 </div></details>{% endif %}
 {% endif %}
-<details class="rp-dcard"><summary><span class="rp-dt">상용 키워드</span><b class="rp-dn">{{ det.common }}<small>개</small></b><span class="rp-dh">변화 분석 제외</span></summary>
+{% for c in biz_cards %}<details class="rp-dcard"><summary><span class="rp-dt">{{ c.biz }} 사업</span><b class="rp-dn">{{ c.n }}<small>개 키워드</small></b><span class="rp-dh">사업 {{ c.k.projects|floatformat:"0g" }} vs {{ c.k.prev_projects|floatformat:"0g" }}개 · 최근 {{ c.k.months }}개월 vs 직전 · 모든 분류</span></summary>
+{% with k=c.k %}<div class="rp-dbody rp-kw">{% if k.small %}<p class="note warn" role="note">구간별 사업 {{ k.small_sample }}개 미만으로 <b>추세 참고용</b></p>{% endif %}
+{% if k.enough %}{% for label, rows, hint in c.groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}{% else %}<p class="empty">요구사항 표본 부족으로 변화 산출 불가</p>{% endif %}</div>{% endwith %}</details>
+{% endfor %}<details class="rp-dcard"><summary><span class="rp-dt">상용 키워드</span><b class="rp-dn">{{ det.common }}<small>개</small></b><span class="rp-dh">변화 분석 제외</span></summary>
 <div class="rp-dbody rp-kw">{% for label, rows, hint in common_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div></details>
 <details class="rp-dcard"><summary><span class="rp-dt">보안·성능·테스트 포함</span><b class="rp-dn">{{ det.all }}<small>개 키워드</small></b><span class="rp-dh">모든 요구사항 분류 기준</span></summary>
 {% with k=d.keywords_all %}<div class="rp-dbody rp-kw">{% for label, rows, hint in all_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div>{% endwith %}</details>

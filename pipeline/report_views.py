@@ -23,6 +23,13 @@ KW_LABELS = [("watch", "업계 동향 용어 — IT 뉴스 기반 기술 용어"
              ("gone", "소멸 키워드 — 기존 RFP 갱신 검토", "직전 구간에만 출현")]
 
 
+# 1부 2×2 칸 (화면 순서: 위 왼쪽부터. 가로 = 보도량, 세로 = 제안요청서 반영)
+QUAD_CELLS = [("settled", "정착", "보도 적음 · RFP 많음 — 이미 표준 요구"),
+              ("main", "주류", "보도 많음 · RFP 많음 — 빠지면 뒤처짐"),
+              ("watch", "관망", "보도 적음 · RFP 적음"),
+              ("early", "검토 후보", "보도 많음 · RFP 적음 — 곧 RFP 에 나올 말")]
+
+
 def _groups(k, keys=None):
     return [(label, k[key], hint) for key, label, hint in KW_LABELS if not keys or key in keys]
 
@@ -41,11 +48,16 @@ def report_view(request):
         all_groups = _groups(d["keywords_all"], ("new", "up", "down"))
         common_groups = _groups(d["keywords"], ("steady",))
         count = lambda gs: len({r["k"] for _l, rows, _h in gs for r in rows})
+        # T-8: ISP·컨설팅, 감리는 따로 비교한 것 (2026-12-17 이전 리포트에는 없음)
+        biz_cards = [{"biz": b, "k": k, "groups": _groups(k, ("new", "up", "down", "gone")),
+                      "n": count(_groups(k, ("new", "up", "down", "gone")))}
+                     for b, k in (d.get("by_biz") or {}).items() if k.get("projects")]
         ctx.update(
             det={"kw": count(kw_groups), "common": count(common_groups), "all": count(all_groups)},   # 2부 자세히 카드의 숫자
             news=news, rfp_terms=sum(1 for t in news.get("terms", []) if t.get("rfp")),   # 1부 자세히 카드: 제안요청서에 나온 용어 수
             cloud=newstrend.cloud_rows(news), p1=newstrend.charts(news),
             d=d, one=report.overview(d["keywords"], d.get("fields"), d.get("sectors")) if d["keywords"].get("enough") else None, kw_groups=kw_groups, all_groups=all_groups, common_groups=common_groups,
+            biz_cards=biz_cards, quad_cells=QUAD_CELLS,
         )
     return render(request, "pipeline/report.html", ctx)
 

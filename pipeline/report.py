@@ -193,10 +193,17 @@ def _out_of_scope(qs) -> list:
     return [pk for pk, name, d, o in qs.values_list("pk", "name", "demand_org", "org") if classify_sector(name, d or o) in SECTOR_EXCLUDE]
 
 
-def _queries(month_d: date, months: int, maint: bool | None = None):
-    """maint=False 이면 동향 범위만: 유지보수·인력지원 사업과 동향 대상이 아닌 분야(교육·학사·공간정보·안전·재난) 제외 (None=전체)"""
+BUILD = ("신규 구축", "고도화")   # 2부 키워드 비교의 기본 사업유형 (ISP·감리는 요구사항이 '분석·목표모델·감리 대응' 같은 과업이라 섞으면 구성 효과가 생김)
+OTHER_BIZ = ("ISP·컨설팅", "감리")   # 따로 비교해 '자세히 보기' 카드로
+
+
+def _queries(month_d: date, months: int, maint: bool | None = None, biz: tuple | None = None):
+    """maint=False 이면 동향 범위만: 유지보수·인력지원 사업과 동향 대상이 아닌 분야(교육·학사·공간정보·안전·재난) 제외 (None=전체).
+    biz 를 주면 그 사업유형만"""
     cur_b, prev_b = add_months(month_d, -(months - 1)), add_months(month_d, -(2 * months - 1))
     base = Project.objects.filter(requirements__isnull=False).distinct()
+    if biz:
+        base = base.filter(biz_type__in=biz)
     if maint is False:
         base = base.exclude(biz_type__in=APART)
         base = base.exclude(pk__in=_out_of_scope(base))
@@ -204,18 +211,19 @@ def _queries(month_d: date, months: int, maint: bool | None = None):
             base.filter(first_seen__gte=prev_b, first_seen__lt=cur_b))
 
 
-def pick_window(month_d: date, maint: bool | None = None) -> int:
+def pick_window(month_d: date, maint: bool | None = None, biz: tuple | None = None) -> int:
     """구간마다 사업이 충분한 가장 짧은 비교 구간. 어느 것도 충분하지 않으면 가장 긴 것(표본은 작다고 표시)"""
     for m in WINDOWS:
-        _, _, c, p = _queries(month_d, m, maint)
+        _, _, c, p = _queries(month_d, m, maint, biz)
         if min(c.count(), p.count()) >= SMALL_SAMPLE:
             return m
     return WINDOWS[-1]
 
 
-def keyword_change(month_d: date, sfr_only: bool = False, months: int | None = None, maint: bool | None = None) -> dict:
-    months = months or pick_window(month_d, maint)
-    cur_b, prev_b, cur_q, prev_q = _queries(month_d, months, maint)
+def keyword_change(month_d: date, sfr_only: bool = False, months: int | None = None, maint: bool | None = None,
+                   biz: tuple | None = None) -> dict:
+    months = months or pick_window(month_d, maint, biz)
+    cur_b, prev_b, cur_q, prev_q = _queries(month_d, months, maint, biz)
     cur, cur_ex, cur_req = _requirement_docs(cur_q, sfr_only)
     prev, prev_ex, prev_req = _requirement_docs(prev_q, sfr_only)
     n_cur, n_prev = len(cur), len(prev)
@@ -273,7 +281,7 @@ def keyword_change(month_d: date, sfr_only: bool = False, months: int | None = N
         "projects": n_cur, "prev_projects": n_prev, "small": min(n_cur, n_prev) < SMALL_SAMPLE, "small_sample": SMALL_SAMPLE,
         "new": new[:TOP_KEYWORDS], "up": up[:TOP_KEYWORDS], "steady": steady[:TOP_KEYWORDS * 2],
         "down": down[:TOP_KEYWORDS], "gone": gone[:TOP_KEYWORDS], "watch": watch,
-        "enough": n_cur >= 2 and n_prev >= 1,
+        "enough": n_cur >= 2 and n_prev >= 1, "biz": list(biz or []),
     }
 
 
@@ -332,15 +340,18 @@ def sector_projects(month_d: date, months: int, sector: str, prev: bool = False)
 def build(month: str, months: int | None = None, today: date | None = None) -> dict:
     """한 달 치 리포트 내용(JSON 으로 저장할 사전). as_of = 만든 날 (그 달이 끝나기 전에 만든 것이면 ensure_monthly 가 다시 만듦)"""
     d = month_start(month)
-    kw = keyword_change(d, sfr_only=True, months=months, maint=False)   # 기능 요구사항(SFR)만: RFP 에 넣을 기능을 고를 때 보는 목록
+    # 기능 요구사항(SFR)만: RFP 에 넣을 기능을 고를 때 보는 목록. 신규 구축·고도화만 (T-8: ISP·감리가 섞이면 '감리·목표'가 늘어 보임)
+    kw = keyword_change(d, sfr_only=True, months=months, maint=False, biz=BUILD)
     from . import newstrend
     return {
         "month": month, "as_of": (today or date.today()).isoformat(),
         "scope": "정보화사업 (요구사항을 읽어 둔 사업 · 유지보수·인력지원 사업과 교육·학사·공간정보·안전·재난 분야 제외)",
         "news": newstrend.cloud(d),                                                   # 1부: 그 달 IT 뉴스 워드클라우드
         "keywords": kw,
-        "keywords_all": keyword_change(d, months=months, maint=False),               # 모든 분류(보안·성능·테스트 포함)
-        "sectors": sector_mix(d, kw["months"]),                                       # 분야별·사업유형별 사업 수 (키워드 비교와 같은 구간·같은 사업)
+        "keywords_all": keyword_change(d, months=kw["months"], maint=False, biz=BUILD),   # 모든 분류(보안·성능·테스트 포함)
+        # ISP·컨설팅, 감리는 따로 (요구사항 대부분이 기능 아닌 과업이라 모든 분류로). 구간은 유형마다 표본에 맞게
+        "by_biz": {b: keyword_change(d, months=months, maint=False, biz=(b,)) for b in OTHER_BIZ},
+        "sectors": sector_mix(d, kw["months"]),                                       # 분야별·사업유형별 사업 수 (모든 사업유형, 키워드 비교와 같은 구간)
     }
 
 
@@ -460,7 +471,7 @@ def overview(k: dict, fields: list | None = None, sectors: list | None = None) -
     return {
         "projects": k.get("projects", 0), "projects_pct": _pct(k.get("projects", 0), k.get("prev_projects", 0)),
         "req_count": k.get("req_count", 0), "req_pct": _pct(k.get("req_count", 0), k.get("prev_req_count", 0)),
-        "months": k.get("months"), "rising": [bar(r) for r in rising], "falling": [bar(r) for r in falling],
+        "months": k.get("months"), "biz": "·".join(k.get("biz") or []), "rising": [bar(r) for r in rising], "falling": [bar(r) for r in falling],
         "watch": watch,
         "most": most_used(k),
         "new": new, "gone": gone,

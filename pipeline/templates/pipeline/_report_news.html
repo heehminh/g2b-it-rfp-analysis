@@ -17,6 +17,24 @@
       <span class="rp-tile-s">용어 관련 {{ p1.kpi.matched|floatformat:"0g" }}건</span></div>{% endif %}
   </div>
 
+  {% if p1.quad %}{% with q=p1.quad %}
+  <figure class="rp-chart rp-quad-fig">
+    <figcaption><b>보도량 × 제안요청서 반영</b><span>보도 많음 = 당월 기사 {{ q.mid|floatformat:"0g" }}건(용어 중앙값) 이상 · RFP 많음 = 제안요청서 {{ q.rfp_main }}개 사업 이상</span></figcaption>
+    <div class="rp-quad">
+      <p class="rp-quad-ax y" aria-hidden="true">↑ 위: 제안요청서 반영 많음</p>
+      {% for key, title, note in quad_cells %}<section class="rp-qc rp-qc-{{ key }}" aria-label="{{ title }}">
+        <h4>{{ title }} <small>{{ note }}</small></h4>
+        <ul>{% for r in q|get_item:key %}<li title="{{ r.k }} · 당월 기사 {{ r.cur }}건 · 제안요청서 {{ r.rfp }}개 사업">{% if r.pk %}<a href="{% term_url r.k report.month %}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %} <small>{{ r.cur|floatformat:"0g" }}·{{ r.rfp|floatformat:"0g" }}</small></li>{% empty %}<li class="muted">없음</li>{% endfor %}</ul>
+      </section>{% endfor %}
+      <p class="rp-quad-ax x" aria-hidden="true">오른쪽: 당월 보도 많음 →</p>
+    </div>
+    <p class="rp-note">용어 옆 숫자: 당월 기사 수·제안요청서 사업 수(수집한 제안요청서 전체 기준)</p>
+    {% if q.none %}<details class="rp-how"><summary>제안요청서 미등장 용어 {{ q.none|length }}개</summary>
+      <p>{% for r in q.none %}{{ r.k }} <small class="muted">{{ r.cur|floatformat:"0g" }}</small>{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+      <p class="rp-note">주로 서비스·제품 이름. 제안요청서 반영 검토 대상에서 제외</p></details>{% endif %}
+  </figure>
+  {% endwith %}{% endif %}
+
   <ul class="wc" aria-label="업계 동향 용어 워드클라우드. 용어에 마우스를 올리거나 Tab 키로 이동하면 설명 표시, 선택하면 용어 상세 화면으로 이동">
     {% for r in cloud %}<li class="wc-item">
       {% if r.pk %}<a class="wc-w wc-{{ r.size }} {{ r.trend }}" href="{% term_url r.k report.month %}" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</a>

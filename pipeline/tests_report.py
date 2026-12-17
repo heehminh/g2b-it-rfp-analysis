@@ -33,7 +33,7 @@ class ReportTests(TestCase):
         for i in range(2):
             make_project(f"최근{i}", date(2026, 11, 1 + i), fields=("기타",), reqs=["대시보드 조회"])
         d = report.build("2026-11", months=3)
-        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "sectors"})
+        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "by_biz", "sectors"})
         self.assertIn("대시보드", [r["k"] for r in d["keywords"]["new"]])
 
     def test_examples_carry_definition_org_and_biz(self):
@@ -293,3 +293,59 @@ class SectorTests(TestCase):
         self.assertIn("초안 작성", page)
         self.assertNotIn("rp-sectors", page)
         self.assertEqual(report.donut_css([]), "")
+
+
+class BizSplitTests(TestCase):
+    """T-8: 2부 키워드 비교는 신규 구축·고도화만, ISP·컨설팅과 감리는 따로 (섞이면 '감리·목표'가 늘어 보임)"""
+
+    def test_isp_and_audit_kept_out_of_main_comparison(self):
+        for i in range(2):
+            make_project(f"이전{i}", date(2026, 7, 1 + i), reqs=["챗봇 상담"])
+            make_project(f"최근{i}", date(2026, 11, 1 + i), reqs=["대시보드 조회"])
+            make_project(f"최근 감리{i}", date(2026, 11, 3 + i), reqs=["감리 대응"], biz="감리")
+            make_project(f"최근 ISP{i}", date(2026, 11, 5 + i), reqs=["목표모델 설계"], biz="ISP·컨설팅")
+        d = report.build("2026-11", months=3)
+        k = d["keywords"]
+        self.assertEqual((k["projects"], k["biz"]), (2, ["신규 구축", "고도화"]))
+        self.assertNotIn("감리", [r["k"] for r in k["new"]])
+        self.assertNotIn("감리", [r["k"] for r in d["keywords_all"]["new"]])
+        self.assertEqual(d["by_biz"]["감리"]["projects"], 2)
+        self.assertIn("감리", [r["k"] for r in d["by_biz"]["감리"]["new"] + d["by_biz"]["감리"]["steady"]])
+        self.assertEqual(sum(r["cur"] for r in d["sectors"]), 6)   # 분야 막대는 모든 사업유형
+        u = get_user_model().objects.create_user("bz1", password="pw-Test-12345", is_active=True)
+        self.client.force_login(u)
+        Report.objects.create(month="2026-11", data=d)
+        page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
+        self.assertIn("감리 사업", page)
+        self.assertIn("ISP·컨설팅 사업", page)
+        self.assertIn("신규 구축·고도화 사업 제안요청서", page)
+
+    def test_old_report_without_by_biz_still_shows(self):
+        make_project("이전", date(2026, 7, 1), reqs=["챗봇 상담"])
+        for i in range(2):
+            make_project(f"최근{i}", date(2026, 11, 1 + i), reqs=["대시보드 조회"])
+        d = report.build("2026-11", months=3)
+        d.pop("by_biz")
+        for key in ("keywords", "keywords_all"):
+            d[key].pop("biz")
+        u = get_user_model().objects.create_user("bz2", password="pw-Test-12345", is_active=True)
+        self.client.force_login(u)
+        Report.objects.create(month="2026-11", data=d)
+        page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
+        self.assertIn("구축·고도화 사업 제안요청서의 기능 요구사항", page)
+        self.assertNotIn("감리 사업", page)
+
+
+class QuadrantTests(TestCase):
+    """T-9: 1부 보도량 × 제안요청서 반영 2×2"""
+
+    def test_quadrant_cells(self):
+        from . import newstrend
+        rows = [{"k": "A", "cur": 100, "rfp": 300}, {"k": "B", "cur": 90, "rfp": 5}, {"k": "C", "cur": 10, "rfp": 200},
+                {"k": "D", "cur": 5, "rfp": 3}, {"k": "E", "cur": 80, "rfp": 0}]
+        q = newstrend.quadrant(rows)
+        self.assertEqual(q["mid"], 80)
+        self.assertEqual([[r["k"] for r in q[c]] for c in ("main", "early", "settled", "watch", "none")],
+                         [["A"], ["B"], ["C"], ["D"], ["E"]])   # RFP 0건은 '검토 후보'에 넣지 않음
+        self.assertEqual(newstrend.quadrant([{"k": "A", "cur": 3}]), {})   # rfp 없는 옛 자료는 그리지 않음
+        self.assertEqual(newstrend.charts({"terms": rows})["quad"]["early"][0]["k"], "B")

@@ -253,6 +253,31 @@ def _w(n, top) -> int:
     return round(n / top * 100) if top else 0
 
 
+RFP_MAIN = 20   # 2×2: 제안요청서 사업이 이만큼 이상이면 'RFP 많음'
+
+
+def quadrant(rows: list) -> dict:
+    """1부 맨 앞 '보도량 × 제안요청서 반영' 2×2 (T-9). 보도 기준 = 그 달 용어 기사 수 중앙값, RFP 기준 = RFP_MAIN 사업.
+    RFP 0건인 용어(주로 서비스·회사 이름)는 '검토 후보'에 넣지 않고 none 으로 따로 둔다"""
+    rows = [r for r in rows if r.get("cur")]
+    if not rows or not any("rfp" in r for r in rows):
+        return {}
+    cur = sorted(r["cur"] for r in rows)
+    mid = cur[len(cur) // 2]
+    item = lambda r: {"k": r["k"], "pk": r.get("pk"), "cur": r["cur"], "rfp": r.get("rfp", 0), "trend": r.get("trend", "same")}
+    hot = lambda r: r["cur"] >= mid
+    pick = lambda f, key: [item(r) for r in sorted((r for r in rows if f(r)), key=key)]
+    by_rfp, by_cur = (lambda r: (-r.get("rfp", 0), -r["cur"], r["k"])), (lambda r: (-r["cur"], -r.get("rfp", 0), r["k"]))
+    return {
+        "mid": mid, "rfp_main": RFP_MAIN,
+        "main": pick(lambda r: hot(r) and r.get("rfp", 0) >= RFP_MAIN, by_rfp),
+        "early": pick(lambda r: hot(r) and 0 < r.get("rfp", 0) < RFP_MAIN, by_cur),
+        "settled": pick(lambda r: not hot(r) and r.get("rfp", 0) >= RFP_MAIN, by_rfp),
+        "watch": pick(lambda r: not hot(r) and 0 < r.get("rfp", 0) < RFP_MAIN, by_cur),
+        "none": pick(lambda r: not r.get("rfp"), by_cur),
+    }
+
+
 def charts(news: dict) -> dict:
     """리포트 1부 그래프용 값 (저장된 news 로 화면에서 계산 → 예전 리포트도 다시 만들지 않고 그래프가 나옴)"""
     rows = news.get("terms", [])
@@ -278,7 +303,7 @@ def charts(news: dict) -> dict:
         "kpi": {"articles": news.get("articles", 0), "terms": len(rows), "new": mix["new"], "up": mix["up"],
                 "down": mix["down"], "reports": news.get("org_reports_total"), "matched": news.get("org_reports_matched")},
         "mix": mix_rows, "held": bool(rows) and mix["hold"] == len(rows),
-        "top": top, "change": change, "reports": reps,
+        "top": top, "change": change, "reports": reps, "quad": quadrant(rows),
     }
 
 
