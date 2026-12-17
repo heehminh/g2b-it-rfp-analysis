@@ -246,7 +246,6 @@ def week_cached(timeout: int = 3600) -> dict:
 TREND_LABEL = {"new": "신규", "up": "증가", "same": "유지", "down": "감소", "hold": "비교 보류"}
 TOP_BARS = 15        # '기사 많은 용어' 막대 수
 CHANGE_BARS = 10     # '지난달과 비교' 막대 수
-PUB_BARS = 8         # '보고서 낸 기관' 막대 수 (나머지는 '그 밖')
 REPORT_BARS = 10     # '용어별 기관 보고서' 막대 수
 
 
@@ -275,16 +274,11 @@ def charts(news: dict) -> dict:
     reps = sorted((r for r in rows if r.get("reports")), key=lambda r: (-r["reports"], r["k"]))[:REPORT_BARS]
     hi = max([r["reports"] for r in reps] + [1])
     reps = [dict(r, w=_w(r["reports"], hi)) for r in reps]
-    pubs = [list(x) for x in news.get("org_publishers", [])]
-    if len(pubs) > PUB_BARS:
-        pubs = pubs[:PUB_BARS] + [["그 밖", sum(x[1] for x in pubs[PUB_BARS:])]]
-    hi = max([x[1] for x in pubs] + [1])
     return {
         "kpi": {"articles": news.get("articles", 0), "terms": len(rows), "new": mix["new"], "up": mix["up"],
                 "down": mix["down"], "reports": news.get("org_reports_total"), "matched": news.get("org_reports_matched")},
         "mix": mix_rows, "held": bool(rows) and mix["hold"] == len(rows),
         "top": top, "change": change, "reports": reps,
-        "pubs": [{"k": k, "n": v, "w": _w(v, hi)} for k, v in pubs],
     }
 
 

@@ -191,7 +191,7 @@ class ChartsTests(StaffMixin, TestCase):
         self.assertEqual([r["k"] for r in c["top"]], ["RAG", "MCP", "ERP"])
         self.assertEqual(c["top"][0]["w"], 100)
         self.assertEqual([r["k"] for r in c["change"]], ["RAG", "MCP"])        # 비교 보류 용어는 비교 그래프에서 뺌
-        self.assertEqual((c["reports"], c["pubs"], c["kpi"]["reports"]), ([], [], None))
+        self.assertEqual((c["reports"], c["kpi"]["reports"]), ([], None))
         self.assertEqual({m["key"]: m["n"] for m in c["mix"]}, {"up": 1, "new": 1, "hold": 1})
         data = report.build("2026-12")
         data["news"] = old
@@ -201,8 +201,7 @@ class ChartsTests(StaffMixin, TestCase):
         self.assertContains(r, "지난달과 비교")
         self.assertNotContains(r, "보고서 낸 기관")
 
-    def test_publishers_fold_into_other(self):
-        news = {"terms": [], "org_publishers": [[f"기관{i}", 10 - i] for i in range(10)]}
-        pubs = newstrend.charts(news)["pubs"]
-        self.assertEqual(len(pubs), newstrend.PUB_BARS + 1)
-        self.assertEqual((pubs[-1]["k"], pubs[-1]["n"]), ("그 밖", 2 + 1))
+    def test_report_page_has_no_publishers_chart(self):
+        """'보고서 낸 기관' 그래프는 뺌 (사용자 요청 2026-12-17)"""
+        news = {"terms": [], "org_publishers": [["기관A", 3]], "org_reports_total": 3}
+        self.assertNotIn("pubs", newstrend.charts(news))

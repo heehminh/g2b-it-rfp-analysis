@@ -57,7 +57,7 @@
       {% else %}<p class="rp-empty">{% if p1.held %}지난달 같은 방식 기사가 {{ news.cmp_min }}건보다 적어 비교를 보류했습니다.{% else %}크게 늘거나 준 용어가 없습니다.{% endif %}</p>{% endif %}
     </figure>
 
-    {% if p1.reports %}<figure class="rp-chart">
+    {% if p1.reports %}<figure class="rp-chart rp-wide">
       <figcaption><b>용어별 기관 보고서</b><span>그 말이 나온 보고서 수</span></figcaption>
       <div role="img" aria-label="용어별 기관 보고서 수.{% for r in p1.reports %} {{ r.k }} {{ r.reports }}건{% endfor %}">
       {% for r in p1.reports %}<div class="rp-hb" title="{{ r.k }} · 보고서 {{ r.reports }}건">
@@ -66,13 +66,6 @@
       </div>
     </figure>{% endif %}
 
-    {% if p1.pubs %}<figure class="rp-chart">
-      <figcaption><b>보고서 낸 기관</b><span>이 달 보고서 {{ news.org_reports_total|floatformat:"0g" }}건</span></figcaption>
-      <div role="img" aria-label="보고서 낸 기관.{% for r in p1.pubs %} {{ r.k }} {{ r.n }}건{% endfor %}">
-      {% for r in p1.pubs %}<div class="rp-hb" title="{{ r.k }} · {{ r.n }}건">
-        <span class="rp-hb-k">{{ r.k }}</span><span class="rp-hb-t"><i class="pub{% if r.k == "그 밖" %} gone{% endif %}" style="width:{{ r.w }}%"></i></span><span class="rp-hb-v">{{ r.n }}</span></div>{% endfor %}
-      </div>
-    </figure>{% endif %}
   </div>
 
   {% if news.org_reports %}
