@@ -67,6 +67,7 @@
 | `pipeline/report.py`, `pipeline/newstrend.py` | 월간 동향 리포트 (아래 1.4) |
 | `pipeline/articles.py`, `pipeline/sources/news.py`, `pipeline/hotterms.py`, `pipeline/termdefs.py` | IT 뉴스 기사 저장, 업계 동향 용어 뽑기, 기본 설명 |
 | `pipeline/orgreports.py`, `pipeline/sources/itfind.py` | 유관기관 보고서(`OrgReport`, ITFIND RSS) 저장·용어별 찾기 |
+| `pipeline/ask.py`, `pipeline/ask_views.py` | AI 에게 묻기 `/ask/` (아래 1.5) |
 | `manage.py eval_wizard` | 마법사 요구사항 고르기·초안을 실제 제안요청서와 맞춰 보는 검증 (결과 `05_산출물/검증/`) |
 
 장 종류(`kind`): `overview`(사업 개요, 새로 씀) · `requirements`(요구사항, 새로 씀) · `keep`(원문 유지) · `common`(표준 양식 공통 장) · `guide`(작성 안내만).
@@ -111,6 +112,17 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
   설명은 '읽는 법'·상세 목록으로 접음. 그래프 값은 저장된 JSON 으로 화면에서 계산(`newstrend.charts`, `report.overview`) → 예전 리포트도 그대로 나옴.
   색은 dataviz 검사(`validate_palette.js`)를 통과한 값만(app.css '동향 리포트 그래프'). 인쇄는 그래프만(용어 표·상세 목록은 빠짐, 12월 기준 5쪽).
 - 리포트는 만든 때 모습 그대로 JSON 저장. 월중에 만든 리포트(`data["as_of"]`)는 다음 달 첫 자동 수집이 다시 만듦.
+
+### 1.5 AI 에게 묻기 (`/ask/`, 2026-12-17)
+
+- 메뉴 'AI 에게 묻기'. **용어 질문**: 질문에서 업계 동향 용어(별칭 포함, 긴 말 우선)를 찾아 설명·최근 6개월 기사 5건·유관기관 보고서 3건·
+  그 말이 나온 제안요청서 사업 수를 근거로 로컬 AI 가 답함(한 글자씩 화면에 옴, NDJSON). 근거는 답 아래 링크로. 근거에 없는 숫자가 든 문장은 경고.
+  용어를 못 찾으면 '일반 지식으로만 답함, 틀릴 수 있음'을 먼저 알림. **초안 문장**: 한 줄 → 기존 `llm.write`(qwen2.5:7b, 실제 요구사항 예시).
+- 파일: `pipeline/ask.py`(용어 찾기·근거·Ollama 스트리밍), `ask_views.py`, `templates/pipeline/ask.html`, `static/pipeline/ask.js`, `tests_ask.py`.
+- 모델 `ASK_MODEL`(기본 `gemma4:e4b`, .env 로 바꿈). 2026-12-17 시험: qwen2.5:7b 는 'RAG'를 '역량 강화 과제'로 지어냄, gemma4 는 맞음.
+  gemma4 는 API `think: false` 를 지킴. 두 모델을 다 쓰면 메모리에 약 11GB (RAM 16GB 노트북에서는 다른 프로그램을 줄일 것).
+- 속도(i7-1360P CPU): 근거 찾기 0.6초(첫 질문은 용어×제안요청서 캐시를 채우느라 약 20초), 답 15~35초. 캐시는 1시간 동안
+  조금 낡아도 씀(`ask._rfp_rows`) — 나라장터 문서 내려받기 중에는 문서가 늘 때마다 원래 캐시 키가 바뀌어 질문마다 다시 계산했음.
 
 ---
 

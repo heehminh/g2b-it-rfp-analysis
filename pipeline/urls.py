@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import report_views, staff, views
+from . import ask_views, report_views, staff, views
 
 app_name = "pipeline"
 
@@ -16,6 +16,8 @@ urlpatterns = [
     path("projects/<int:pk>/", views.project_detail, name="project_detail"),
     path("documents/<int:pk>/", views.document_text, name="document_text"),
     path("trends/", views.trends, name="trends"),
+    path("ask/", ask_views.ask_page, name="ask"),
+    path("ask/run/", ask_views.ask_run, name="ask_run"),
     path("trends/term", report_views.term_detail, name="term_detail"),               # ?word=용어&month=YYYY-MM
     path("trends/term/", report_views.term_detail_old),                              # 예전 주소(?term=, 번호) → 새 주소로
     path("trends/term/<int:pk>/", report_views.term_detail_old),

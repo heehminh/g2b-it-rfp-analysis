@@ -312,8 +312,9 @@ def cloud_rows(news: dict) -> list[dict]:
 REPORT_LIMIT = 20    # 용어 화면에 보여 줄 유관기관 보고서 수
 
 
-def term_page(h, months: int = 12, limit: int = 60) -> dict:
-    """용어 하나: 설명 · 최근 months 달 월별 기사 수 · 기사 목록(최근 limit 건) · 그 말이 나온 제안요청서 사업 · 사업명에 든 사업"""
+def term_page(h, months: int = 12, limit: int = 60, rfp_rows: list | None = None) -> dict:
+    """용어 하나: 설명 · 최근 months 달 월별 기사 수 · 기사 목록(최근 limit 건) · 그 말이 나온 제안요청서 사업 · 사업명에 든 사업.
+    rfp_rows: 미리 구한 hotterms.find_in_rfps 결과 (없으면 find_in_rfps_cached — 문서가 늘면 약 20초 다시 계산)"""
     from .models import NewsArticle, Project
     from .report import add_months, month_str
     known = {hotterms._key(t): (a, c) for t, a, c in glossary.load_terms()}
@@ -333,7 +334,8 @@ def term_page(h, months: int = 12, limit: int = 60) -> dict:
                 per[month_str(a["day"])] += 1                      # 월별 수는 워드클라우드와 같게: 그 용어로 검색해 모은 기사는 뺌
     series = [(month_str(add_months(first, i)), per.get(month_str(add_months(first, i)), 0)) for i in range(months)]
     top = max([n for _m, n in series] + [1])
-    rfps = next((r for r in hotterms.find_in_rfps_cached() if r["term"] == h.name), None)
+    rows = rfp_rows if rfp_rows is not None else hotterms.find_in_rfps_cached()
+    rfps = next((r for r in rows if r["term"] == h.name), None)
     named = [p for p in Project.objects.only("name", "org", "first_seen", "amount").order_by("-first_seen")
              if f.search(_low(p.name))][:30]
     reps = orgreports.matching(f, orgreports.in_range(first))

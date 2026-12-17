@@ -1,0 +1,50 @@
+{% extends "pipeline/base.html" %}
+{% load ui %}
+{% block title %}AI 에게 묻기{% endblock %}
+{% block content %}
+<style>
+.ask-box { max-width:860px; }
+.ask-mode { display:flex; gap:var(--s4); border:0; padding:0; margin:0 0 var(--s3); }
+.ask-mode label { display:flex; gap:var(--s1); align-items:center; cursor:pointer; }
+.ask-box textarea { width:100%; min-height:5.5em; font:inherit; padding:var(--s2); border:1px solid var(--line); border-radius:var(--r); box-sizing:border-box; }
+.ask-ex { display:flex; flex-wrap:wrap; gap:var(--s2); margin:var(--s2) 0; }
+.ask-ex button { background:var(--surface); color:var(--accent); border-color:var(--line); font-weight:normal; padding:4px 10px; }
+.ask-ex button:hover { background:var(--accent-soft); color:var(--accent-dark); }
+.ask-out { margin-top:var(--s4); border:1px solid var(--line); border-radius:var(--r-lg); padding:var(--s4) var(--s5); background:var(--surface); }
+.ask-out[hidden] { display:none; }
+.ask-answer { white-space:pre-wrap; line-height:1.7; min-height:1.7em; }
+.ask-answer.waiting::after { content:"▍"; animation:ask-blink 1s steps(1) infinite; color:var(--muted); }
+@keyframes ask-blink { 50% { opacity:0; } }
+@media (prefers-reduced-motion: reduce) { .ask-answer.waiting::after { animation:none; } }
+.ask-src { margin-top:var(--s4); border-top:1px solid var(--line); padding-top:var(--s3); }
+.ask-src h3 { font-size:var(--fs-sm); margin:var(--s3) 0 var(--s1); }
+.ask-src ul { margin:0; padding-left:1.2em; }
+.ask-warn { color:var(--danger); }
+</style>
+
+<h1>AI 에게 묻기</h1>
+<p class="muted">이 PC에서 돌아가는 로컬 AI(Ollama)가 답합니다. 질문은 밖으로 나가지 않습니다.
+GPU 없이 돌아가서 답이 다 나오기까지 <b>10~60초</b> 걸릴 수 있습니다. AI 답은 틀릴 수 있으니 아래 근거를 함께 확인하세요.</p>
+
+<form id="ask-form" class="ask-box" method="post" action="{% url 'pipeline:ask_run' %}">{% csrf_token %}
+  <fieldset class="ask-mode">
+    <legend class="sr-only">무엇을 할까요</legend>
+    <label><input type="radio" name="mode" value="term" checked> 용어 질문 <span class="muted">({{ ask_model }}, 우리가 모은 기사·보고서·제안요청서 근거)</span></label>
+    <label><input type="radio" name="mode" value="draft"> 초안 문장 <span class="muted">({{ draft_model }}, 한 줄 → 요구사항 세부내용 문장)</span></label>
+  </fieldset>
+  <label for="ask-q" class="sr-only">질문</label>
+  <textarea id="ask-q" name="q" maxlength="{{ max_len }}" required placeholder="예: RAG 가 뭐야? 제안요청서에 어떻게 쓰여?"></textarea>
+  <div class="ask-ex" data-mode="term" aria-label="용어 질문 예시">{% for e in examples.term %}<button type="button" class="small">{{ e }}</button>{% endfor %}</div>
+  <div class="ask-ex" data-mode="draft" aria-label="초안 문장 예시" hidden>{% for e in examples.draft %}<button type="button" class="small">{{ e }}</button>{% endfor %}</div>
+  <div class="btn-row"><button type="submit" id="ask-go">묻기</button> <span class="muted" id="ask-status" role="status" aria-live="polite"></span></div>
+</form>
+
+<section id="ask-out" class="ask-out ask-box" hidden aria-labelledby="ask-out-h">
+  <h2 id="ask-out-h" class="sr-only">답</h2>
+  <p class="muted" id="ask-note"></p>
+  <div class="ask-answer" id="ask-answer" aria-live="polite"></div>
+  <p class="ask-warn" id="ask-check" hidden></p>
+  <div class="ask-src" id="ask-src" hidden></div>
+</section>
+<script src="{% asset 'pipeline/ask.js' %}" defer></script>
+{% endblock %}

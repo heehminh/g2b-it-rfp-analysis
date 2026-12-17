@@ -55,6 +55,7 @@ LLM_MODEL = env("LLM_MODEL") or "qwen2.5:7b"  # qwen3:4b 는 Ollama 0.40 에서 
 EMBED_MODEL = env("EMBED_MODEL") or "bge-m3"
 OLLAMA_KEEP_ALIVE = env("OLLAMA_KEEP_ALIVE") or "30m"  # 마지막 호출 뒤 모델을 메모리에 두는 시간 (다시 올리는 데 5~10초)
 REPORT_MODEL = env("REPORT_MODEL") or "qwen2.5:7b"  # 리포트 해설 (느려도 되는 대신 문장이 나은 모델)
+ASK_MODEL = env("ASK_MODEL") or "gemma4:e4b"  # AI 에게 묻기(/ask/) 용어 답변. qwen2.5:7b 는 용어 뜻을 지어내는 일이 있어 gemma4 (pipeline/ask.py)
 # 테스트 중에는 로컬 AI 를 부르지 않음 (켜져 있어도 느리고 결과가 매번 달라짐)
 LLM_ENABLED = env("LLM_ENABLED", "1") not in ("0", "false", "False") and "test" not in sys.argv[1:2]
 # 요구사항 의미 검색 색인 (SQLite 파일, pipeline/vectors.py). 지워도 embed_requirements 로 다시 만들 수 있음
