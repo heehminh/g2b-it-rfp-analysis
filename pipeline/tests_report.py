@@ -208,6 +208,16 @@ class SectorTests(TestCase):
             "EMR 통합의료정보시스템 개발": "기타",
         }
         self.assertEqual({t: classify_sector(t) for t in cases}, cases)
+        org_cases = {   # 사업명에 신호가 없으면 발주기관이 교육청·대학교일 때 교육·학사 (산학협력단·병원은 아님)
+            ("차세대 통합정보시스템 구축", "원광대학교"): "교육·학사",
+            ("2026년 꿈it(잇)다 시스템 고도화", "경기도교육청"): "교육·학사",
+            ("스마트 지역 창업 시스템 구축", "서원대학교 산학협력단"): "기타",
+            ("대학정보화시스템(U-ERP) 고도화", "A대학교"): "행정·경영지원",
+            ("외부망 VDI 고도화 구축", ""): "인프라·보안",
+            ("광역정보시스템 환승손실분담금 산출기능 개발", ""): "교통·물류",
+            ("울산과학기술원 차세대 포탈시스템 구축", ""): "행정·경영지원",
+        }
+        self.assertEqual({k: classify_sector(*k) for k in org_cases}, org_cases)
 
     def test_sectors_with_biz_types_and_excluded_fields(self):
         for i in range(2):
@@ -246,6 +256,29 @@ class SectorTests(TestCase):
         self.assertIn("rp-sectors", page)
         self.assertIn("분야별 사업 · 사업유형", page)
         self.assertNotIn("rp-donut", page)
+        self.assertIn('href="/report/sector?month=2026-11&amp;name=%ED%96%89%EC%A0%95%C2%B7%EA%B2%BD%EC%98%81%EC%A7%80%EC%9B%90"', page)
+
+    def test_sector_page_lists_projects_by_biz_and_period(self):
+        for i in range(3):
+            make_project(f"이전 ERP{i}", date(2026, 7, 1 + i), reqs=["챗봇 상담"])
+        make_project("최근 ERP 구축", date(2026, 11, 1), reqs=["대시보드 조회"])
+        make_project("최근 ERP 고도화", date(2026, 11, 2), reqs=["대시보드 조회", "로그인"], biz="고도화")
+        make_project("최근 홈페이지 개편", date(2026, 11, 3), reqs=["대시보드 조회"])
+        make_project("최근 학사정보시스템 구축", date(2026, 11, 4), reqs=["대시보드 조회"])   # 뺀 분야
+        self._page(report.build("2026-11", months=3))
+        url = "/report/sector"
+        page = self.client.get(url, {"month": "2026-11", "name": "행정·경영지원"}).content.decode()
+        self.assertIn("최근 ERP 구축", page)
+        self.assertIn("최근 ERP 고도화", page)
+        self.assertNotIn("홈페이지 개편", page)
+        self.assertNotIn("이전 ERP0", page)
+        page = self.client.get(url, {"month": "2026-11", "name": "행정·경영지원", "biz": "고도화"}).content.decode()
+        self.assertIn("최근 ERP 고도화", page)
+        self.assertNotIn("최근 ERP 구축<", page)
+        page = self.client.get(url, {"month": "2026-11", "name": "행정·경영지원", "period": "prev"}).content.decode()
+        self.assertIn("이전 ERP0", page)
+        self.assertEqual(self.client.get(url, {"month": "2026-11", "name": "교육·학사"}).status_code, 404)   # 뺀 분야는 없음
+        self.assertEqual(self.client.get(url, {"month": "2026-10", "name": "기타"}).status_code, 404)        # 없는 리포트
 
     def test_old_report_with_fields_still_shows_donut(self):
         """예전에 저장한 리포트(AI 해설이 붙어 다시 만들기 어려운 것)는 fields(초안 분야 도넛)로 그대로 보임"""

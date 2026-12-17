@@ -1,5 +1,6 @@
 """월간 동향 리포트 화면 (로그인한 직원 모두 볼 수 있고, 생성 버튼도 누를 수 있다)"""
 import re
+from collections import Counter
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -46,6 +47,30 @@ def report_view(request):
             d=d, one=report.overview(d["keywords"], d.get("fields"), d.get("sectors")) if d["keywords"].get("enough") else None, kw_groups=kw_groups, all_groups=all_groups, common_groups=common_groups,
         )
     return render(request, "pipeline/report.html", ctx)
+
+
+@login_required
+def report_sector(request):
+    """리포트 2부 분야 하나의 사업(제안요청서) 목록: ?month=YYYY-MM&name=분야[&biz=사업유형][&period=prev]
+    분야 막대와 같은 구간(리포트의 비교 구간)·같은 사업. 분야는 지금 규칙으로 다시 판정"""
+    month = request.GET.get("month", "")
+    obj = get_object_or_404(Report, month=month) if MONTH.match(month) else None
+    name = request.GET.get("name", "")
+    if obj is None or name not in report.SECTOR_NAMES:
+        raise Http404("리포트 월과 분야를 확인해 주세요.")
+    k = obj.data["keywords"]
+    prev = request.GET.get("period") == "prev"
+    rows = report.sector_projects(report.month_start(month), k["months"], name, prev=prev)
+    counts = Counter(r["biz"] for r in rows)
+    biz = request.GET.get("biz", "")
+    if biz not in counts:
+        biz = ""
+    shown = [r for r in rows if r["biz"] == biz] if biz else rows
+    return render(request, "pipeline/report_sector.html", {
+        "report": obj, "name": name, "rows": shown, "total": len(rows), "biz": biz, "prev": prev, "k": k,
+        "hint": report.SECTOR_HINT.get(name, ""),
+        "bizs": [{"biz": b, "n": counts[b], "color": report.BIZ_COLORS[b]} for b in report.BIZ_ORDER if counts[b]],
+        "others": [n for n in report.SECTOR_NAMES if n != name]})
 
 
 @login_required

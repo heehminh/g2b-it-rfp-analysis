@@ -14,10 +14,10 @@
   <figure class="rp-chart rp-wide">
     <figcaption><b>분야별 사업 · 사업유형</b><span>막대 = 최근 {{ one.months }}개월 사업 수 · ▲▼ 앞 {{ one.months }}개월 대비</span></figcaption>
     <ul class="rp-legend" aria-hidden="true">{% for b in one.biz_legend %}<li><i style="background:{{ b.color }}"></i>{{ b.biz }}</li>{% endfor %}</ul>
-    <div class="rp-sectors" role="img" aria-label="분야별 사업 수와 사업유형.{% for r in one.sectors %} {{ r.sector }} {{ r.cur }}개({% for b in r.biz %}{{ b.biz }} {{ b.n }}{% if not forloop.last %}, {% endif %}{% endfor %}){% endfor %}">
+    <div class="rp-sectors">
     {% for r in one.sectors %}<div class="rp-sec{% if r.sector == '기타' %} other{% endif %}" title="{{ r.sector }} · {{ r.cur }}개 ({{ r.share }}%){% if r.hint %} · {{ r.hint }}{% endif %}">
-      <span class="rp-sec-k">{{ r.sector }}</span>
-      <span class="rp-sec-t"><span class="rp-stack" style="width:{{ r.w }}%">{% for b in r.biz %}<i style="width:{{ b.w }}%;background:{{ b.color }}" title="{{ r.sector }} · {{ b.biz }} {{ b.n }}개"></i>{% endfor %}</span></span>
+      <span class="rp-sec-k"><a href="{% url 'pipeline:report_sector' %}?month={{ report.month }}&amp;name={{ r.sector|urlencode }}">{{ r.sector }}</a></span>
+      <span class="rp-sec-t"><span class="rp-stack" style="width:{{ r.w }}%">{% for b in r.biz %}<a href="{% url 'pipeline:report_sector' %}?month={{ report.month }}&amp;name={{ r.sector|urlencode }}&amp;biz={{ b.biz|urlencode }}" style="width:{{ b.w }}%;background:{{ b.color }}" title="{{ r.sector }} · {{ b.biz }} {{ b.n }}개" aria-label="{{ r.sector }} {{ b.biz }} {{ b.n }}개 사업 보기"></a>{% endfor %}</span></span>
       <span class="rp-sec-v">{{ r.cur|floatformat:"0g" }}<small>개 · {{ r.share }}%</small>
         <em class="rp-farrow {% if r.diff > 0 %}up{% elif r.diff < 0 %}down{% endif %}">{% if r.diff > 0 %}▲{{ r.diff }}{% elif r.diff < 0 %}▼{{ r.diff|cut:"-" }}{% else %}=0{% endif %}</em></span>
     </div>{% endfor %}

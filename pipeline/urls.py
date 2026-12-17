@@ -11,6 +11,7 @@ urlpatterns = [
     path("search/suggest/", views.search_suggest, name="search_suggest"),
     path("report/", report_views.report_view, name="report"),
     path("report/generate/", report_views.report_generate, name="report_generate"),
+    path("report/sector", report_views.report_sector, name="report_sector"),       # ?month=YYYY-MM&name=분야[&biz=사업유형]
     path("projects/", views.project_list, name="project_list"),
     path("projects/<int:pk>/", views.project_detail, name="project_detail"),
     path("documents/<int:pk>/", views.document_text, name="document_text"),

@@ -1,0 +1,29 @@
+{% extends "pipeline/base.html" %}
+{% block title %}{{ name }} · {{ report.month }} 동향 리포트{% endblock %}
+{% block content %}
+<p class="muted noprint"><a href="{% url 'pipeline:report' %}?month={{ report.month }}">← {{ report.month }} 동향 리포트</a></p>
+<h1 class="shown">{{ name }} <small class="muted">분야 제안요청서</small></h1>
+<p class="muted">{% if prev %}앞 {{ k.months }}개월({{ k.prev_window.0 }}~{{ k.prev_window.1 }}){% else %}최근 {{ k.months }}개월({{ k.window.0 }}~{{ k.window.1 }}){% endif %} 사업 {{ total|floatformat:"0g" }}개{% if hint %} · {{ hint }}{% endif %}</p>
+
+<div class="sec-bar noprint">
+  <nav class="sec-chips" aria-label="사업유형">
+    <a href="?month={{ report.month }}&amp;name={{ name|urlencode }}{% if prev %}&amp;period=prev{% endif %}" {% if not biz %}aria-current="true"{% endif %}>전체 <b>{{ total }}</b></a>
+    {% for b in bizs %}<a href="?month={{ report.month }}&amp;name={{ name|urlencode }}&amp;biz={{ b.biz|urlencode }}{% if prev %}&amp;period=prev{% endif %}" {% if biz == b.biz %}aria-current="true"{% endif %}><i style="background:{{ b.color }}"></i>{{ b.biz }} <b>{{ b.n }}</b></a>{% endfor %}
+  </nav>
+  <nav class="sec-chips" aria-label="구간">
+    <a href="?month={{ report.month }}&amp;name={{ name|urlencode }}" {% if not prev %}aria-current="true"{% endif %}>최근 {{ k.months }}개월</a>
+    <a href="?month={{ report.month }}&amp;name={{ name|urlencode }}&amp;period=prev" {% if prev %}aria-current="true"{% endif %}>앞 {{ k.months }}개월</a>
+  </nav>
+</div>
+
+{% if rows %}<div class="table-scroll"><table class="list sec-table">
+<thead><tr><th scope="col">사업</th><th scope="col">기관</th><th scope="col">사업유형</th><th scope="col" class="num">요구사항</th><th scope="col">공고일</th></tr></thead>
+<tbody>{% for r in rows %}<tr>
+  <td><a href="{% url 'pipeline:project_detail' r.pk %}">{{ r.name }}</a></td>
+  <td>{{ r.org }}</td><td>{{ r.biz }}</td><td class="num">{{ r.n_req|floatformat:"0g" }}</td><td>{{ r.day|date:"Y-m-d" }}</td>
+</tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="empty">이 구간에 이 분야 사업이 없습니다.</p>{% endif %}
+
+<p class="muted">다른 분야: {% for n in others %}<a href="?month={{ report.month }}&amp;name={{ n|urlencode }}{% if prev %}&amp;period=prev{% endif %}">{{ n }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+<p class="muted">분야는 사업명(교육·학사는 발주기관 이름도)으로 정합니다. 교육·학사, 공간정보, 안전·재난 분야와 유지보수·인력지원 사업은 동향에서 뺐습니다. 사업을 누르면 제안요청서와 요구사항을 볼 수 있습니다.</p>
+{% endblock %}

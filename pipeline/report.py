@@ -190,7 +190,7 @@ APART = ("유지보수·운영", "인력지원")     # 동향에서 빼는 사�
 
 def _out_of_scope(qs) -> list:
     """동향에서 빼는 분야(sectors.EXCLUDE: 교육·학사 등) 사업의 pk. 분야는 사업명으로 그때그때 판정"""
-    return [pk for pk, name in qs.values_list("pk", "name") if classify_sector(name) in SECTOR_EXCLUDE]
+    return [pk for pk, name, d, o in qs.values_list("pk", "name", "demand_org", "org") if classify_sector(name, d or o) in SECTOR_EXCLUDE]
 
 
 def _queries(month_d: date, months: int, maint: bool | None = None):
@@ -301,7 +301,8 @@ BIZ_COLORS = {"신규 구축": "#257de0", "고도화": "#f47230", "ISP·컨설�
 def sector_mix(month_d: date, months: int) -> list:
     """리포트 분야(sectors.NAMES)별 사업 수와 그 안의 사업유형: 최근 구간 vs 이전 구간. 키워드 비교와 같은 사업을 센다."""
     _, _, cur_q, prev_q = _queries(month_d, months, False)
-    count = lambda q: Counter((classify_sector(n), b if b in BIZ_ORDER else "기타") for n, b in q.values_list("name", "biz_type"))
+    count = lambda q: Counter((classify_sector(n, d or o), b if b in BIZ_ORDER else "기타")
+                              for n, b, d, o in q.values_list("name", "biz_type", "demand_org", "org"))
     cur, prev = count(cur_q), count(prev_q)
     of = lambda c, s: sum(v for (k, _b), v in c.items() if k == s)
     total = sum(cur.values()) or 1
@@ -312,6 +313,20 @@ def sector_mix(month_d: date, months: int) -> list:
             rows.append({"sector": s, "cur": n, "prev": p, "diff": n - p, "share": round(n / total * 100),
                          "hint": SECTOR_HINT.get(s, ""), "biz": [{"biz": b, "n": cur[(s, b)]} for b in BIZ_ORDER if cur[(s, b)]]})
     return rows
+
+
+def sector_projects(month_d: date, months: int, sector: str, prev: bool = False) -> list[dict]:
+    """리포트 분야 하나에 든 사업 (분야 막대와 같은 구간·같은 사업). prev=True 면 앞 구간. 최근 공고 먼저"""
+    from django.db.models import Count
+    _, _, cur_q, prev_q = _queries(month_d, months, False)
+    q = (prev_q if prev else cur_q).annotate(n_req=Count("requirements", distinct=True)).order_by("-first_seen", "-id")
+    out = []
+    for p in q.only("name", "org", "demand_org", "biz_type", "first_seen", "amount"):
+        if classify_sector(p.name, p.demand_org or p.org) != sector:
+            continue
+        out.append({"pk": p.pk, "name": p.name, "org": p.demand_org or p.org, "biz": p.biz_type if p.biz_type in BIZ_ORDER else "기타",
+                    "day": p.first_seen, "amount": p.amount, "n_req": p.n_req})
+    return out
 
 
 def build(month: str, months: int | None = None, today: date | None = None) -> dict:
