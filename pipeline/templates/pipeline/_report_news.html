@@ -81,12 +81,16 @@
   </section>
   {% endif %}
 
-  <details class="rp-all wc-list"><summary>용어 전체 표 ({{ news.terms|length }}개)</summary>
-    <div class="table-scroll" tabindex="0" role="region" aria-label="업계 동향 용어 표">
-    {% include "pipeline/_report_terms.html" %}</div></details>
-  <details class="rp-all rp-how"><summary>산출 기준</summary>
-    {% include "pipeline/_report_how1.html" %}</details>
-  <p class="noprint rp-more-link"><a href="{% url 'pipeline:trends' %}">용어별 제안요청서 반영 현황 →</a></p>
+  <section class="rp-detail rp-detail-1" aria-labelledby="rp-d1">
+  <h3 id="rp-d1" class="rp-sub">1부 자세히 보기 <small>카드 선택 시 펼침</small></h3>
+  <div class="rp-dgrid">
+    <details class="rp-dcard wc-list"><summary><span class="rp-dt">용어 전체 표</span><b class="rp-dn">{{ news.terms|length }}<small>개 용어</small></b><span class="rp-dh">기사·증감·보고서·설명</span></summary>
+      <div class="rp-dbody table-scroll" tabindex="0" role="region" aria-label="업계 동향 용어 표">{% include "pipeline/_report_terms.html" %}</div></details>
+    <a class="rp-dcard rp-dlink" href="{% url 'pipeline:trends' %}"><span class="rp-dt">제안요청서 반영 현황</span><b class="rp-dn">{{ rfp_terms }}<small>개 용어 반영</small></b><span class="rp-dh">용어별 언급 사업 · 주간 급상승</span></a>
+    <details class="rp-dcard rp-how"><summary><span class="rp-dt">산출 기준</span><b class="rp-dn">?</b><span class="rp-dh">대상·계산 방법·출처</span></summary>
+      <div class="rp-dbody">{% include "pipeline/_report_how1.html" %}</div></details>
+  </div>
+  </section>
   {% else %}
   <p class="empty">해당 월 기사 또는 업계 동향 용어(기사 2건 이상) 없음. <code>python manage.py fetch_news --since YYYY-MM-01</code> 로 기사를 수집한 뒤 리포트를 다시 생성하세요.</p>
   {% endif %}

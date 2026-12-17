@@ -681,7 +681,11 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 
 /* ── 동향 리포트 인쇄 (2026-12-17 사용자 요청): 유관기관 보고서는 접힌 것까지 다 · 맨 뒤 용어 부록 (읽는 법은 인쇄하지 않음) ── */
 .print-only { display:none; }
-.rp-more-link { margin:var(--s3) 0 0; font-size:var(--fs-sm); }
+.rp-detail-1 { margin-top:var(--s5); }
+a.rp-dcard.rp-dlink { position:relative; display:grid; gap:2px; padding:var(--s3) 40px var(--s3) var(--s4); color:inherit; text-decoration:none; }
+a.rp-dcard.rp-dlink::after { content:"→"; position:absolute; top:8px; right:14px; color:var(--muted); font-size:var(--fs-lg); }
+a.rp-dcard.rp-dlink:hover { background:var(--accent-soft); }
+a.rp-dcard.rp-dlink:hover::after { color:var(--accent); }
 @media print {
   .print-only { display:block; }
   .rp-otable.rp-folded .rp-extra { display:table-row; }

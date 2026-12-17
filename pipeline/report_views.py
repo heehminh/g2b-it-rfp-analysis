@@ -43,7 +43,8 @@ def report_view(request):
         count = lambda gs: len({r["k"] for _l, rows, _h in gs for r in rows})
         ctx.update(
             det={"kw": count(kw_groups), "common": count(common_groups), "all": count(all_groups)},   # 2부 자세히 카드의 숫자
-            news=news, cloud=newstrend.cloud_rows(news), p1=newstrend.charts(news),
+            news=news, rfp_terms=sum(1 for t in news.get("terms", []) if t.get("rfp")),   # 1부 자세히 카드: 제안요청서에 나온 용어 수
+            cloud=newstrend.cloud_rows(news), p1=newstrend.charts(news),
             d=d, one=report.overview(d["keywords"], d.get("fields"), d.get("sectors")) if d["keywords"].get("enough") else None, kw_groups=kw_groups, all_groups=all_groups, common_groups=common_groups,
         )
     return render(request, "pipeline/report.html", ctx)
