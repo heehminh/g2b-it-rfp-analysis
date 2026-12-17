@@ -468,3 +468,23 @@ class WeekTermsTests(StaffMixin, TestCase):
             self.client.post("/trends/term/remove", {"word": "RAG"})
             page = self.client.get("/trends/").content.decode()
             self.assertNotIn('href="/trends/term?word=RAG"', page)
+
+
+class NoiseTermTests(TestCase):
+    """MBC·RAN 같은 회사·방송사 이름이나 뜻 모르는 짧은 약어는 화면에서 자동으로 숨김"""
+
+    def test_is_noise_term(self):
+        mk = lambda name, **kw: HotTerm.objects.create(name=name, **kw)
+        self.assertTrue(hotterms.is_noise_term(mk("MBC")))                     # 제외 목록
+        self.assertTrue(hotterms.is_noise_term(mk("RAN")))
+        self.assertTrue(hotterms.is_noise_term(mk("XYZ")))                     # 뜻 모르는 짧은 약어
+        self.assertFalse(hotterms.is_noise_term(mk("HBM")))                    # 기본 설명이 있는 기술 약어
+        self.assertFalse(hotterms.is_noise_term(mk("QWE", definition="어떤 기술")))   # 관리자가 설명을 적으면 보임
+        self.assertFalse(hotterms.is_noise_term(mk("ABC", status=HotTerm.Status.APPROVED)))   # 승인하면 보임
+        self.assertFalse(hotterms.is_noise_term(mk("AIDC")))                   # 4자 이상은 그대로
+        self.assertTrue(hotterms.is_noise_term(mk("통해 AI")))
+        self.assertNotIn("MBC", [t[0] for t in hotterms.active_terms()])
+        self.assertIn("HBM", [t[0] for t in hotterms.active_terms()])
+        from . import newstrend
+        self.assertEqual({t["name"] for t in newstrend.terms()} & {"MBC", "RAN", "XYZ"}, set())
+        self.assertEqual(hotterms.extract("MBC 뉴스, RAN 장비 공급"), set())   # 앞으로는 아예 안 뽑음

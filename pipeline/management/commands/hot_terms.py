@@ -75,7 +75,7 @@ class Command(BaseCommand):
             self.stderr.write(self.style.ERROR("로컬 AI(Ollama)가 꺼져 있습니다."))
             return
         todo = [h for h in HotTerm.objects.exclude(status=HotTerm.Status.IGNORED).filter(definition="")
-                if not termdefs.builtin(h.name) and not hotterms.is_noise(h.name)][:limit]
+                if not termdefs.builtin(h.name) and not hotterms.is_noise_term(h)][:limit]   # 숨기는 용어(MBC 등)는 설명을 만들지 않음
         for h in todo:
             text = newstrend.define_ai(h)
             if text:

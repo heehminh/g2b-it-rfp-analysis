@@ -39,7 +39,7 @@ def terms() -> list[dict]:
     out = []
     rows = list(HotTerm.objects.exclude(status=HotTerm.Status.IGNORED))
     for h in rows:
-        if h.status != HotTerm.Status.APPROVED and hotterms.is_noise(h.name):
+        if hotterms.is_noise_term(h, set(known)):   # 잡음 꼴·뜻 모르는 짧은 약어(MBC·RAN 등)
             continue
         al = [a.strip() for a in h.aliases.split("|") if a.strip()] + known.get(hotterms._key(h.name), ([], ""))[0]
         if not any(glossary.is_exact(a) and hotterms._key(glossary.bare(a)) == hotterms._key(h.name) for a in al):

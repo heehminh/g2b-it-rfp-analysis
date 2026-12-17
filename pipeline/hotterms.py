@@ -19,7 +19,12 @@ AI IT SW CEO CTO CIO CISO CFO COO KT SK LG KB NH IBM AWS MS USA US UK EU UN OECD
 MOU AUD CES IDC IP OS CI CPI KRW USD ICT KOSPI KOSDAQ ETF NFT APP API OK TV PC 오픈AI 챗GPT SNS KAIST ETRI NIA KISA NIPA KIAT TTA 과기정통부 AI·SW
 SKT KTX SRT CJ HD HL NC GS LS LX HMM KAI NHN SDS LIG KCC SPC CU KB국민 TIGER KODEX TGA B2B B2C B2G ESG MWC IFA GTC CEO CFO
 LF BC ET FIRST VC PE IR AR VR XR UX UI HW Q1 Q2 Q3 Q4 1Q 2Q 3Q 4Q YoY QoQ BEP PER PBR ROE EPS GDP CPI PPI FOMC FED ECB IMF WTO
+MBC KBS SBS JTBC YTN EBS MBN OBS TBS BNK DGB JB IBK KDB HP HPE AMD TSMC ASML LGU LGU+ UAE G7 G20 APEC NATO IITP KDI KISDI
+TOP GA IQ DQ GEN SI DEX SGA RAN CNN BBC NYT WSJ FT AP KBO NBA NFL
 """.split()}
+# 뜻(설명)을 모르는 짧은 영문 약어(2~3자)는 대개 회사·방송사·기관 이름이라 화면에서 숨긴다 (is_noise_term).
+# 진짜 기술 약어면 기본 설명(termdefs)이나 관리 화면 설명을 적거나 '승인'하면 보인다
+RE_SHORT_ABBR = re.compile(r"[A-Za-z]{2,3}\+?")
 RE_ENG = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,7}|[A-Z][a-z]+[A-Z][A-Za-z]*|[A-Za-z]+[0-9]+[A-Za-z]*)(?![A-Za-z0-9])")
 RE_AI = re.compile(r"(?<![가-힣A-Za-z])([가-힣]{2,8})\s?AI(?![A-Za-z])")
 SUFFIX = ("에이전트", "플랫폼", "컴퓨팅", "트윈", "자율주행", "반도체", "클라우드", "로봇", "양자", "블록체인",
@@ -70,6 +75,23 @@ def is_noise(name: str) -> bool:
     return bool(m and (m.group(1) in KO_AI_STOP or RE_JOSA.search(m.group(1))))
 
 
+def is_noise_term(h, known: set | None = None) -> bool:
+    """화면(워드클라우드·이번 주 뜨는 용어·제안요청서 검색)에서 숨길 용어인가. '승인'한 용어는 늘 보임.
+    ① 잡음 꼴(is_noise) ② 뜻을 모르는 짧은 영문 약어 (MBC·RAN 같은 회사·방송사 이름이 많음)
+    known: 기본 IT 용어 사전(glossary)에 있는 이름의 _key 집합 (없으면 읽음)"""
+    from .models import HotTerm
+    from .termdefs import builtin
+    if h.status == HotTerm.Status.APPROVED:
+        return False
+    if is_noise(h.name):
+        return True
+    if RE_SHORT_ABBR.fullmatch(h.name or "") and not (h.definition or "").strip() and not builtin(h.name):
+        if known is None:
+            known = {_key(t) for t, _a, _c in glossary.load_terms()}
+        return _key(h.name) not in known
+    return False
+
+
 def exact_alias(name: str) -> str:
     """짧은 한글 이름(피클·뮤즈)은 다른 낱말 속에서 잡히지 않게 꺾쇠 별칭으로 (glossary.is_exact)"""
     return f"<{name}>" if re.fullmatch(r"[가-힣]{1,3}", name or "") else ""
@@ -117,7 +139,10 @@ def active_terms() -> list[tuple]:
     from .models import HotTerm
     known = {_key(t): (a, c) for t, a, c in glossary.load_terms()}
     terms = []
+    names = set(known)
     for h in HotTerm.objects.exclude(status=HotTerm.Status.IGNORED):
+        if is_noise_term(h, names):
+            continue
         al = [a.strip() for a in h.aliases.split("|") if a.strip()]
         al += known.get(_key(h.name), ([], ""))[0]
         if not any(glossary.is_exact(a) and _key(glossary.bare(a)) == _key(h.name) for a in al):
