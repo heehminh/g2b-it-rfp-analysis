@@ -337,6 +337,97 @@ def sector_projects(month_d: date, months: int, sector: str, prev: bool = False)
     return out
 
 
+# ---------------------------------------------------------------- 요구사항 묶음 (T-11)
+
+# 분류 순서: 기능 먼저, 그다음 AI·보안 사업에서 바뀌는 비기능. 안전(SAR)은 거의 없어 뺌
+BUNDLE_CATS = [("SFR", "기능"), ("SER", "보안"), ("QUR", "품질"), ("PER", "성능"), ("DAR", "데이터"), ("SIR", "인터페이스"),
+               ("TER", "테스트"), ("ECR", "장비 구성"), ("COR", "제약사항"), ("PMR", "프로젝트 관리"), ("PSR", "프로젝트 지원")]
+BUNDLE_MIN_ORGS = 4      # 최근 구간에 이만큼 이상의 기관이 넣은 묶음만 (한 기관이 해마다 낸 비슷한 사업을 여러 번 세지 않게 기관으로 셈)
+BUNDLE_RISE = 1.5        # 늘어남 = 비중이 직전의 이 배 이상이고
+BUNDLE_GAP = 2           # 이 %p 이상 오름 (상투 요구사항의 작은 흔들림은 빼려고)
+BUNDLE_TOP = 8           # 분류마다 '많이 넣는'·'늘어난' 묶음 수
+BUNDLE_EX = 3            # 묶음마다 실제 요구사항 예시 수 (기관이 겹치지 않게)
+_GENERIC = re.compile(r"요구사항|일반|공통|사항|기타|시스템|기능")   # 이것만 남는 이름('기타', '시스템 공통 요구사항')은 내용이 없어 뺌
+
+
+def bundles(month_d: date, months: int, biz: tuple | None = BUILD) -> dict:
+    """요구사항 이름을 비슷한 것끼리 묶어(gaps.cluster_rows, 글자 두 개씩 겹침 — 마법사 '빠진 요구사항 점검'과 같은 방법)
+    분류(기능·보안·품질·성능 …)마다 많이 넣는 묶음·늘어난 묶음·줄어든 묶음. 두 구간을 한꺼번에 묶어 같은 묶음끼리 비교한다.
+    비중 = 그 묶음을 넣은 기관 ÷ 구간 기관 (사업으로 나누면 같은 기관의 비슷한 사업, 지난 문서 채우기로 늘어난 직전 구간 사업 수에 흔들림).
+    묶음 이름 = 가장 많이 쓴 이름"""
+    from . import gaps
+    from .store import normalize_org
+    _, _, cur_q, prev_q = _queries(month_d, months, False, biz)
+    cur, prev = set(cur_q.values_list("pk", flat=True)), set(prev_q.values_list("pk", flat=True))
+    if not cur or not prev:
+        return {}
+    info = {p.pk: p for p in Project.objects.filter(pk__in=cur | prev).only("name", "org", "demand_org")}
+    org = {pk: normalize_org(p.demand_org or p.org) or str(pk) for pk, p in info.items()}
+    rows = list(Requirement.objects.filter(project_id__in=cur | prev).exclude(name="").order_by("id")
+                .values("id", "project_id", "name", "category", "req_id", "definition", "detail"))
+    by_id = {r["id"]: r for r in rows}
+    n_cur, n_prev = len({org[x] for x in cur}), len({org[x] for x in prev})   # 비중의 분모 = 구간 기관 수
+    out = defaultdict(list)
+    for c in gaps.cluster_rows(rows):
+        if len(c["projects"]) < BUNDLE_MIN_ORGS:
+            continue
+        # 묶음은 대표(처음 나온 이름)와 비슷하면 들어가므로 이름이 사슬처럼 번질 수 있음 → 가장 많이 쓴 이름과 비슷한 요구사항만 셈
+        top = max(c["names"], key=lambda k: (c["names"][k], -len(k), k))
+        top_n = gaps.normalize(top)
+        if not _GENERIC.sub("", top_n):
+            continue
+        near = {n for n in c["names"] if gaps.similarity(gaps.normalize(n), top_n) >= gaps.SAME}
+        core = [by_id[i] for i in c["members"] if by_id[i]["name"].strip() in near]
+        pc = {r["project_id"] for r in core} & cur
+        pp = {r["project_id"] for r in core} & prev
+        oc, op = {org[x] for x in pc}, {org[x] for x in pp}
+        if len(oc) < BUNDLE_MIN_ORGS and len(op) < BUNDLE_MIN_ORGS:
+            continue
+        cats = Counter(category_of(Requirement(category=r["category"], req_id=r["req_id"])) for r in core)
+        cat = max(cats, key=lambda k: (cats[k], k))
+        alias = [n for n in sorted(near, key=lambda k: (-c["names"][k], len(k))) if n != top and len(n) <= 40][:3]
+        sc, sp = len(oc) / n_cur * 100, len(op) / n_prev * 100
+        ex, seen = [], set()
+        for r in sorted(core, key=lambda r: (r["project_id"] not in cur, r["name"].strip() != top, not r["detail"], r["id"])):
+            o = org[r["project_id"]]
+            if o in seen:
+                continue
+            seen.add(o)
+            p = info[r["project_id"]]
+            ex.append({"pid": p.pk, "project": p.name, "org": p.demand_org or p.org, "req": r["name"].strip(),
+                       "text": _excerpt(r["detail"] or r["definition"])})
+            if len(ex) >= BUNDLE_EX:
+                break
+        out[cat].append({"k": top, "alias": alias, "orgs": len(oc), "prev_orgs": len(op), "cur": len(pc), "prev": len(pp),
+                         "share_cur": round(sc, 1), "share_prev": round(sp, 1), "diff": round(sc - sp, 1), "examples": ex})
+    groups = []
+    for cat, label in BUNDLE_CATS:
+        xs = out.get(cat, [])
+        common = sorted((x for x in xs if x["orgs"] >= BUNDLE_MIN_ORGS), key=lambda x: (-x["orgs"], -x["cur"], x["k"]))[:BUNDLE_TOP]
+        rising = sorted((x for x in xs if x["orgs"] >= BUNDLE_MIN_ORGS and x["diff"] >= BUNDLE_GAP
+                         and x["share_cur"] >= x["share_prev"] * BUNDLE_RISE), key=lambda x: (-x["diff"], x["k"]))[:BUNDLE_TOP]
+        falling = sorted((x for x in xs if x["prev_orgs"] >= BUNDLE_MIN_ORGS and x["diff"] <= -BUNDLE_GAP
+                          and x["share_cur"] * BUNDLE_RISE <= x["share_prev"]), key=lambda x: (x["diff"], x["k"]))[:BUNDLE_TOP // 2]
+        if common or rising or falling:
+            groups.append({"cat": cat, "label": label, "common": common, "rising": rising, "falling": falling})
+    return {"months": months, "projects": len(cur), "prev_projects": len(prev), "biz": list(biz or []),
+            "orgs": n_cur, "prev_orgs": n_prev,
+            "min_orgs": BUNDLE_MIN_ORGS, "rise": BUNDLE_RISE, "gap": BUNDLE_GAP, "groups": groups}
+
+
+RISING_BARS = 12   # 2부 '늘어난 요구사항 묶음' 그림의 행 수
+
+
+def bundle_view(b: dict) -> dict:
+    """2부 그림용: 모든 분류의 늘어난 묶음을 오름 폭 순으로 RISING_BARS 개 (분류 이름 붙여), 막대 길이는 가장 큰 비중 = 100%"""
+    rows = sorted(({**x, "label": g["label"], "cat": g["cat"]} for g in b.get("groups", []) for x in g["rising"]),
+                  key=lambda x: (-x["diff"], x["k"]))[:RISING_BARS]
+    top = max([max(r["share_cur"], r["share_prev"]) for r in rows] + [1])
+    rows = [dict(r, w_cur=round(r["share_cur"] / top * 100), w_prev=round(r["share_prev"] / top * 100)) for r in rows]
+    nonfunc = sum(len(g["rising"]) for g in b.get("groups", []) if g["cat"] != "SFR")
+    return {"rows": rows, "n_rising": sum(len(g["rising"]) for g in b.get("groups", [])), "n_nonfunc": nonfunc}
+
+
 # ---------------------------------------------------------------- 사업 금액 · 평가 비율 (T-10)
 
 MIN_AMOUNT = 1_000_000          # 이보다 적은 금액(1원 같은 잘못 적은 값)은 금액 통계에서 뺌
@@ -465,6 +556,7 @@ def build(month: str, months: int | None = None, today: date | None = None) -> d
         # ISP·컨설팅, 감리는 따로 (요구사항 대부분이 기능 아닌 과업이라 모든 분류로). 구간은 유형마다 표본에 맞게
         "by_biz": {b: keyword_change(d, months=months, maint=False, biz=(b,)) for b in OTHER_BIZ},
         "sectors": sector_mix(d, kw["months"]),                                       # 분야별·사업유형별 사업 수 (모든 사업유형, 키워드 비교와 같은 구간)
+        "bundles": bundles(d, kw["months"]),                                         # 요구사항 묶음 — 기능·비기능 분류별 (T-11)
         "budget": budget_mix(d, kw["months"]),                                        # 사업 금액·평가 비율 (요구사항 유무와 상관없이 공고 전부, T-10)
     }
 

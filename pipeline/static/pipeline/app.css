@@ -595,6 +595,11 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 .rp-hb-t.rp-ratio i { height:100%; border-radius:0; }
 .rp i.r1 { background:var(--bar); } .rp i.r2 { background:var(--bar-prev); } .rp i.r3 { background:var(--tr-hold); }
 .rp-legend i.r1, .rp-legend i.r2, .rp-legend i.r3 { display:inline-block; }
+.rp-hb.rp-bun { grid-template-columns:minmax(120px,19em) 1fr minmax(9em,auto); }
+.rp-bun .rp-hb-k { display:flex; align-items:center; justify-content:flex-end; gap:var(--s1); }
+.rp-cat { font-style:normal; font-size:var(--fs-xs); color:var(--muted); border:1px solid var(--line-box); border-radius:var(--r); padding:0 4px; white-space:nowrap; }
+.rp-bundles .rp-bgroup + .rp-bgroup { margin-top:var(--s4); border-top:1px solid var(--line); padding-top:var(--s3); }
+.rp-bundles .rp-bgroup h4 { margin:0 0 var(--s2); color:var(--navy); }
 .rp-bud-table { grid-column:1 / -1; } .rp-bud-table .rp-stable { margin-top:var(--s2); }
 .rp-chart figcaption { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 var(--s2); margin-bottom:var(--s3); }
 .rp-chart figcaption b { color:var(--navy); font-size:var(--fs-lg); }

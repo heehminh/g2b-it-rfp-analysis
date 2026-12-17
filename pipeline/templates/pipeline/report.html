@@ -13,7 +13,7 @@
   <form method="post" action="{% url 'pipeline:report_generate' %}" class="inline">{% csrf_token %}
     <label for="rp-new">만들 월</label>
     <input id="rp-new" name="month" value="{% if report %}{{ report.month }}{% else %}{{ default_month }}{% endif %}" pattern="\d{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM" size="8" required>
-    <button type="submit" data-busy="리포트 생성 중|해당 월 공고·요구사항 집계 중 (약 1분 소요)">리포트 생성</button>
+    <button type="submit" data-busy="리포트 생성 중|해당 월 공고·요구사항 집계 중 (약 2분 소요)">리포트 생성</button>
   </form>
   {% if report %}<button type="button" class="light" onclick="window.print()">인쇄 · PDF 저장</button>{% endif %}
 </div>
@@ -46,6 +46,14 @@
 {% if d.ai.add %}<h5>RFP 반영 검토</h5><ul>{% for line in d.ai.add %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
 {% if d.ai.check %}<h5>기존 RFP 노후 요구 점검</h5><ul>{% for line in d.ai.check %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
 <p class="muted">집계 수치 기반 초안. 그래프와 대조 필요</p></div>
+</details>{% endif %}
+{% if bun.groups %}<details class="rp-dcard rp-bundles"><summary><span class="rp-dt">요구사항 묶음</span><b class="rp-dn">{{ bun.groups|length }}<small>개 분류</small></b><span class="rp-dh">기능·보안·품질·성능 등 분류별 많이 넣는·늘어난·줄어든 요구사항과 실제 문장</span></summary>
+<div class="rp-dbody">{% for g in bun.groups %}<section class="rp-bgroup"><h4>{{ g.label }}</h4><div class="rp-kw">
+{% with rows=g.common label="많이 넣는 요구사항" hint="최근 구간 넣은 기관 수 순" %}{% include "pipeline/_report_bundle.html" %}{% endwith %}
+{% with rows=g.rising label="늘어난 요구사항" hint="" %}{% include "pipeline/_report_bundle.html" %}{% endwith %}
+{% with rows=g.falling label="줄어든 요구사항" hint="이름이 바뀌었을 수 있음 — 같은 묶음 이름 확인" %}{% include "pipeline/_report_bundle.html" %}{% endwith %}
+</div></section>{% endfor %}
+<p class="muted">{{ bun.biz|join:"·" }} 사업 기준 · 최근 {{ bun.months }}개월 기관 {{ bun.orgs }}곳(사업 {{ bun.projects }}개) vs 직전 기관 {{ bun.prev_orgs }}곳(사업 {{ bun.prev_projects }}개). 이름을 글자 두 개씩 겹침으로 묶어 같은 요구사항이 다른 이름으로 나뉘거나 다른 요구사항이 합쳐질 수 있음</p></div>
 </details>{% endif %}
 {% if k.enough %}<details class="rp-dcard"><summary><span class="rp-dt">키워드별 요구사항 예시</span><b class="rp-dn">{{ det.kw }}<small>개 키워드</small></b><span class="rp-dh">신규·증가·감소·소멸 키워드</span></summary>
 <div class="rp-dbody rp-kw">{% for label, rows, hint in kw_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div></details>

@@ -58,7 +58,8 @@ def report_view(request):
             cloud=newstrend.cloud_rows(news), p1=newstrend.charts(news),
             d=d, one=report.overview(d["keywords"], d.get("fields"), d.get("sectors")) if d["keywords"].get("enough") else None, kw_groups=kw_groups, all_groups=all_groups, common_groups=common_groups,
             biz_cards=biz_cards, quad_cells=QUAD_CELLS,
-            bud=report.budget_view(d["budget"]) if d.get("budget") else {},   # T-10 사업 금액·평가 비율 (2026-12-17 이전 리포트에는 없음)
+            bud=report.budget_view(d["budget"]) if d.get("budget") else {},
+            bun=d.get("bundles") or {}, bun_view=report.bundle_view(d["bundles"]) if d.get("bundles") else {},   # T-11 요구사항 묶음   # T-10 사업 금액·평가 비율 (2026-12-17 이전 리포트에는 없음)
         )
     return render(request, "pipeline/report.html", ctx)
 

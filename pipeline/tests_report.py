@@ -33,7 +33,7 @@ class ReportTests(TestCase):
         for i in range(2):
             make_project(f"최근{i}", date(2026, 11, 1 + i), fields=("기타",), reqs=["대시보드 조회"])
         d = report.build("2026-11", months=3)
-        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "by_biz", "sectors", "budget"})
+        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "by_biz", "sectors", "bundles", "budget"})
         self.assertIn("대시보드", [r["k"] for r in d["keywords"]["new"]])
 
     def test_examples_carry_definition_org_and_biz(self):
@@ -391,3 +391,53 @@ class BudgetTests(TestCase):
         Report.objects.filter(month="2026-11").update(data=d)
         page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
         self.assertNotIn("사업유형별 사업 금액", page)
+
+
+class BundleTests(TestCase):
+    """T-11: 요구사항 이름을 묶어 분류(기능·보안 …)마다 많이 넣는·늘어난 묶음. 비중은 기관 기준"""
+
+    def _ser(self, p, name, detail=""):
+        d = Document.objects.filter(notice__project=p).first()
+        Requirement.objects.create(document=d, project=p, seq=99, req_id="SER-001", category="보안 요구사항", name=name, detail=detail)
+
+    def _data(self):
+        for i in range(5):
+            make_project(f"이전{i}", date(2026, 7, 1 + i), reqs=["대시보드 조회", "기타"], org=f"이전기관{i}")
+        for i in range(5):
+            p = make_project(f"최근{i}", date(2026, 11, 1 + i), reqs=["대시보드 조회", "기타"], org=f"최근기관{i}")
+            self._ser(p, "시큐어 코딩 적용" if i % 2 else "시큐어코딩 적용", detail="행정안전부 SW 개발보안 가이드 준수")
+        p = Project.objects.get(name="최근0")
+        Requirement.objects.create(document=Document.objects.filter(notice__project=p).first(), project=p, seq=50,
+                                   req_id="SFR-050", category="기능 요구사항", name="대시보드 조회")   # 같은 사업 두 번 → 한 번
+
+    def test_bundles_by_category(self):
+        self._data()
+        b = report.bundles(date(2026, 11, 1), 3)
+        self.assertEqual((b["orgs"], b["prev_orgs"]), (5, 5))
+        groups = {g["cat"]: g for g in b["groups"]}
+        sec = groups["SER"]["rising"][0]
+        self.assertEqual((sec["orgs"], sec["prev_orgs"], sec["share_cur"]), (5, 0, 100.0))
+        self.assertIn(sec["k"], ("시큐어 코딩 적용", "시큐어코딩 적용"))
+        self.assertEqual(len(sec["examples"]), 3)
+        self.assertEqual(sec["examples"][0]["text"], "행정안전부 SW 개발보안 가이드 준수")
+        dash = groups["SFR"]["common"][0]
+        self.assertEqual((dash["k"], dash["orgs"], dash["prev_orgs"]), ("대시보드 조회", 5, 5))
+        self.assertEqual(groups["SFR"]["rising"], [])   # 같은 비율은 늘어난 것이 아님
+        self.assertNotIn("기타", [x["k"] for g in b["groups"] for x in g["common"]])   # 내용 없는 이름은 뺌
+        v = report.bundle_view(b)
+        self.assertEqual((v["rows"][0]["label"], v["n_nonfunc"]), ("보안", 1))
+
+    def test_page_shows_bundles(self):
+        self._data()
+        d = report.build("2026-11", months=3)
+        u = get_user_model().objects.create_user("bn1", password="pw-Test-12345", is_active=True)
+        self.client.force_login(u)
+        Report.objects.create(month="2026-11", data=d)
+        page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
+        self.assertIn("늘어난 요구사항 묶음", page)
+        self.assertIn("rp-bundles", page)
+        self.assertIn("행정안전부 SW 개발보안 가이드 준수", page)
+        d.pop("bundles")
+        Report.objects.filter(month="2026-11").update(data=d)
+        page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
+        self.assertNotIn("늘어난 요구사항 묶음", page)
