@@ -37,6 +37,8 @@ class Command(BaseCommand):
         parser.add_argument("--split", action="store_true", help="한 기간에 100건이 꽉 차면 반으로 나눠 다시 물음 (요청 수 늘어남)")
         parser.add_argument("--query", action="append", help="검색어 직접 지정 (여러 번 가능). 없으면 기본 검색어 전부")
         parser.add_argument("--pause", type=float, default=articles.GOOGLE_PAUSE, help="검색 사이 쉬는 초 (기본 %(default)s)")
+        parser.add_argument("--cooldown", type=int, default=30, metavar="분",
+                            help="지난 기사 채우기 중 Google 이 막으면 쉴 시간(분, 기본 %(default)s). 쉴 때마다 두 배, 최대 2시간. 0 이면 막힐 때 멈춤")
         parser.add_argument("--restart", action="store_true", help="지난 기사 채우기를 처음부터 (다 받은 기간 기록 무시)")
         parser.add_argument("--stats", action="store_true", help="저장된 기사 수만 보기")
         parser.add_argument("--org-since", help="지난 유관기관 보고서 채우기 시작일 YYYY-MM-DD (ITFIND 웹 목록, 끝일은 --until)")
@@ -54,9 +56,20 @@ class Command(BaseCommand):
             except ValueError:
                 raise CommandError("날짜는 YYYY-MM-DD 로 적어 주세요.")
             qs = o["query"] or articles.queries()
-            self.stdout.write(f"지난 기사 채우기: {since} ~ {until or date.today()}, 검색어 {len(qs)}개, {o['step']}일씩")
-            r = articles.backfill(since, until, o["step"], qs, log, split=o["split"], pause=o["pause"], resume=not o["restart"],
-                                  progress=lambda a, b, k: self.stdout.write(f"  {a} ~ {b}  새 기사 {k:,}건", ending="\n") or self.stdout.flush())
+            # 같은 채우기가 둘 돌면 Google 에 두 배로 물어 더 막힘 (로그인 때 자동 이어 받기 + 손으로 실행 등)
+            from .collect_daily import Lock, log_dir
+            lock = Lock(log_dir() / "news_backfill.lock")
+            if not lock.acquire():
+                self.stdout.write(self.style.WARNING("다른 지난 기사 채우기가 이미 실행 중이라 건너뜁니다."))
+                return
+            try:
+                self.stdout.write(f"지난 기사 채우기: {since} ~ {until or date.today()}, 검색어 {len(qs)}개, {o['step']}일씩"
+                                  + (f", 막히면 {o['cooldown']}분부터 쉬었다 계속" if o["cooldown"] else ""))
+                r = articles.backfill(since, until, o["step"], qs, log, split=o["split"], pause=o["pause"], resume=not o["restart"],
+                                      cooldown=o["cooldown"] * 60 or None,
+                                      progress=lambda a, b, k: self.stdout.write(f"  {a} ~ {b}  새 기사 {k:,}건", ending="\n") or self.stdout.flush())
+            finally:
+                lock.release()
             msg = f"새로 저장 {r['new']:,}건 (요청 {r['requests']:,}번) · 전체 {NewsArticle.objects.count():,}건"
             if r.get("locked"):
                 self.stdout.write(self.style.WARNING(msg + " — 다른 작업이 DB 를 오래 써서 멈췄습니다. 나중에 같은 명령을 다시 실행하면 이어서 받습니다."))

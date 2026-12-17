@@ -17,7 +17,10 @@
 - 사용자 개인정보(이메일 등)는 외부 서비스 요청에 넣지 않는다.
 - `.gitignore` 는 **허용 목록 방식**이다(`*` 로 다 막고 `!` 로 연다). 새 종류의 파일(예: `.json`, `.md`)을 추가하면
   허용 목록에 넣었는지 `git status` 로 꼭 확인한다. (`pipeline/rfp_template/standard.json` 이 이 때문에 빠질 뻔했다.)
-- DB 구조를 바꾸기 전에는 `db.sqlite3` 를 `db.sqlite3.bak-YYYYMMDD-<이름>` 으로 복사해 둔다.
+- DB 구조를 바꾸기 전에는 `.venv/Scripts/python manage.py backup_db <이름>` 으로 백업한다 (`db.sqlite3.bak-YYYYMMDD-<이름>`).
+  **파일 복사(cp)는 쓰지 않는다**: 2026-12-17 부터 DB 가 WAL 모드라 최근 저장 내용이 `db.sqlite3-wal` 에 따로 있어 빠질 수 있다.
+  되살리기: DB 를 쓰는 프로그램(수집·웹 서버)을 모두 끄고 `db.sqlite3-wal`·`db.sqlite3-shm` 을 지운 뒤 백업을 `db.sqlite3` 로 복사
+  (-wal 이 남은 채 옛 백업을 덮으면 DB 가 깨질 수 있음).
 - 테스트
   - 전체: `PYTHONIOENCODING=utf-8 .venv/Scripts/python manage.py test pipeline` (약 2분, 539개. 테스트 중에는 빠른 비밀번호 해시를 씀)
   - Word 출력·테스트 전에 `.venv/Scripts/python restore_docx.py` (보안 프로그램이 빈 서식 파일을 지움, CLAUDE.md)

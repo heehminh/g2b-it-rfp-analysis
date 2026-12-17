@@ -292,6 +292,89 @@ class NewsArticleTests(TestCase):
             with self.assertRaises(OperationalError):                   # 잠김이 아닌 DB 오류는 그대로 알림
                 articles.save_retry([{}], wait=0)
 
+    def test_backfill_cooldown_keeps_going_after_block(self):
+        """fetch_news --since: 막혀도 멈추지 않고 쉬었다 같은 (검색어, 기간)부터 다시. 쉴 때마다 두 배, 받으면 처음 값으로"""
+        import tempfile
+        import urllib.error
+        from pathlib import Path
+        from unittest import mock
+        from . import articles
+        calls, blocks = [], {"left": 2}
+
+        def fake(q, after, before):
+            calls.append((q, after))
+            if len(calls) == 2 and blocks["left"]:
+                blocks["left"] -= 1
+                calls.pop()
+                raise urllib.error.HTTPError("u", 429, "Too Many Requests", {}, None)
+            return [{"title": f"{q} {after}", "link": f"https://x/{q}{after}", "day": after, "source": news.GOOGLE}]
+        logs = []
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(articles, "_done_path", lambda: Path(tmp) / "done.json"), \
+                mock.patch.object(articles.news, "google_search", side_effect=fake), mock.patch.object(articles.time, "sleep") as sl:
+            r = articles.backfill(date(2026, 11, 1), date(2026, 11, 14), 7, ["A", "B"], pause=0, backoff=0, tries=1,
+                                  cooldown=600, log=lambda n, e: logs.append(str(e)))
+        self.assertFalse(r["blocked"])
+        self.assertEqual((r["cooldowns"], r["requests"], r["new"]), (2, 4, 4))   # 두 번 막혔지만 4칸 모두 받음
+        self.assertEqual(calls[1], ("B", date(2026, 11, 8)))                     # 막힌 칸부터 다시
+        self.assertEqual([c.args[0] for c in sl.call_args_list if c.args[0] >= 600], [600, 1200])
+        self.assertIn("그 전까지 1번 받음", logs[0])
+        self.assertIn("그 전까지 0번 받음", logs[1])
+
+    def test_save_done_is_replaced_whole(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from . import articles
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(articles, "_done_path", lambda: Path(tmp) / "done.json"):
+            articles._save_done({"A|1|2"})
+            articles._save_done({"A|1|2", "B|1|2"})
+            self.assertEqual(articles._load_done(), {"A|1|2", "B|1|2"})
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["done.json"])   # 임시 파일이 남지 않음
+
+    def test_fetch_news_backfill_skips_when_another_runs(self):
+        import io
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from django.core.management import call_command
+        from . import articles
+        from .management.commands import collect_daily
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(collect_daily, "log_dir", lambda: Path(tmp)), \
+                mock.patch.object(articles, "backfill") as bf:
+            held = collect_daily.Lock(Path(tmp) / "news_backfill.lock")
+            self.assertTrue(held.acquire())
+            out = io.StringIO()
+            call_command("fetch_news", "--since", "2026-11-01", stdout=out)
+            self.assertIn("이미 실행 중", out.getvalue())
+            bf.assert_not_called()
+            held.release()
+            bf.return_value = {"new": 0, "requests": 0, "blocked": False, "locked": False, "cooldowns": 0}
+            call_command("fetch_news", "--since", "2026-11-01", stdout=io.StringIO())
+            self.assertEqual(bf.call_args.kwargs["cooldown"], 30 * 60)
+
+    def test_backup_db_includes_wal_contents(self):
+        """WAL 모드에서 아직 db 파일에 옮겨지지 않은(-wal 에만 있는) 내용도 백업에 들어감"""
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from .management.commands.backup_db import backup
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp) / "db.sqlite3", Path(tmp) / "db.bak"
+            c = sqlite3.connect(src)
+            self.assertEqual(c.execute("pragma journal_mode=wal").fetchone()[0], "wal")
+            c.execute("pragma wal_autocheckpoint=0")
+            c.execute("create table t(x)")
+            c.execute("insert into t values (42)")
+            c.commit()
+            self.assertGreater((Path(tmp) / "db.sqlite3-wal").stat().st_size, 0)
+            backup(src, dst)
+            c.close()
+            b = sqlite3.connect(dst)
+            self.assertEqual(b.execute("select x from t").fetchall(), [(42,)])
+            b.close()
+            with self.assertRaises(FileExistsError):
+                backup(src, dst)
+
     def test_queries_include_approved_terms_once(self):
         from . import articles
         HotTerm.objects.create(name="피클", search="피클 에이전트", status=HotTerm.Status.APPROVED)

@@ -7,6 +7,8 @@
 같은 기사는 링크가 같거나 제목 열쇠(news.title_key)가 같으면 한 번만 저장한다.
 Google 뉴스 링크는 리다이렉트 주소라 매체 RSS 의 링크와 달라도 제목이 같으면 같은 기사로 본다.
 """
+import os
+import random
 import time
 from datetime import date, timedelta
 
@@ -186,10 +188,13 @@ def _load_done() -> set:
 
 
 def _save_done(done: set):
+    """임시 파일에 쓴 뒤 바꿔치기: 쓰는 도중 프로세스가 죽어도 기록이 반쯤 남아 전부 다시 받는 일이 없게"""
     import json
     p = _done_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(sorted(done), ensure_ascii=False), encoding="utf-8")
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(sorted(done), ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, p)
 
 
 def windows(since: date, until: date, step: int) -> list[tuple]:
@@ -201,22 +206,49 @@ def windows(since: date, until: date, step: int) -> list[tuple]:
     return out[::-1]
 
 
+COOLDOWN_MAX = 2 * 3600   # 막혔을 때 쉬는 시간 상한(초). 쉴 때마다 두 배로 늘림
+JITTER = 0.5               # 검색 사이 쉬는 시간을 ±50% 흔듦 (같은 간격으로 계속 물으면 기계처럼 보임)
+
+
 def backfill(since: date, until: date | None = None, step: int = 7, qs=None, log=None, progress=None,
              split: bool = False, pause: float | None = None, backoff: float = 300, tries: int = 4,
-             resume: bool = True) -> dict:
+             resume: bool = True, cooldown: float | None = None) -> dict:
     """since~until(기본 오늘) 을 step 일씩 나눠, 최근 기간부터 검색어마다 Google 뉴스 검색.
     - Google 은 빠르게 100번쯤 물으면 429 로 막는다: 검색 사이 pause 초 쉬고, 막히면 backoff 초 기다렸다 다시(tries 번).
       그래도 막히면 멈추고 어디까지 했는지 남긴다 (resume 이면 다음 실행 때 다 받은 (검색어, 기간)은 건너뜀. 오늘이 든 기간은 늘 다시).
     - split 이면 한 구간에서 100건(상한)이 꽉 찰 때 반으로 나눠 다시 물어 빠지는 기사를 줄인다(하루 단위까지).
       '인공지능' 같은 넓은 검색어는 하루에도 100건이 넘어 요청 수가 크게 늘어난다.
     progress(기간 시작, 기간 끝, 새 기사 수) 를 기간마다 부른다.
+    - cooldown(초)을 주면 막혀도 멈추지 않고 그만큼 쉬었다 같은 (검색어, 기간)부터 다시 (쉴 때마다 두 배, 최대 COOLDOWN_MAX,
+      제대로 받으면 처음 값으로). 없으면 예전처럼 멈춤 — 매일 수집이 한 시간씩 잠들면 안 되므로 fetch_news --since 만 씀.
+      막힐 때마다 그 전까지 몇 번 받았는지 log 로 남김 (쉬는 간격을 정할 근거)
     - DB 가 잠기면 기다렸다 다시 저장(save_retry). 그래도 안 되면 locked 로 멈춤 (그 (검색어, 기간)은 다음 실행 때 다시)
     반환: {"new": 새로 저장, "requests": 요청 수, "blocked": Google 이 막아 멈췄나, "locked": DB 가 잠겨 멈췄나}"""
     until = until or date.today()
     pause = GOOGLE_PAUSE if pause is None else pause
     qs = qs or queries()
     done = _load_done() if resume else set()
-    res = {"new": 0, "requests": 0, "blocked": False, "locked": False}
+    res = {"new": 0, "requests": 0, "blocked": False, "locked": False, "cooldowns": 0}
+    since_block, rest = 0, cooldown
+
+    def ask(q, x, y):
+        nonlocal since_block, rest
+        while True:
+            try:
+                got = _google(q, x, y, log, backoff, tries)
+                since_block += 1
+                rest = cooldown
+                return got
+            except Blocked as e:
+                if not cooldown:
+                    raise
+                res["cooldowns"] += 1
+                if log:
+                    log(news.GOOGLE, f"{e} 그 전까지 {since_block}번 받음 → {rest / 60:.0f}분 쉬었다 '{q}' {x}부터 다시")
+                since_block = 0
+                time.sleep(rest)
+                rest = min(rest * 2, COOLDOWN_MAX)
+
     try:
         for a, b in windows(since, until, step):
             n_w = 0
@@ -227,10 +259,10 @@ def backfill(since: date, until: date | None = None, step: int = 7, qs=None, log
                 stack = [(a, b)]
                 while stack:
                     x, y = stack.pop(0)
-                    got = _google(q, x, y, log, backoff, tries)
+                    got = ask(q, x, y)
                     res["requests"] += 1
                     n_w += save_retry(got, log=log)
-                    time.sleep(pause)
+                    time.sleep(pause * random.uniform(1 - JITTER, 1 + JITTER) if pause else 0)
                     if split and len(got) >= 100 and (y - x).days > 1:
                         mid = x + timedelta(days=(y - x).days // 2)
                         stack[:0] = [(x, mid), (mid, y)]

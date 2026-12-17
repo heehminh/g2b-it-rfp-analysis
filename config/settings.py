@@ -128,7 +128,11 @@ DATABASES = {
         "NAME": BASE_DIR / "db.sqlite3",
         # 자동 수집이 공고를 저장하는 동안(구간당 수십 초까지) 화면 저장이 바로 실패하지 않게 기다림.
         # 제안요청서 한꺼번에 받기·기사 받기가 함께 돌 때 긴 읽기(받을 공고 고르기 등)에 막혀 30초로는 모자라 120초
-        "OPTIONS": {"timeout": 120},
+        # WAL(2026-12-17): 읽기가 쓰기를 막지 않음 — 제안요청서 한꺼번에 받기가 DB 를 오래 읽는 동안 기사 저장이 'database is locked' 로 죽던 것.
+        # IMMEDIATE: atomic 블록이 시작할 때 쓰기 잠금을 잡음. WAL 에서 '읽다가 쓰기'로 올리는 트랜잭션은 그사이 다른 쓰기가 있으면
+        # 기다리지 않고 바로 실패하므로 필요. 백업은 파일 복사 대신 manage.py backup_db (-wal 파일 내용까지 담음)
+        "OPTIONS": {"timeout": 120, "init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
+                    "transaction_mode": "IMMEDIATE"},
     }
 }
 

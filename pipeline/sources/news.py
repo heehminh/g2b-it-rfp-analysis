@@ -121,12 +121,18 @@ def fetch_all(feeds=None, log=None) -> list[dict]:
     return items
 
 
+# Google 뉴스 검색에 보내는 머리글: 'Mozilla/5.0' 한 단어는 프로그램 요청으로 보여 더 자주 막힘(429)
+BROWSER = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                         "Chrome/131.0.0.0 Safari/537.36",
+           "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8"}
+
+
 def google_search(query: str, after: date | None = None, before: date | None = None, timeout: int = 30) -> list[dict]:
     """Google 뉴스 검색 RSS (최대 100건). after·before 는 기간(before 날은 빠짐).
     제목 끝의 ' - 언론사' 는 떼고 press 에 넣는다. 요약은 제목과 같은 말뿐이라 비운다.
     HTTP 오류(429 등)는 그대로 올려 보내 부르는 쪽이 멈출 수 있게 한다"""
     q = query + (f" after:{after:%Y-%m-%d}" if after else "") + (f" before:{before:%Y-%m-%d}" if before else "")
-    data, _ = fetch(GOOGLE_URL.format(q=urllib.parse.quote(q)), timeout=timeout, retries=2)
+    data, _ = fetch(GOOGLE_URL.format(q=urllib.parse.quote(q)), headers=BROWSER, timeout=timeout, retries=2)
     out = []
     for it in parse_rss(data):
         press = it["press"]
