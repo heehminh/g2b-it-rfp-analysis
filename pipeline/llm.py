@@ -467,7 +467,7 @@ REPORT_SYSTEM = """너는 공공기관 정보화사업 제안요청서(RFP)를 �
 - 한 줄에는 한 가지 내용만 쓴다. 문장을 이어 붙이지 않는다.
 
 출력 예시 (형식만 참고. 키워드와 숫자는 반드시 집계에서 가져온다):
-요약: 주시 단어 중 '키워드A'·'키워드B' 요구사항이 늘어남
+요약: 업계 동향 용어 중 '키워드A'·'키워드B' 요구사항이 늘어남
 요약: 새로 나온 키워드 중 '키워드C'가 가장 많음
 요약: '키워드D' 비중이 줄어듦
 검토: '키워드C' 관련 요구사항(예: 키워드C 기반 조회 기능) 반영 검토 필요
@@ -486,7 +486,7 @@ def report_facts(kw: dict, n: int = 5) -> tuple[str, str]:
     lines = [f"비교: 최근 {kw['months']}개월({kw['window'][0]}~{kw['window'][1]}) 사업 {kw['projects']}개 vs "
              f"이전 {kw['months']}개월({kw['prev_window'][0]}~{kw['prev_window'][1]}) 사업 {kw['prev_projects']}개"]
     lines += [f"- {s}" for s in kw.get("summary", [])]
-    label = {"watch": "주시 단어", "new": "새로 나온 말", "up": "늘어난 말", "down": "줄어든 말", "gone": "사라진 말"}
+    label = {"watch": "업계 동향 용어", "new": "새로 나온 말", "up": "늘어난 말", "down": "줄어든 말", "gone": "사라진 말"}
     ex_lines, seen = [], set()
     for key, name in label.items():
         rows = [r for r in kw.get(key, []) if key != "watch" or r["cur"] != r["prev"]][:n]

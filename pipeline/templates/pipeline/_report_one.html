@@ -1,4 +1,4 @@
-{# 2부 한 장 요약: 숫자 타일 · 분야 도넛 · 주요 키워드 · 비중 변화 · 주시 용어. 값은 report.overview() #}
+{# 2부 한 장 요약: 숫자 타일 · 분야 도넛 · 주요 키워드 · 비중 변화 · 업계 동향 용어. 값은 report.overview() #}
 <section class="rp-one" aria-label="제안요청서 요구사항 키워드 변화 요약">
   <div class="rp-tiles">
     <div class="rp-tile"><span class="rp-tile-l">비교한 사업 · 최근 {{ one.months }}개월</span>
@@ -77,9 +77,9 @@
 
   {% if one.watch %}
   <figure class="rp-chart rp-wide">
-    <figcaption><b>주시 기술 용어</b><span>요구사항에 나온 사업 수</span></figcaption>
+    <figcaption><b>업계 동향 용어</b><span>제안요청서 요구사항에 나온 사업 수</span></figcaption>
     <p class="rp-pair-lg" aria-hidden="true"><span class="prev">이전 {{ one.months }}개월</span><span class="cur">최근 {{ one.months }}개월</span></p>
-    <div role="img" aria-label="주시 기술 용어가 나온 사업 수.{% for r in one.watch %} {{ r.k }} {{ r.prev }}에서 {{ r.cur }}개{% endfor %}">
+    <div role="img" aria-label="업계 동향 용어가 요구사항에 나온 사업 수.{% for r in one.watch %} {{ r.k }} {{ r.prev }}에서 {{ r.cur }}개{% endfor %}">
     {% for r in one.watch %}<div class="rp-hb rp-hb-pair" title="{{ r.k }} · {{ r.prev }} → {{ r.cur }}개 사업">
       <span class="rp-hb-k">{{ r.k }}</span>
       <span class="rp-hb-t"><i class="prev" style="width:{{ r.w_prev }}%"></i><i class="cur" style="width:{{ r.w_cur }}%"></i></span>

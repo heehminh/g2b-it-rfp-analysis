@@ -136,7 +136,7 @@ def _requirement_docs(projects, sfr_only: bool):
 
 
 def watch_terms() -> list[tuple]:
-    """주시 기술 용어 = IT 용어 사전. 업계 동향 용어(IT 뉴스에서 뽑아 DB에 둔 것, 관리 화면에서 '제외' 가능)를 쓰고,
+    """리포트의 업계 동향 용어 = IT 용어 사전. 업계 동향 용어(IT 뉴스에서 뽑아 DB에 둔 것, 관리 화면에서 '제외' 가능)를 쓰고,
     아직 하나도 가져오지 않았으면 기본 사전(glossary.BUILTIN)으로 대신한다. 반환: [(용어, [별칭들])]
     report_words.txt 의 [watch] 는 더 쓰지 않는다 (용어는 사전에서 관리)."""
     terms = hotterms.active_terms() or [t for t in glossary.load_terms() if t[2] != "업무시스템"]
@@ -167,7 +167,7 @@ def _headline(g, n_cur, n_prev, months) -> list:
     out = []
     w = [r for r in g.get("watch", []) if r["cur"] > r["prev"]]
     if w:
-        out.append("주시 단어 중 늘어난 것: " + ", ".join(f"{r['k']}({r['prev']:,}→{r['cur']:,}개 사업)" for r in w[:6]) + ".")
+        out.append("업계 동향 용어 중 늘어난 것: " + ", ".join(f"{r['k']}({r['prev']:,}→{r['cur']:,}개 사업)" for r in w[:6]) + ".")
     if g["new"]:
         top = g["new"][0]
         out.append(f"새로 등장한 키워드는 {_join(g['new'])} 등입니다. 그중 가장 많은 것은 '{top['k']}' — 최근 {n_cur:,}개 사업 중 "
@@ -239,9 +239,9 @@ def keyword_change(month_d: date, sfr_only: bool = False, months: int | None = N
         return {"k": t, "cur": n, "prev": p, "share_cur": round(share_c * 100), "share_prev": round(share_p * 100),
                 "diff": round((share_c - share_p) * 100), "examples": example(cur_ex if n else prev_ex, t)}
 
-    # 사전 용어를 이루는 낱말은 아래 변화 목록에 또 나오지 않게 뺀다 (주시 단어 칸에서 따로 보여 줌)
+    # 사전 용어를 이루는 낱말은 아래 변화 목록에 또 나오지 않게 뺀다 (업계 동향 용어 칸에서 따로 보여 줌)
     watch_set = set().union(*(tokens(a) for _n, al in terms for a in al + [_n])) if terms else set()
-    # 흔한 말 = 등록한 말 + 이전·최근 둘 다 COMMON_SHARE% 이상. 주시 단어는 흔해져도 따로 보여 주므로 제외
+    # 흔한 말 = 등록한 말 + 이전·최근 둘 다 COMMON_SHARE% 이상. 업계 동향 용어는 흔해져도 따로 보여 주므로 제외
     is_common = lambda r: r["k"] not in watch_set and (
         r["k"] in WORDS["common"] or (r["share_prev"] >= COMMON_SHARE and r["share_cur"] >= COMMON_SHARE))
     every = {t: row(t) for t in set(c_cur) | set(c_prev)}
@@ -403,7 +403,7 @@ def donut_css(fields: list) -> str:
 
 
 MOST = 10
-WATCH_BARS = 10   # 한 장 요약 '주시 기술 용어' 막대 수
+WATCH_BARS = 10   # 한 장 요약 '업계 동향 용어' 막대 수
 
 
 def most_used(k: dict) -> list:

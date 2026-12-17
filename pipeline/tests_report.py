@@ -54,7 +54,7 @@ class ReportTests(TestCase):
         self.assertTrue(k["small"])
         self.assertIn("대시보드", [r["k"] for r in k["new"]])
         self.assertIn("상담", [r["k"] for r in k["gone"]])
-        self.assertNotIn("챗봇", [r["k"] for r in k["gone"]])   # 주시 단어는 따로 보여 줌
+        self.assertNotIn("챗봇", [r["k"] for r in k["gone"]])   # 업계 동향 용어는 따로 보여 줌
         self.assertIn("전자결재", [r["k"] for r in k["steady"]])
 
     def test_watch_terms_come_from_it_glossary(self):
