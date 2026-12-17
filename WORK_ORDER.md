@@ -135,6 +135,9 @@ HWPX 는 `Contents/header.xml` 의 `borderFill`·`charPr`, 표준 양식은 뷰�
 - `fetch_news --since 2025-01-01` 이 최근 주부터 거꾸로 채우는 중(2026-12-15 에 11월 중순까지). Google 이 30~100번 요청마다 429 로 막아
   하루 넘게 걸림. 로그인할 때 'RFP-Trend-Backfill' 이 자동으로 이어 받음(로그 `05_산출물/logs/backfill_news_*.log`), 손으로는 같은 명령을 다시 실행(받은 (검색어, 기간)은 `05_산출물/logs/news_backfill_done.json` 에 남아 건너뜀).
 - 처음 실행은 승인 용어(MCP·AX·PQC·RAG·LLM·온디바이스 AI 등)를 넣기 전에 시작해 그 검색어는 소급 안 됨 → 끝난 뒤 한 번 더 실행.
+- 2026-12-17: 09:27 제안요청서 받기와 같이 돌다 'database is locked' 로 죽음(그때 진행 303칸/약 3,400칸 ≈ 9%). DB 가 잠기면 1분씩 기다렸다
+  다시 저장(최대 10번, `articles.save_retry`), 끝내 안 되면 멈추고 다음 실행 때 이어 받게 고침. 13:16 다시 시작(로그 `backfill_news_20261217b.log/.err`).
+  근본 해결은 SQLite WAL 모드(읽기가 쓰기를 안 막음)지만, `db.sqlite3` 만 복사하는 지금 백업 방식이 -wal 파일의 내용을 빠뜨릴 수 있어 보류.
 - 끝나면: 2026-11 이전 리포트, 그리고 비교 기준(지난달)이 바뀌는 2026-12 리포트를 다시 만들기(`make_report --month YYYY-MM`, 11월은 `--ai` 도).
 
 ### T-2. 업계 동향 용어 정리 (사용자) — ⬜
