@@ -637,3 +637,31 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 .wk-x { font-style:normal; font-size:var(--fs-xs); color:var(--tr-up); font-weight:700; }
 .wk-art { font-size:var(--fs-xs); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media (max-width:720px) { .wk .rp-hb { grid-template-columns:minmax(70px,8em) 1fr auto; } .wk-art { display:none; } }
+/* 2부 자세히 보기: 접힌 글 목록 대신 숫자 카드. 누르면 그 카드가 한 줄을 다 쓰며 펼쳐짐 */
+.rp-dgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:var(--s3); align-items:start; }
+.rp-dcard { background:#fff; border:1px solid var(--line-box); border-radius:var(--r-lg); min-width:0; }
+.rp-dcard > summary { list-style:none; cursor:pointer; position:relative; display:grid; gap:2px; padding:var(--s3) var(--s4); border-radius:var(--r-lg); }
+.rp-dcard > summary::-webkit-details-marker { display:none; }
+.rp-dcard > summary::after { content:""; position:absolute; top:16px; right:16px; width:8px; height:8px; border-right:2px solid var(--muted); border-bottom:2px solid var(--muted); transform:rotate(45deg); transition:transform .15s; }
+.rp-dcard > summary:hover { background:var(--accent-soft); }
+.rp-dcard[open] { grid-column:1 / -1; }
+.rp-dcard[open] > summary { border-bottom:1px solid var(--line-box); border-radius:var(--r-lg) var(--r-lg) 0 0; background:#f5f8fc; }
+.rp-dcard[open] > summary::after { transform:rotate(-135deg); top:20px; }
+.rp-dt { font-weight:700; color:var(--navy); }
+.rp-dn { font-size:1.6rem; line-height:1.2; color:var(--navy); font-variant-numeric:tabular-nums; }
+.rp-dn small { font-size:var(--fs-xs); font-weight:400; color:var(--muted); margin-left:4px; }
+.rp-dh { font-size:var(--fs-xs); color:var(--muted); }
+.rp-dbody { padding:var(--s3) var(--s4) var(--s4); font-size:var(--fs-sm); }
+.rp-dbody.rp-kw { display:grid; grid-template-columns:1fr; }   /* 상자를 한 줄씩: 칩이 가로로 흐르게 */
+.rp-dcard.rp-basis { margin-top:0; }
+.rp-dcard .rp-kwbox h4 + p.muted { display:none; }   /* 카드 안에서는 상자 설명 한 줄을 줄임 */
+/* 키워드는 칩으로 늘어놓고, 누른 칩만 한 줄로 펼쳐 예시를 보임 */
+.rp-dcard .rp-kwlist { display:flex; flex-wrap:wrap; gap:6px; margin-top:var(--s2) !important; }
+.rp-dcard .rp-kwlist > li { border:0; padding:0; }
+.rp-dcard .rp-kwlist > li > details > summary { display:inline-block; list-style:none; padding:2px 10px; border:1px solid var(--line-box); border-radius:999px; background:#f7f9fc; font-size:var(--fs-sm); }
+.rp-dcard .rp-kwlist > li > details > summary::-webkit-details-marker { display:none; }
+.rp-dcard .rp-kwlist > li > details > summary:hover, .rp-dcard .rp-kwlist > li > details[open] > summary { background:var(--accent-soft); border-color:var(--accent); }
+.rp-dcard .rp-kwlist > li:has(details[open]) { flex-basis:100%; }
+.rp-basis-cols { display:grid; grid-template-columns:1fr 1fr; gap:var(--s4); }
+.rp-basis-cols ul { padding-left:1.1em; margin:0; }
+@media (max-width:720px) { .rp-basis-cols { grid-template-columns:1fr; } }

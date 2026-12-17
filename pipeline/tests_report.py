@@ -127,7 +127,7 @@ class ReportViewTests(TestCase):
         self.assertContains(self.client.get(reverse("pipeline:report")), "아직 만들어진 리포트가 없습니다")
         make_project("가", date(2026, 11, 3))
         r = self.client.post(reverse("pipeline:report_generate"), {"month": "2026-11"}, follow=True)
-        self.assertContains(r, "2026-11 요구사항 키워드 변화")
+        self.assertContains(r, "2부 자세히 보기")
         self.assertEqual(Report.objects.get().generated_by, self.user)
 
     def test_bad_month_rejected(self):

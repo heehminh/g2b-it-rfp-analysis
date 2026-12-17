@@ -36,38 +36,40 @@
 </section>
 <section class="rp-detail" aria-labelledby="rp-kw">
 {% with k=d.keywords %}
-<h3 id="rp-kw" class="rp-sub">{{ report.month }} 요구사항 키워드 변화 <small>최근 {{ k.months }}개월({{ k.window.0 }}~{{ k.window.1 }}) {{ k.projects|floatformat:"0g" }}개 사업 vs 앞 {{ k.months }}개월 {{ k.prev_projects|floatformat:"0g" }}개 사업 · 기능 요구사항 명칭</small></h3>
+<h3 id="rp-kw" class="rp-sub">2부 자세히 보기 <small>카드를 누르면 펼쳐집니다</small></h3>
 {% if k.small %}<p class="note warn" role="note">비교한 사업이 구간별 {{ k.small_sample }}개보다 적어 <b>방향만 참고</b>하세요.</p>{% endif %}
-{% if not k.enough %}<p class="empty">비교할 요구사항이 아직 부족해서 변화를 계산하지 못했습니다.</p>{% else %}
-{% if d.ai.summary %}<details class="rp-all rp-ai"><summary>AI 해설 <span class="muted">· 로컬 AI({{ d.ai.model }}) 초안</span></summary>
+{% if not k.enough %}<p class="empty">비교할 요구사항이 아직 부족해서 변화를 계산하지 못했습니다.</p>{% endif %}
+<div class="rp-dgrid">
+{% if k.enough and d.ai.summary %}<details class="rp-dcard rp-ai"><summary><span class="rp-dt">AI 해설</span><b class="rp-dn">{{ d.ai.summary|length }}<small>줄 요약</small></b><span class="rp-dh">로컬 AI({{ d.ai.model }}) 초안</span></summary>
+<div class="rp-dbody">
 <ul>{% for line in d.ai.summary %}<li>{{ line }}</li>{% endfor %}</ul>
 {% if d.ai.add %}<h5>내 RFP에 넣을지 검토</h5><ul>{% for line in d.ai.add %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
 {% if d.ai.check %}<h5>내 RFP에 있다면 낡았는지 점검</h5><ul>{% for line in d.ai.check %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
-<p class="muted">집계 숫자로 쓴 초안입니다. 위 그래프와 함께 확인하세요.</p>
+<p class="muted">집계 숫자로 쓴 초안입니다. 위 그래프와 함께 확인하세요.</p></div>
 </details>{% endif %}
-<details class="rp-all"><summary>키워드별 실제 요구사항 예시</summary>
-<div class="rp-kw">
-{% for label, rows, hint in kw_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}
-</div></details>
-{% if k.basis %}<details class="rp-all rp-basis"><summary>비교에 쓴 사업 (최근 {{ k.basis|length|floatformat:"0g" }}개 · 이전 {{ k.prev_basis|length|floatformat:"0g" }}개)</summary>
-<h5>최근 {{ k.months }}개월</h5><ul>{% for p in k.basis %}<li><a href="{% url 'pipeline:project_detail' p.pid %}">{{ p.name|truncatechars:60 }}</a></li>{% endfor %}</ul>
-<h5>이전 {{ k.months }}개월</h5><ul>{% for p in k.prev_basis %}<li><a href="{% url 'pipeline:project_detail' p.pid %}">{{ p.name|truncatechars:60 }}</a></li>{% endfor %}</ul>
-</details>{% endif %}
+{% if k.enough %}<details class="rp-dcard"><summary><span class="rp-dt">키워드별 요구사항 예시</span><b class="rp-dn">{{ det.kw }}<small>개 키워드</small></b><span class="rp-dh">새로·늘어난·줄어든·사라진 말</span></summary>
+<div class="rp-dbody rp-kw">{% for label, rows, hint in kw_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div></details>
+{% if k.basis %}<details class="rp-dcard rp-basis"><summary><span class="rp-dt">비교한 사업</span><b class="rp-dn">{{ k.projects|floatformat:"0g" }}<small>vs {{ k.prev_projects|floatformat:"0g" }}개</small></b><span class="rp-dh">최근 {{ k.months }}개월 vs 앞 {{ k.months }}개월</span></summary>
+<div class="rp-dbody rp-basis-cols">
+<div><h5>최근 {{ k.months }}개월</h5><ul>{% for p in k.basis %}<li><a href="{% url 'pipeline:project_detail' p.pid %}">{{ p.name|truncatechars:60 }}</a></li>{% endfor %}</ul></div>
+<div><h5>이전 {{ k.months }}개월</h5><ul>{% for p in k.prev_basis %}<li><a href="{% url 'pipeline:project_detail' p.pid %}">{{ p.name|truncatechars:60 }}</a></li>{% endfor %}</ul></div>
+</div></details>{% endif %}
 {% endif %}
-<details class="rp-all"><summary>늘 쓰는 말 (변화 목록에서 뺀 흔한 말)</summary>
-<div class="rp-kw">{% for label, rows, hint in common_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div></details>
-<details class="rp-all"><summary>모든 요구사항 분류(보안·성능·테스트 포함) 기준</summary>
-{% with k=d.keywords_all %}<div class="rp-kw">{% for label, rows, hint in all_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div>{% endwith %}</details>
-<details class="rp-all rp-how"><summary>읽는 법</summary>
-<ul>
-  <li>대상: {{ d.scope }}. 최근 {{ k.months }}개월({{ k.window.0 }}~{{ k.window.1 }}) 사업 {{ k.projects|floatformat:"0g" }}개{% if k.req_count %}(요구사항 {{ k.req_count|floatformat:"0g" }}건){% endif %}와 그 앞 {{ k.months }}개월({{ k.prev_window.0 }}~{{ k.prev_window.1 }}) 사업 {{ k.prev_projects|floatformat:"0g" }}개{% if k.prev_req_count %}(요구사항 {{ k.prev_req_count|floatformat:"0g" }}건){% endif %}의 기능 요구사항(SFR) 명칭을 비교합니다. 유지보수·운영, 인력지원 사업은 뺍니다.</li>
+<details class="rp-dcard"><summary><span class="rp-dt">늘 쓰는 말</span><b class="rp-dn">{{ det.common }}<small>개</small></b><span class="rp-dh">변화 목록에서 뺀 흔한 말</span></summary>
+<div class="rp-dbody rp-kw">{% for label, rows, hint in common_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div></details>
+<details class="rp-dcard"><summary><span class="rp-dt">보안·성능·테스트 포함</span><b class="rp-dn">{{ det.all }}<small>개 키워드</small></b><span class="rp-dh">모든 요구사항 분류 기준</span></summary>
+{% with k=d.keywords_all %}<div class="rp-dbody rp-kw">{% for label, rows, hint in all_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div>{% endwith %}</details>
+<details class="rp-dcard rp-how"><summary><span class="rp-dt">읽는 법</span><b class="rp-dn">?</b><span class="rp-dh">대상·계산 방법·출처</span></summary>
+<div class="rp-dbody"><ul>
+  <li>대상: {{ d.scope }}. 최근 {{ k.months }}개월({{ k.window.0 }}~{{ k.window.1 }}) 사업 {{ k.projects|floatformat:"0g" }}개{% if k.req_count %}(요구사항 {{ k.req_count|floatformat:"0g" }}건){% endif %}와 그 앞 {{ k.months }}개월({{ k.prev_window.0 }}~{{ k.prev_window.1 }}) 사업 {{ k.prev_projects|floatformat:"0g" }}개{% if k.prev_req_count %}(요구사항 {{ k.prev_req_count|floatformat:"0g" }}건){% endif %}의 기능 요구사항(SFR) 명칭을 비교합니다.</li>
   <li>비교 구간은 구간마다 사업이 {{ k.small_sample }}개 이상 모이는 가장 짧은 기간(3·6·12개월)입니다. 증감률·▲▼는 바로 앞 구간 대비입니다.</li>
   <li>비중 = 그 말이 요구사항 명칭에 나온 사업 ÷ 구간 전체 사업 (한 사업에서 여러 번 나와도 1). 새로 나온 말 = 이전 0개, 사라진 말 = 최근 0개, 최소 {{ k.min_docs|default:2 }}개 사업에 나온 말만 올립니다.</li>
   <li>'시스템·관리·기능' 같은 상투어와 두 구간 모두 사업의 10% 이상에 나오는 말은 변화 목록에서 뺍니다. 주시 기술 용어는 1개 사업에만 나와도 보여 줍니다.</li>
   <li>{% if d.sectors %}분야는 사업명으로 정한 리포트용 분야(AI·데이터, 행정·경영지원, 홈페이지·대국민 서비스, 인프라·보안, 교통·물류, 기타)이고, 막대 안 색은 사업유형입니다. 키워드 비교와 같은 사업을 셉니다.{% else %}분야는 사업명으로 분류한 주 분야이며, 요구사항을 읽은 사업 전체를 세어 비교 사업 수와 조금 다를 수 있습니다.{% endif %}</li>
   <li>그래프 막대에 마우스를 올리면 숫자와 예시가 보입니다. 키워드는 요구사항 명칭에서 자동으로 뽑아 오류가 있을 수 있습니다. 출처: 나라장터·한국철도공사 전자조달 공고의 제안요청서.</li>
   <li>생성 {{ report.generated|date:"Y-m-d H:i" }} · {% if report.auto %}자동 생성{% elif report.generated_by %}{{ report.generated_by.get_username }} 생성{% else %}수동 생성{% endif %}. 초안에 같은 요구사항이 빠졌는지는 <a href="{% url 'pipeline:draft_list' %}">초안</a>의 '빠진 요구사항 점검'에서 확인합니다.</li>
-</ul></details>
+</ul></div></details>
+</div>
 {% endwith %}
 </section>
 </article>

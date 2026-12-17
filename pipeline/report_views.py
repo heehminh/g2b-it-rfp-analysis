@@ -36,9 +36,14 @@ def report_view(request):
     if obj:
         d = obj.data
         news = newstrend.without_ignored(d.get("news") or {})   # 리포트를 만든 뒤 '제외'한 용어는 화면에서 뺌
+        kw_groups = _groups(d["keywords"], ("watch", "new", "up", "down", "gone"))
+        all_groups = _groups(d["keywords_all"], ("new", "up", "down"))
+        common_groups = _groups(d["keywords"], ("steady",))
+        count = lambda gs: len({r["k"] for _l, rows, _h in gs for r in rows})
         ctx.update(
+            det={"kw": count(kw_groups), "common": count(common_groups), "all": count(all_groups)},   # 2부 자세히 카드의 숫자
             news=news, cloud=newstrend.cloud_rows(news), p1=newstrend.charts(news),
-            d=d, one=report.overview(d["keywords"], d.get("fields"), d.get("sectors")) if d["keywords"].get("enough") else None, kw_groups=_groups(d["keywords"], ("watch", "new", "up", "down", "gone")), all_groups=_groups(d["keywords_all"], ("new", "up", "down")), common_groups=_groups(d["keywords"], ("steady",)),
+            d=d, one=report.overview(d["keywords"], d.get("fields"), d.get("sectors")) if d["keywords"].get("enough") else None, kw_groups=kw_groups, all_groups=all_groups, common_groups=common_groups,
         )
     return render(request, "pipeline/report.html", ctx)
 
