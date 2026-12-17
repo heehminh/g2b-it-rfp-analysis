@@ -681,7 +681,6 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 
 /* ── 동향 리포트 인쇄 (2026-12-17 사용자 요청): 유관기관 보고서는 접힌 것까지 다 · 맨 뒤 용어 부록 (읽는 법은 인쇄하지 않음) ── */
 .print-only { display:none; }
-.rp-wk { margin:var(--s3) 0 var(--s4); }
 .rp-more-link { margin:var(--s3) 0 0; font-size:var(--fs-sm); }
 @media print {
   .print-only { display:block; }

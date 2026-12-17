@@ -13,13 +13,13 @@
   <form method="post" action="{% url 'pipeline:report_generate' %}" class="inline">{% csrf_token %}
     <label for="rp-new">만들 월</label>
     <input id="rp-new" name="month" value="{% if report %}{{ report.month }}{% else %}{{ default_month }}{% endif %}" pattern="\d{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM" size="8" required>
-    <button type="submit" data-busy="리포트를 만드는 중입니다|그 달의 공고·요구사항을 모아 계산합니다. 1분쯤 걸릴 수 있습니다.">리포트 생성</button>
+    <button type="submit" data-busy="리포트 생성 중|해당 월 공고·요구사항 집계 중 (약 1분 소요)">리포트 생성</button>
   </form>
   {% if report %}<button type="button" class="light" onclick="window.print()">인쇄 · PDF 저장</button>{% endif %}
 </div>
 
 {% if not report %}
-<p class="empty">아직 만들어진 리포트가 없습니다. 위에서 월을 확인하고 “리포트 생성”을 선택하세요.</p>
+<p class="empty">생성된 리포트 없음. 대상 월 선택 후 “리포트 생성”</p>
 {% else %}
 <article class="rp">
 <div class="rp-hero">
@@ -32,34 +32,34 @@
   <div class="rp-part-h"><span class="rp-part-n">2부</span>
     <h2 id="rp-p2">타 기관 제안요청서 요구사항 동향</h2>
     <p>구축·고도화 사업 제안요청서의 기능 요구사항</p></div>
-{% if one %}{% include "pipeline/_report_one.html" %}{% else %}<p class="empty">비교할 제안요청서 요구사항이 아직 부족합니다.</p>{% endif %}
+{% if one %}{% include "pipeline/_report_one.html" %}{% else %}<p class="empty">비교 가능한 제안요청서 요구사항 부족</p>{% endif %}
 </section>
 <section class="rp-detail" aria-labelledby="rp-kw">
 {% with k=d.keywords %}
-<h3 id="rp-kw" class="rp-sub">2부 자세히 보기 <small>카드를 누르면 펼쳐집니다</small></h3>
-{% if k.small %}<p class="note warn" role="note">비교한 사업이 구간별 {{ k.small_sample }}개보다 적어 <b>방향만 참고</b>하세요.</p>{% endif %}
-{% if not k.enough %}<p class="empty">비교할 요구사항이 아직 부족해서 변화를 계산하지 못했습니다.</p>{% endif %}
+<h3 id="rp-kw" class="rp-sub">2부 자세히 보기 <small>카드 선택 시 펼침</small></h3>
+{% if k.small %}<p class="note warn" role="note">구간별 분석 사업 {{ k.small_sample }}개 미만으로 <b>추세 참고용</b></p>{% endif %}
+{% if not k.enough %}<p class="empty">요구사항 표본 부족으로 변화 산출 불가</p>{% endif %}
 <div class="rp-dgrid">
 {% if k.enough and d.ai.summary %}<details class="rp-dcard rp-ai"><summary><span class="rp-dt">AI 해설</span><b class="rp-dn">{{ d.ai.summary|length }}<small>줄 요약</small></b><span class="rp-dh">로컬 AI({{ d.ai.model }}) 초안</span></summary>
 <div class="rp-dbody">
 <ul>{% for line in d.ai.summary %}<li>{{ line }}</li>{% endfor %}</ul>
-{% if d.ai.add %}<h5>내 RFP에 넣을지 검토</h5><ul>{% for line in d.ai.add %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
-{% if d.ai.check %}<h5>내 RFP에 있다면 낡았는지 점검</h5><ul>{% for line in d.ai.check %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
-<p class="muted">집계 숫자로 쓴 초안입니다. 위 그래프와 함께 확인하세요.</p></div>
+{% if d.ai.add %}<h5>RFP 반영 검토</h5><ul>{% for line in d.ai.add %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+{% if d.ai.check %}<h5>기존 RFP 노후 요구 점검</h5><ul>{% for line in d.ai.check %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+<p class="muted">집계 수치 기반 초안. 그래프와 대조 필요</p></div>
 </details>{% endif %}
-{% if k.enough %}<details class="rp-dcard"><summary><span class="rp-dt">키워드별 요구사항 예시</span><b class="rp-dn">{{ det.kw }}<small>개 키워드</small></b><span class="rp-dh">새로·늘어난·줄어든·사라진 말</span></summary>
+{% if k.enough %}<details class="rp-dcard"><summary><span class="rp-dt">키워드별 요구사항 예시</span><b class="rp-dn">{{ det.kw }}<small>개 키워드</small></b><span class="rp-dh">신규·증가·감소·소멸 키워드</span></summary>
 <div class="rp-dbody rp-kw">{% for label, rows, hint in kw_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div></details>
-{% if k.basis %}<details class="rp-dcard rp-basis"><summary><span class="rp-dt">비교한 사업</span><b class="rp-dn">{{ k.projects|floatformat:"0g" }}<small>vs {{ k.prev_projects|floatformat:"0g" }}개</small></b><span class="rp-dh">최근 {{ k.months }}개월 vs 앞 {{ k.months }}개월</span></summary>
+{% if k.basis %}<details class="rp-dcard rp-basis"><summary><span class="rp-dt">분석 사업</span><b class="rp-dn">{{ k.projects|floatformat:"0g" }}<small>vs {{ k.prev_projects|floatformat:"0g" }}개</small></b><span class="rp-dh">최근 {{ k.months }}개월 vs 직전 {{ k.months }}개월</span></summary>
 <div class="rp-dbody rp-basis-cols">
 <div><h5>최근 {{ k.months }}개월</h5><ul>{% for p in k.basis %}<li><a href="{% url 'pipeline:project_detail' p.pid %}">{{ p.name|truncatechars:60 }}</a></li>{% endfor %}</ul></div>
-<div><h5>이전 {{ k.months }}개월</h5><ul>{% for p in k.prev_basis %}<li><a href="{% url 'pipeline:project_detail' p.pid %}">{{ p.name|truncatechars:60 }}</a></li>{% endfor %}</ul></div>
+<div><h5>직전 {{ k.months }}개월</h5><ul>{% for p in k.prev_basis %}<li><a href="{% url 'pipeline:project_detail' p.pid %}">{{ p.name|truncatechars:60 }}</a></li>{% endfor %}</ul></div>
 </div></details>{% endif %}
 {% endif %}
-<details class="rp-dcard"><summary><span class="rp-dt">늘 쓰는 말</span><b class="rp-dn">{{ det.common }}<small>개</small></b><span class="rp-dh">변화 목록에서 뺀 흔한 말</span></summary>
+<details class="rp-dcard"><summary><span class="rp-dt">상용 키워드</span><b class="rp-dn">{{ det.common }}<small>개</small></b><span class="rp-dh">변화 분석 제외</span></summary>
 <div class="rp-dbody rp-kw">{% for label, rows, hint in common_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div></details>
 <details class="rp-dcard"><summary><span class="rp-dt">보안·성능·테스트 포함</span><b class="rp-dn">{{ det.all }}<small>개 키워드</small></b><span class="rp-dh">모든 요구사항 분류 기준</span></summary>
 {% with k=d.keywords_all %}<div class="rp-dbody rp-kw">{% for label, rows, hint in all_groups %}{% include "pipeline/_report_kw.html" %}{% endfor %}</div>{% endwith %}</details>
-<details class="rp-dcard rp-how"><summary><span class="rp-dt">읽는 법</span><b class="rp-dn">?</b><span class="rp-dh">대상·계산 방법·출처</span></summary>
+<details class="rp-dcard rp-how"><summary><span class="rp-dt">산출 기준</span><b class="rp-dn">?</b><span class="rp-dh">대상·계산 방법·출처</span></summary>
 <div class="rp-dbody">{% include "pipeline/_report_how2.html" %}</div></details>
 </div>
 {% endwith %}

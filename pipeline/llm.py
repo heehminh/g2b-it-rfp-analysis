@@ -484,9 +484,9 @@ def _nums(text: str) -> set:
 def report_facts(kw: dict, n: int = 5) -> tuple[str, str]:
     """(집계 글, 요구사항 예시 글) — 모델에 줄 입력"""
     lines = [f"비교: 최근 {kw['months']}개월({kw['window'][0]}~{kw['window'][1]}) 사업 {kw['projects']}개 vs "
-             f"이전 {kw['months']}개월({kw['prev_window'][0]}~{kw['prev_window'][1]}) 사업 {kw['prev_projects']}개"]
+             f"직전 {kw['months']}개월({kw['prev_window'][0]}~{kw['prev_window'][1]}) 사업 {kw['prev_projects']}개"]
     lines += [f"- {s}" for s in kw.get("summary", [])]
-    label = {"watch": "업계 동향 용어", "new": "새로 나온 말", "up": "늘어난 말", "down": "줄어든 말", "gone": "사라진 말"}
+    label = {"watch": "업계 동향 용어", "new": "신규 키워드", "up": "증가 키워드", "down": "감소 키워드", "gone": "소멸 키워드"}
     ex_lines, seen = [], set()
     for key, name in label.items():
         rows = [r for r in kw.get(key, []) if key != "watch" or r["cur"] != r["prev"]][:n]

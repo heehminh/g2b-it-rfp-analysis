@@ -3,52 +3,52 @@
 {% block content %}
 <p class="muted noprint">{% if back %}<a href="{% url 'pipeline:report' %}?month={{ back }}">← {{ back }} 동향 리포트</a>{% else %}<a href="{% url 'pipeline:report' %}">← 동향 리포트</a>{% endif %}</p>
 <h1 class="shown">{{ t.name }} <small class="muted">업계 동향 용어</small></h1>
-{% if ignored %}<p class="note warn" role="note">제거한 용어입니다. 리포트와 용어 목록에 나오지 않습니다.{% if user.is_staff %} 되돌리려면 <a href="{% url 'pipeline:hot_terms_review' %}?q={{ t.name|urlencode }}">관리 화면</a>에서 상태를 바꾸세요.{% endif %}</p>
+{% if ignored %}<p class="note warn" role="note">제외된 용어 (리포트·용어 목록 미표시).{% if user.is_staff %} 복원: <a href="{% url 'pipeline:hot_terms_review' %}?q={{ t.name|urlencode }}">관리 화면</a>{% endif %}</p>
 {% elif user.is_staff %}<div class="term-admin noprint"><span class="muted">관리자</span>
   <form method="post" action="{% url 'pipeline:term_remove' %}" onsubmit="return confirm('\'{{ t.name|escapejs }}\' 을(를) 업계 동향 용어에서 제거할까요?\n리포트 워드클라우드·그래프에서 빠지고, 다시 수집해도 살아나지 않습니다. (관리 화면에서 되돌릴 수 있음)')">{% csrf_token %}<input type="hidden" name="word" value="{{ t.name }}"><input type="hidden" name="month" value="{{ back }}">
     <button type="submit" class="danger">이 용어 제거</button></form>
-  <span class="muted">잡음이거나 동향과 관계없는 말이면 제거하세요.</span></div>{% endif %}
+  <span class="muted">잡음·동향 무관 용어는 제거</span></div>{% endif %}
 <section class="term-def" aria-labelledby="td-what">
-  <h2 id="td-what">무엇인가요</h2>
+  <h2 id="td-what">정의</h2>
   {% if p.definition %}<p class="term-def-text">{{ p.definition }}</p>
-  <p class="muted">{% if p.def_by == 'builtin' %}기본 설명 (2026-12 기준){% elif p.def_by == 'ai' %}로컬 AI 가 아래 기사로 쓴 초안 — 사실과 다를 수 있습니다{% else %}관리자가 적은 설명{% endif %}{% if user.is_staff %} · <a href="{% url 'pipeline:hot_terms_review' %}?q={{ t.name|urlencode }}">설명 고치기</a>{% endif %}</p>
-  {% else %}<p class="muted">아직 설명이 없습니다. 아래 기사를 참고하세요.{% if user.is_staff %} <a href="{% url 'pipeline:hot_terms_review' %}?q={{ t.name|urlencode }}">설명 적기</a>{% endif %}</p>{% endif %}
-  <p class="muted">찾는 말: {% for a in p.aliases %}<code>{{ a }}</code>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+  <p class="muted">{% if p.def_by == 'builtin' %}기본 설명 (2026-12 기준){% elif p.def_by == 'ai' %}로컬 AI 초안 (아래 기사 기반, 검증 필요){% else %}관리자 작성{% endif %}{% if user.is_staff %} · <a href="{% url 'pipeline:hot_terms_review' %}?q={{ t.name|urlencode }}">설명 고치기</a>{% endif %}</p>
+  {% else %}<p class="muted">설명 없음 (아래 기사 참고){% if user.is_staff %} <a href="{% url 'pipeline:hot_terms_review' %}?q={{ t.name|urlencode }}">설명 적기</a>{% endif %}</p>{% endif %}
+  <p class="muted">검색어: {% for a in p.aliases %}<code>{{ a }}</code>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
 </section>
 
 <section aria-labelledby="td-trend">
-  <h2 id="td-trend">IT 뉴스에 나온 기사 수 <small class="muted">최근 12개월 · {{ p.total|floatformat:"0g" }}건</small></h2>
+  <h2 id="td-trend">월별 보도량 <small class="muted">최근 12개월 · {{ p.total|floatformat:"0g" }}건</small></h2>
   <ol class="term-bars" aria-label="월별 기사 수">
     {% for s in p.series %}<li><span class="tb-m">{{ s.m }}</span><span class="tb-bar"><i style="width:{{ s.w }}%"></i></span><span class="tb-n">{{ s.n|floatformat:"0g" }}</span></li>{% endfor %}
   </ol>
-  <p class="muted">저장한 기사(IT 매체 RSS·Google 뉴스 검색) 기준입니다. 기사를 모으기 시작하기 전 달은 적게 나올 수 있습니다.</p>
+  <p class="muted">수집 기사(IT 매체 RSS·Google 뉴스) 기준. 수집 개시 이전 월은 과소 집계 가능</p>
 </section>
 
 <section aria-labelledby="td-arts">
   <h2 id="td-arts">최근 기사 <small class="muted">{{ p.articles|length }}건</small></h2>
   {% if p.articles %}<ul class="term-arts">{% for a in p.articles %}<li><a href="{{ a.link }}" target="_blank" rel="noopener noreferrer">{{ a.title }}</a>
     <span class="muted">{{ a.press }} · {{ a.day }}</span>{% if a.desc %}<br><span class="muted">{{ a.desc|truncatechars:160 }}</span>{% endif %}</li>{% endfor %}</ul>
-  {% else %}<p class="muted">최근 12개월 기사에 이 말이 없습니다.</p>{% endif %}
+  {% else %}<p class="muted">최근 12개월 관련 기사 없음</p>{% endif %}
 </section>
 
 <section aria-labelledby="td-org">
   <h2 id="td-org">유관기관 보고서 <small class="muted">최근 12개월 · {{ p.reports_n|floatformat:"0g" }}건</small></h2>
   {% if p.reports %}<ul class="term-arts">{% for a in p.reports %}<li><a href="{{ a.link }}" target="_blank" rel="noopener noreferrer">{{ a.title }}</a>
     <span class="muted">{{ a.publisher }} · {{ a.kind }} · {{ a.day }}</span>{% if a.desc %}<br><span class="muted">{{ a.desc }}</span>{% endif %}</li>{% endfor %}</ul>
-  <p class="muted">ITFIND(정보통신기획평가원 IT 지식포털)가 모은 정부·연구기관 보고서입니다. 제목에 이 말이 나온 보고서를 먼저 보여 줍니다.</p>
-  {% else %}<p class="muted">이 말이 나온 보고서가 아직 없습니다 (보고서는 2026-12 부터 모음).</p>{% endif %}
+  <p class="muted">ITFIND(정보통신기획평가원 IT 지식포털) 수록 정부·연구기관 보고서. 제목 포함 보고서 우선 표시</p>
+  {% else %}<p class="muted">관련 보고서 없음 (2026-12부터 수집)</p>{% endif %}
 </section>
 
 <section aria-labelledby="td-rfp">
-  <h2 id="td-rfp">다른 기관 제안요청서에서는 <small class="muted">{{ p.rfp_n|floatformat:"0g" }}개 사업</small></h2>
+  <h2 id="td-rfp">타 기관 제안요청서 <small class="muted">{{ p.rfp_n|floatformat:"0g" }}개 사업</small></h2>
   {% if p.rfp_projects %}<div class="table-scroll"><table class="list trend-table">
-  <tr><th scope="col">사업</th><th scope="col">기관</th><th scope="col">나온 문장</th></tr>
+  <tr><th scope="col">사업</th><th scope="col">기관</th><th scope="col">해당 문장</th></tr>
   {% for r in p.rfp_projects %}<tr><td><a href="{% url 'pipeline:project_detail' r.project.pk %}">{{ r.project.name }}</a></td>
     <td>{{ r.project.demand_org|default:r.project.org }}</td><td class="muted">…{{ r.snippet }}…</td></tr>{% endfor %}
   </table></div>
-  {% else %}<p class="muted">아직 이 말이 나온 제안요청서가 없습니다 (제안요청서를 읽어 둔 사업 기준).</p>{% endif %}
-  <h3>사업명에 이 말이 든 공고 <small class="muted">{{ p.named|length }}건{% if p.named|length == 30 %} 이상{% endif %}</small></h3>
+  {% else %}<p class="muted">언급 제안요청서 없음 (제안요청서 분석 완료 사업 기준)</p>{% endif %}
+  <h3>사업명 포함 공고 <small class="muted">{{ p.named|length }}건{% if p.named|length == 30 %} 이상{% endif %}</small></h3>
   {% if p.named %}<ul>{% for pr in p.named %}<li><a href="{% url 'pipeline:project_detail' pr.pk %}">{{ pr.name }}</a> <span class="muted">{{ pr.org }} · {{ pr.first_seen|date:"Y-m-d" }}</span></li>{% endfor %}</ul>
-  {% else %}<p class="muted">없습니다.</p>{% endif %}
+  {% else %}<p class="muted">없음</p>{% endif %}
 </section>
 {% endblock %}

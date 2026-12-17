@@ -507,7 +507,7 @@ class NewsCloudTests(StaffMixin, TestCase):
         self.assertNotIn("word=%ED%94%BC%ED%81%B4", page)
         self.assertIn(">RAG<", page)
         r = self.client.get("/trends/term", {"word": "피클"})
-        self.assertContains(r, "제거한 용어입니다")
+        self.assertContains(r, "제외된 용어")
         self.assertNotContains(r, "이 용어 제거")
 
     def test_staff_adds_term_and_definition(self):

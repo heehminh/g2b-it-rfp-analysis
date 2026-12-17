@@ -4,42 +4,41 @@
   <div class="rp-part-h"><span class="rp-part-n">1부</span>
     <h2 id="rp-p1">IT 산업 동향 키워드</h2>
     <p>{{ report.month|slice:":4" }}년 {{ report.month|slice:"5:"|add:0 }}월 IT 분야 언론 보도</p></div>
-  {% if wk %}<div class="rp-wk noprint">{% include "pipeline/_week_terms.html" %}</div>{% endif %}
   {% if cloud %}
   <div class="rp-tiles">
-    <div class="rp-tile"><span class="rp-tile-l">분석한 기사</span><b class="rp-tile-v">{{ p1.kpi.articles|floatformat:"0g" }}<small>건</small></b></div>
+    <div class="rp-tile"><span class="rp-tile-l">분석 기사</span><b class="rp-tile-v">{{ p1.kpi.articles|floatformat:"0g" }}<small>건</small></b></div>
     <div class="rp-tile"><span class="rp-tile-l">동향 용어</span><b class="rp-tile-v">{{ p1.kpi.terms }}<small>개</small></b></div>
-    <div class="rp-tile rp-tile-mix"><span class="rp-tile-l">지난달 대비</span>
+    <div class="rp-tile rp-tile-mix"><span class="rp-tile-l">전월 대비</span>
       {% if p1.held %}<b class="rp-tile-v rp-tile-na">비교 보류</b>
       {% else %}<div class="rp-mix" role="img" aria-label="용어 {{ p1.kpi.terms }}개 중{% for m in p1.mix %} {{ m.label }} {{ m.n }}개{% endfor %}">
         {% for m in p1.mix %}<i class="tr-{{ m.key }}" style="width:{{ m.w }}%" title="{{ m.label }} {{ m.n }}개"></i>{% endfor %}</div>
       <p class="rp-mix-lg">{% for m in p1.mix %}<span><i class="tr-{{ m.key }}"></i>{{ m.label }} <b>{{ m.n }}</b></span>{% endfor %}</p>{% endif %}</div>
-    {% if p1.kpi.reports is not None %}<div class="rp-tile"><span class="rp-tile-l">기관 보고서</span><b class="rp-tile-v">{{ p1.kpi.reports|floatformat:"0g" }}<small>건</small></b>
+    {% if p1.kpi.reports is not None %}<div class="rp-tile"><span class="rp-tile-l">유관기관 보고서</span><b class="rp-tile-v">{{ p1.kpi.reports|floatformat:"0g" }}<small>건</small></b>
       <span class="rp-tile-s">용어 관련 {{ p1.kpi.matched|floatformat:"0g" }}건</span></div>{% endif %}
   </div>
 
-  <ul class="wc" aria-label="업계 동향 용어 워드클라우드. 용어에 마우스를 올리거나 Tab 으로 가면 설명이 보이고, 누르면 용어 화면으로 갑니다.">
+  <ul class="wc" aria-label="업계 동향 용어 워드클라우드. 용어에 마우스를 올리거나 Tab 키로 이동하면 설명 표시, 선택하면 용어 상세 화면으로 이동">
     {% for r in cloud %}<li class="wc-item">
       {% if r.pk %}<a class="wc-w wc-{{ r.size }} {{ r.trend }}" href="{% term_url r.k report.month %}" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</a>
       {% else %}<span class="wc-w wc-{{ r.size }} {{ r.trend }}" tabindex="0" aria-describedby="wc-tip-{{ forloop.counter }}">{{ r.k }}</span>{% endif %}
       <div class="wc-tip" id="wc-tip-{{ forloop.counter }}" role="tooltip">
         <p class="wc-tip-h"><b>{{ r.k }}</b> <span class="wc-badge {{ r.trend }}">{% if r.trend == 'new' %}신규{% elif r.trend == 'up' %}증가{% elif r.trend == 'down' %}감소{% elif r.trend == 'hold' %}비교 보류{% else %}유지{% endif %}</span>
-          {% if r.pk %}<a class="wc-go" href="{% term_url r.k report.month %}" title="용어 화면으로" aria-label="{{ r.k }} 용어 화면으로"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></a>{% endif %}</p>
-        <p class="wc-tip-n">기사 {{ r.cur|floatformat:"0g" }}건 <span class="muted">(지난달 {{ r.prev|floatformat:"0g" }}건)</span>{% if r.rfp %} · 제안요청서 {{ r.rfp|floatformat:"0g" }}개 사업{% endif %}</p>
+          {% if r.pk %}<a class="wc-go" href="{% term_url r.k report.month %}" title="용어 상세" aria-label="{{ r.k }} 용어 화면으로"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></a>{% endif %}</p>
+        <p class="wc-tip-n">기사 {{ r.cur|floatformat:"0g" }}건 <span class="muted">(전월 {{ r.prev|floatformat:"0g" }}건)</span>{% if r.rfp %} · 제안요청서 {{ r.rfp|floatformat:"0g" }}건{% endif %}</p>
         {% if r.definition %}<p class="wc-def">{{ r.definition }}{% if r.def_by == 'ai' %} <span class="muted">(AI 초안)</span>{% endif %}</p>
-        {% else %}<p class="wc-def muted">아직 설명이 없습니다.</p>{% endif %}
+        {% else %}<p class="wc-def muted">설명 없음</p>{% endif %}
         {% if r.articles %}<ul class="wc-arts">{% for a in r.articles %}<li><a href="{{ a.link }}" target="_blank" rel="noopener noreferrer">{{ a.title|truncatechars:70 }}</a> <span class="muted">{{ a.press }} · {{ a.day }}</span></li>{% endfor %}</ul>{% endif %}
-        {% if r.reports %}<p class="wc-tip-n">기관 보고서 {{ r.reports|floatformat:"0g" }}건</p>
+        {% if r.reports %}<p class="wc-tip-n">유관기관 보고서 {{ r.reports|floatformat:"0g" }}건</p>
         <ul class="wc-arts">{% for a in r.report_items %}<li><a href="{{ a.link }}" target="_blank" rel="noopener noreferrer">{{ a.title|truncatechars:70 }}</a> <span class="muted">{{ a.publisher }} · {{ a.day }}</span></li>{% endfor %}</ul>{% endif %}
       </div></li>{% endfor %}
   </ul>
-  <p class="rp-legend" aria-hidden="true"><span>글자 크기 = 기사 수</span><span class="wc-key new">신규</span><span class="wc-key up">증가</span><span class="wc-key down">감소</span><span class="wc-key same">유지</span></p>
+  <p class="rp-legend" aria-hidden="true"><span>글자 크기: 기사 수</span><span class="wc-key new">신규</span><span class="wc-key up">증가</span><span class="wc-key down">감소</span><span class="wc-key same">유지</span></p>
 
   <div class="rp-grid">
     <figure class="rp-chart">
-      <figcaption><b>기사 많은 용어</b><span>이 달 기사 수</span></figcaption>
+      <figcaption><b>보도량 상위 용어</b><span>당월 기사 수</span></figcaption>
       <div role="img" aria-label="기사 많은 용어 막대 그래프.{% for r in p1.top %} {{ r.k }} {{ r.cur }}건{% endfor %}">
-      {% for r in p1.top %}<div class="rp-hb" title="{{ r.k }} · 기사 {{ r.cur }}건 (지난달 {{ r.prev }}건) · {{ r.tl }}">
+      {% for r in p1.top %}<div class="rp-hb" title="{{ r.k }} · 기사 {{ r.cur }}건 (전월 {{ r.prev }}건) · {{ r.tl }}">
         <span class="rp-hb-k">{% if r.pk %}<a href="{% term_url r.k report.month %}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %}</span>
         <span class="rp-hb-t"><i class="tr-{{ r.trend }}" style="width:{{ r.w }}%"></i></span>
         <span class="rp-hb-v">{{ r.cur|floatformat:"0g" }}{% if r.trend == 'new' or r.trend == 'up' or r.trend == 'down' %} <em class="rp-tag tr-{{ r.trend }}">{{ r.tl }}</em>{% endif %}</span></div>{% endfor %}
@@ -47,20 +46,20 @@
     </figure>
 
     <figure class="rp-chart">
-      <figcaption><b>지난달과 비교</b><span>같은 방식으로 모은 기사 1,000건당</span></figcaption>
-      {% if p1.change %}<p class="rp-pair-lg" aria-hidden="true"><span class="prev">지난달</span><span class="cur">이 달</span></p>
-      <div role="img" aria-label="지난달과 이 달 기사 1,000건당 비교.{% for r in p1.change %} {{ r.k }} {{ r.prev }}에서 {{ r.cur }}{% endfor %}">
-      {% for r in p1.change %}<div class="rp-hb rp-hb-pair" title="{{ r.k }} · 지난달 {{ r.prev }} → 이 달 {{ r.cur }} (1,000건당) · {{ r.tl }}">
+      <figcaption><b>전월 대비 보도 비중</b><span>기사 1,000건당 (동일 수집 기준)</span></figcaption>
+      {% if p1.change %}<p class="rp-pair-lg" aria-hidden="true"><span class="prev">전월</span><span class="cur">당월</span></p>
+      <div role="img" aria-label="전월 대비 기사 1,000건당 보도 비중.{% for r in p1.change %} {{ r.k }} {{ r.prev }}에서 {{ r.cur }}{% endfor %}">
+      {% for r in p1.change %}<div class="rp-hb rp-hb-pair" title="{{ r.k }} · 전월 {{ r.prev }} → 당월 {{ r.cur }} (1,000건당) · {{ r.tl }}">
         <span class="rp-hb-k">{{ r.k }}</span>
         <span class="rp-hb-t"><i class="prev" style="width:{{ r.w_prev }}%"></i><i class="cur" style="width:{{ r.w_cur }}%"></i></span>
         <span class="rp-hb-v">{{ r.prev }}→{{ r.cur }} <em class="rp-tag tr-{{ r.trend }}">{{ r.tl }}</em></span></div>{% endfor %}
       </div>
-      {% else %}<p class="rp-empty">{% if p1.held %}지난달 같은 방식 기사가 {{ news.cmp_min }}건보다 적어 비교를 보류했습니다.{% else %}크게 늘거나 준 용어가 없습니다.{% endif %}</p>{% endif %}
+      {% else %}<p class="rp-empty">{% if p1.held %}전월 비교 표본 부족({{ news.cmp_min }}건 미만)으로 비교 보류{% else %}유의미한 증감 없음{% endif %}</p>{% endif %}
     </figure>
 
     {% if p1.reports %}<figure class="rp-chart rp-wide">
-      <figcaption><b>용어별 기관 보고서</b><span>그 말이 나온 보고서 수</span></figcaption>
-      <div role="img" aria-label="용어별 기관 보고서 수.{% for r in p1.reports %} {{ r.k }} {{ r.reports }}건{% endfor %}">
+      <figcaption><b>용어별 유관기관 보고서</b><span>언급 보고서 수</span></figcaption>
+      <div role="img" aria-label="용어별 유관기관 보고서 수.{% for r in p1.reports %} {{ r.k }} {{ r.reports }}건{% endfor %}">
       {% for r in p1.reports %}<div class="rp-hb" title="{{ r.k }} · 보고서 {{ r.reports }}건">
         <span class="rp-hb-k">{% if r.pk %}<a href="{% term_url r.k report.month %}">{{ r.k }}</a>{% else %}{{ r.k }}{% endif %}</span>
         <span class="rp-hb-t"><i class="org" style="width:{{ r.w }}%"></i></span><span class="rp-hb-v">{{ r.reports }}</span></div>{% endfor %}
@@ -82,14 +81,14 @@
   </section>
   {% endif %}
 
-  <details class="rp-all wc-list"><summary>용어 표로 보기 ({{ news.terms|length }}개)</summary>
+  <details class="rp-all wc-list"><summary>용어 전체 표 ({{ news.terms|length }}개)</summary>
     <div class="table-scroll" tabindex="0" role="region" aria-label="업계 동향 용어 표">
     {% include "pipeline/_report_terms.html" %}</div></details>
-  <details class="rp-all rp-how"><summary>읽는 법</summary>
+  <details class="rp-all rp-how"><summary>산출 기준</summary>
     {% include "pipeline/_report_how1.html" %}</details>
-  <p class="noprint rp-more-link"><a href="{% url 'pipeline:trends' %}">용어마다 그 말이 나온 제안요청서 사업 전체 보기 →</a></p>
+  <p class="noprint rp-more-link"><a href="{% url 'pipeline:trends' %}">용어별 제안요청서 반영 현황 →</a></p>
   {% else %}
-  <p class="empty">이 달에 저장된 IT 뉴스 기사가 없거나, 기사 2건 이상에 나온 업계 동향 용어가 없습니다. <code>python manage.py fetch_news --since YYYY-MM-01</code> 로 그 달 기사를 채운 뒤 리포트를 다시 만들어 주세요.</p>
+  <p class="empty">해당 월 기사 또는 업계 동향 용어(기사 2건 이상) 없음. <code>python manage.py fetch_news --since YYYY-MM-01</code> 로 기사를 수집한 뒤 리포트를 다시 생성하세요.</p>
   {% endif %}
 </section>
 <script>

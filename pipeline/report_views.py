@@ -15,12 +15,12 @@ from .models import HotTerm, Report
 MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
-KW_LABELS = [("watch", "업계 동향 용어 — IT 뉴스에서 뜨는 기술 용어", "IT 용어 사전(IT 뉴스에서 뽑은 업계 동향 용어, 관리 화면에서 편집)에 올린 말. 요구사항 명칭·정의·세부내용에서 찾고 1개 사업에만 나와도 보여 줌"),
-             ("new", "새로 나온 말 — 내 RFP에 넣을지 검토", "이전 구간에는 없었는데 최근 구간에 등장"),
-             ("up", "늘어난 말 — 점점 표준이 되는 요구", "비중이 올라감"),
-             ("steady", "늘 쓰는 말 — 변화 목록에서 뺀 흔한 말", "이전·최근 모두 흔하거나 등록부에 올린 말"),
-             ("down", "줄어든 말 — 낡았을 수 있음", "비중이 내려감"),
-             ("gone", "사라진 말 — 내 RFP에 있으면 갱신·삭제 검토", "이전에만 있었음")]
+KW_LABELS = [("watch", "업계 동향 용어 — IT 뉴스 기반 기술 용어", "IT 뉴스에서 추출해 등록한 용어. 요구사항 명칭·정의·세부내용 기준, 1개 사업부터 표시"),
+             ("new", "신규 키워드 — RFP 반영 검토", "직전 구간 미출현, 최근 구간 등장"),
+             ("up", "증가 키워드 — 표준화 진행", "포함 사업 비율 상승"),
+             ("steady", "상용 키워드 — 변화 분석 제외", "두 구간 모두 빈출이거나 상투어로 등록된 키워드"),
+             ("down", "감소 키워드 — 노후 요구 가능성", "포함 사업 비율 하락"),
+             ("gone", "소멸 키워드 — 기존 RFP 갱신 검토", "직전 구간에만 출현")]
 
 
 def _groups(k, keys=None):
@@ -46,11 +46,6 @@ def report_view(request):
             news=news, cloud=newstrend.cloud_rows(news), p1=newstrend.charts(news),
             d=d, one=report.overview(d["keywords"], d.get("fields"), d.get("sectors")) if d["keywords"].get("enough") else None, kw_groups=kw_groups, all_groups=all_groups, common_groups=common_groups,
         )
-        if months and obj.month == months[0]:   # '이번 주 뜨는 용어'는 지금 이야기라 가장 최근 리포트에만 (메뉴 '업계 동향 용어'를 빼며 옮김)
-            try:
-                ctx.update(wk=newstrend.week_cached(), wk_rise=newstrend.WEEK_RISE)
-            except Exception:              # 덤: 실패해도 리포트는 그대로
-                pass
     return render(request, "pipeline/report.html", ctx)
 
 

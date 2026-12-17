@@ -124,7 +124,7 @@ class ReportViewTests(TestCase):
 
     def test_empty_then_generate_and_view(self):
         self.client.force_login(self.user)
-        self.assertContains(self.client.get(reverse("pipeline:report")), "아직 만들어진 리포트가 없습니다")
+        self.assertContains(self.client.get(reverse("pipeline:report")), "생성된 리포트 없음")
         make_project("가", date(2026, 11, 3))
         r = self.client.post(reverse("pipeline:report_generate"), {"month": "2026-11"}, follow=True)
         self.assertContains(r, "2부 자세히 보기")

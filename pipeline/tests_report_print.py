@@ -1,4 +1,4 @@
-"""동향 리포트 인쇄(유관기관 보고서 전부·용어 부록, 읽는 법은 빼기)와 '이번 주 뜨는 용어'를 리포트로 옮긴 것 (2026-12-17)"""
+"""동향 리포트 인쇄(유관기관 보고서 전부·용어 부록, 읽는 법은 빼기)와 '이번 주 뜨는 용어'는 /trends/ 에만 (2026-12-17)"""
 from datetime import date
 from pathlib import Path
 from unittest import mock
@@ -41,12 +41,12 @@ class ReportPrintTests(StaffMixin, TestCase):
         css = (Path(__file__).parent / "static/pipeline/app.css").read_text(encoding="utf-8")
         self.assertIn(".rp-otable.rp-folded .rp-extra { display:table-row; }", css)   # 접어 둔 보고서도 인쇄
 
-    def test_week_box_on_newest_report_only_and_nav_tab_removed(self):
+    def test_week_box_on_trends_only_and_nav_tab_removed(self):
         html = self.page("2026-12")
-        self.assertIn("이번 주 뜨는 용어", html)
+        self.assertNotIn("이번 주 뜨는 용어", html)                       # 리포트에는 없음
         self.assertIn('href="/trends/"', html)                            # 리포트 안 링크로만
         self.assertNotIn('aria-current="page">업계 동향 용어', html)
         self.assertNotIn('>업계 동향 용어</a>', html)                       # 메뉴 탭 없음
-        self.assertNotIn("이번 주 뜨는 용어", self.page("2026-11"))
         r = self.client.get("/trends/")                                     # 화면은 그대로 열림 (메뉴 위치는 동향 리포트)
         self.assertContains(r, 'aria-current="page">동향 리포트')
+        self.assertContains(r, "이번 주 뜨는 용어")                       # /trends/ 에만 남김

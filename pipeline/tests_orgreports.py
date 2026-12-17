@@ -198,7 +198,7 @@ class ChartsTests(StaffMixin, TestCase):
         Report.objects.create(month="2026-12", data=data)
         r = self.client.get("/report/", {"month": "2026-12"})
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "지난달과 비교")
+        self.assertContains(r, "전월 대비 보도 비중")
         self.assertNotContains(r, "보고서 낸 기관")
 
     def test_report_page_has_no_publishers_chart(self):

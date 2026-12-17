@@ -1,10 +1,10 @@
 {# 2부 한 장 요약: 숫자 타일 · 분야 도넛 · 주요 키워드 · 비중 변화 · 업계 동향 용어. 값은 report.overview() #}
 <section class="rp-one" aria-label="제안요청서 요구사항 키워드 변화 요약">
   <div class="rp-tiles">
-    <div class="rp-tile"><span class="rp-tile-l">비교한 사업 · 최근 {{ one.months }}개월</span>
+    <div class="rp-tile"><span class="rp-tile-l">분석 사업 · 최근 {{ one.months }}개월</span>
       <b class="rp-tile-v">{{ one.projects|floatformat:"0g" }}<small>개</small></b>
       {% if one.projects_pct is not None %}<span class="rp-chip {% if one.projects_pct < 0 %}down{% endif %}">{% if one.projects_pct >= 0 %}▲{% else %}▼{% endif %} {{ one.projects_pct|cut:"-" }}%</span>{% endif %}</div>
-    <div class="rp-tile"><span class="rp-tile-l">분석한 요구사항</span>
+    <div class="rp-tile"><span class="rp-tile-l">분석 요구사항</span>
       <b class="rp-tile-v">{{ one.req_count|floatformat:"0g" }}<small>건</small></b>
       {% if one.req_pct is not None %}<span class="rp-chip {% if one.req_pct < 0 %}down{% endif %}">{% if one.req_pct >= 0 %}▲{% else %}▼{% endif %} {{ one.req_pct|cut:"-" }}%</span>{% endif %}</div>
   </div>
@@ -12,7 +12,7 @@
   <div class="rp-grid">
   {% if one.sectors %}
   <figure class="rp-chart rp-wide">
-    <figcaption><b>분야별 사업 · 사업유형</b><span>막대 = 최근 {{ one.months }}개월 사업 수 · ▲▼ 앞 {{ one.months }}개월 대비</span></figcaption>
+    <figcaption><b>분야별 사업 · 사업유형</b><span>막대: 최근 {{ one.months }}개월 사업 수 · ▲▼ 직전 {{ one.months }}개월 대비</span></figcaption>
     <ul class="rp-legend" aria-hidden="true">{% for b in one.biz_legend %}<li><i style="background:{{ b.color }}"></i>{{ b.biz }}</li>{% endfor %}</ul>
     <div class="rp-sectors">
     {% for r in one.sectors %}<div class="rp-sec{% if r.sector == '기타' %} other{% endif %}" title="{{ r.sector }} · {{ r.cur }}개 ({{ r.share }}%){% if r.hint %} · {{ r.hint }}{% endif %}">
@@ -22,15 +22,15 @@
         <em class="rp-farrow {% if r.diff > 0 %}up{% elif r.diff < 0 %}down{% endif %}">{% if r.diff > 0 %}▲{{ r.diff }}{% elif r.diff < 0 %}▼{{ r.diff|cut:"-" }}{% else %}=0{% endif %}</em></span>
     </div>{% endfor %}
     </div>
-    <details class="rp-how"><summary>분야·사업유형 표로 보기</summary>
-      <table class="rp-stable"><thead><tr><th scope="col">분야</th>{% for b in one.biz_legend %}<th scope="col">{{ b.biz }}</th>{% endfor %}<th scope="col">합계</th><th scope="col">앞 구간</th></tr></thead>
+    <details class="rp-how"><summary>분야·사업유형 표</summary>
+      <table class="rp-stable"><thead><tr><th scope="col">분야</th>{% for b in one.biz_legend %}<th scope="col">{{ b.biz }}</th>{% endfor %}<th scope="col">합계</th><th scope="col">직전 구간</th></tr></thead>
       <tbody>{% for r in one.sectors %}<tr><th scope="row">{{ r.sector }}</th>{% for b in one.biz_legend %}<td>{% for x in r.biz %}{% if x.biz == b.biz %}{{ x.n }}{% endif %}{% endfor %}</td>{% endfor %}<td>{{ r.cur }}</td><td>{{ r.prev }}</td></tr>{% endfor %}</tbody></table>
-      <p class="rp-note">분야는 사업명으로 정합니다. 교육·학사, 공간정보, 안전·재난 분야와 유지보수·인력지원 사업은 동향에서 뺐습니다.</p>
+      <p class="rp-note">분야는 사업명 기준. 교육·학사, 공간정보, 안전·재난 분야와 유지보수·인력지원 사업은 분석 제외</p>
     </details>
   </figure>
   {% elif one.fields %}
   <figure class="rp-chart rp-wide">
-    <figcaption><b>분야별 사업</b><span>▲▼ 앞 {{ one.months }}개월 대비</span></figcaption>
+    <figcaption><b>분야별 사업</b><span>▲▼ 직전 {{ one.months }}개월 대비</span></figcaption>
     <div class="rp-side-body">
       <div class="rp-donut-wrap">
         <div class="rp-donut" style="background:{{ one.donut }}" role="img" aria-label="분야별 사업 비중 도넛 차트.{% for f in one.fields %} {{ f.field }} {{ f.cur }}개 {{ f.share }}%{% endfor %}"><span>사업<br><b>{{ one.fields_total|floatformat:"0g" }}</b></span></div>
@@ -49,7 +49,7 @@
 
   {% if one.most %}
   <figure class="rp-chart">
-    <figcaption><b>주요 요구사항 키워드</b><span>그 말이 기능 요구사항 명칭에 나온 사업 비중</span></figcaption>
+    <figcaption><b>주요 요구사항 키워드</b><span>기능 요구사항 명칭 포함 사업 비율</span></figcaption>
     <div role="img" aria-label="주요 요구사항 키워드.{% for r in one.most %} {{ r.k }} {{ r.share }}%{% endfor %}">
     {% for r in one.most %}<div class="rp-hb" title="{{ r.k }} · {{ r.share }}% ({{ r.cur }}개 사업){% if r.ex %} · 예: {{ r.ex }}{% endif %}">
       <span class="rp-hb-k">{{ r.k }}</span><span class="rp-hb-t"><i style="width:{{ r.w }}%"></i></span>
@@ -59,15 +59,15 @@
   {% endif %}
 
   <figure class="rp-chart">
-    <figcaption><b>키워드 비중 변화</b><span>사업 중 그 말이 나온 비중(%)</span></figcaption>
-    <p class="rp-pair-lg" aria-hidden="true"><span class="prev">이전 {{ one.months }}개월</span><span class="cur">최근 {{ one.months }}개월</span></p>
-    <div class="rp-diverge" role="img" aria-label="키워드별 이전 구간과 최근 구간의 사업 비중.{% for r in one.rising %} {{ r.k }} {{ r.share_prev }}에서 {{ r.share_cur }}%{% endfor %}{% for r in one.falling %} {{ r.k }} {{ r.share_prev }}에서 {{ r.share_cur }}%{% endfor %}">
-      <p class="rp-dv-group">늘어난 말</p>
+    <figcaption><b>키워드 비중 변화</b><span>포함 사업 비율(%)</span></figcaption>
+    <p class="rp-pair-lg" aria-hidden="true"><span class="prev">직전 {{ one.months }}개월</span><span class="cur">최근 {{ one.months }}개월</span></p>
+    <div class="rp-diverge" role="img" aria-label="키워드별 직전 구간 대비 최근 구간 사업 비율.{% for r in one.rising %} {{ r.k }} {{ r.share_prev }}에서 {{ r.share_cur }}%{% endfor %}{% for r in one.falling %} {{ r.k }} {{ r.share_prev }}에서 {{ r.share_cur }}%{% endfor %}">
+      <p class="rp-dv-group">증가 키워드</p>
       {% for r in one.rising %}<div class="rp-dv-row" title="{{ r.k }} · {{ r.share_prev }}% → {{ r.share_cur }}% ({{ r.prev }}→{{ r.cur }}개 사업)"><span class="rp-dv-k">{{ r.k }}</span>
         <span class="rp-dv-l"><i class="prev" style="width:{{ r.w_prev }}%"></i><em>{{ r.share_prev }}</em></span>
         <span class="rp-dv-r"><i class="cur" style="width:{{ r.w_cur }}%"></i><em>{{ r.share_cur }}</em></span></div>
       {% empty %}<p class="rp-empty">없음</p>{% endfor %}
-      <p class="rp-dv-group">줄어든 말</p>
+      <p class="rp-dv-group">감소 키워드</p>
       {% for r in one.falling %}<div class="rp-dv-row" title="{{ r.k }} · {{ r.share_prev }}% → {{ r.share_cur }}% ({{ r.prev }}→{{ r.cur }}개 사업)"><span class="rp-dv-k">{{ r.k }}</span>
         <span class="rp-dv-l"><i class="prev" style="width:{{ r.w_prev }}%"></i><em>{{ r.share_prev }}</em></span>
         <span class="rp-dv-r"><i class="cur" style="width:{{ r.w_cur }}%"></i><em>{{ r.share_cur }}</em></span></div>
@@ -77,9 +77,9 @@
 
   {% if one.watch %}
   <figure class="rp-chart rp-wide">
-    <figcaption><b>업계 동향 용어</b><span>제안요청서 요구사항에 나온 사업 수</span></figcaption>
-    <p class="rp-pair-lg" aria-hidden="true"><span class="prev">이전 {{ one.months }}개월</span><span class="cur">최근 {{ one.months }}개월</span></p>
-    <div role="img" aria-label="업계 동향 용어가 요구사항에 나온 사업 수.{% for r in one.watch %} {{ r.k }} {{ r.prev }}에서 {{ r.cur }}개{% endfor %}">
+    <figcaption><b>업계 동향 용어</b><span>요구사항 언급 사업 수</span></figcaption>
+    <p class="rp-pair-lg" aria-hidden="true"><span class="prev">직전 {{ one.months }}개월</span><span class="cur">최근 {{ one.months }}개월</span></p>
+    <div role="img" aria-label="업계 동향 용어 요구사항 언급 사업 수.{% for r in one.watch %} {{ r.k }} {{ r.prev }}에서 {{ r.cur }}개{% endfor %}">
     {% for r in one.watch %}<div class="rp-hb rp-hb-pair" title="{{ r.k }} · {{ r.prev }} → {{ r.cur }}개 사업">
       <span class="rp-hb-k">{{ r.k }}</span>
       <span class="rp-hb-t"><i class="prev" style="width:{{ r.w_prev }}%"></i><i class="cur" style="width:{{ r.w_cur }}%"></i></span>
