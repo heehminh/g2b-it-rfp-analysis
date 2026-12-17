@@ -19,7 +19,7 @@ from django.utils import timezone
 from . import glossary, hotterms
 from .gaps import category_of
 from .classify.sectors import EXCLUDE as SECTOR_EXCLUDE, HINT as SECTOR_HINT, NAMES as SECTOR_NAMES, classify_sector
-from .models import Project, Report, Requirement
+from .models import Notice, Project, Report, Requirement
 
 WINDOWS = (3, 6, 12)  # 키워드 비교 구간(개월) 후보: 구간마다 사업이 SMALL_SAMPLE 개 이상 되는 가장 짧은 것을 고름
 SMALL_SAMPLE = 30     # 구간별 사업이 이보다 적으면 '표본이 작다'고 화면에 표시
@@ -337,6 +337,119 @@ def sector_projects(month_d: date, months: int, sector: str, prev: bool = False)
     return out
 
 
+# ---------------------------------------------------------------- 사업 금액 · 평가 비율 (T-10)
+
+MIN_AMOUNT = 1_000_000          # 이보다 적은 금액(1원 같은 잘못 적은 값)은 금액 통계에서 뺌
+BUDGET_BIZ = [b for b in BIZ_ORDER if b != "기타"]   # 금액 그림의 사업유형 행 (기타는 표에만)
+RATIOS = ("90:10", "80:20")     # 기술:가격 비율 칸 (나머지는 '기타')
+
+
+def _quart(xs: list) -> dict:
+    """금액 목록 → 중앙값·1사분위·3사분위 (원). 하나뿐이면 셋 다 그 값"""
+    import statistics
+    xs = sorted(xs)
+    if not xs:
+        return {"med": None, "q1": None, "q3": None}
+    if len(xs) == 1:
+        return {"med": xs[0], "q1": xs[0], "q3": xs[0]}
+    q1, med, q3 = statistics.quantiles(xs, n=4, method="inclusive")
+    return {"med": round(med), "q1": round(q1), "q3": round(q3)}
+
+
+def _budget_rows(q) -> list[dict]:
+    """[(분야, 사업유형, 금액 또는 None, 사업 pk)] — 동향 범위(유지보수·인력지원, 뺀 분야 제외)"""
+    out = []
+    for pk, name, b, d, o, amt in q.values_list("pk", "name", "biz_type", "demand_org", "org", "amount"):
+        sec = classify_sector(name, d or o)
+        if sec in SECTOR_EXCLUDE:
+            continue
+        out.append((sec, b if b in BIZ_ORDER else "기타", amt if amt and amt >= MIN_AMOUNT else None, pk))
+    return out
+
+
+def _bid_terms(pks) -> dict:
+    """사업 pk → (기술:가격 비율, 계약방법). 본공고 중 값이 있는 가장 최근 것 (사전규격에는 없음)"""
+    ratio, method = {}, {}
+    for pid, tech, price, m in (Notice.objects.filter(project_id__in=pks, source="g2b_bid")
+                                .order_by("posted", "pk").values_list("project_id", "tech_ratio", "price_ratio", "contract_method")):
+        if tech and price:
+            ratio[pid] = f"{tech}:{price}"
+        if m:
+            method[pid] = m
+    return {pk: (ratio.get(pk), method.get(pk)) for pk in pks}
+
+
+def budget_mix(month_d: date, months: int) -> dict:
+    """분야·사업유형별 사업 금액(중앙값·사분위)과 기술:가격 평가 비율·계약방법. 요구사항을 읽었는지와 상관없이
+    그 구간에 공고된 동향 범위 사업 전부 (금액은 요구사항이 없어도 공고에 있으므로 표본이 훨씬 큼).
+    금액 = 공고의 추정가격(없으면 배정예산, store.py), VAT 제외 여부는 공고마다 다를 수 있음"""
+    cur_b, prev_b = add_months(month_d, -(months - 1)), add_months(month_d, -(2 * months - 1))
+    base = Project.objects.exclude(biz_type__in=APART)
+    cur = _budget_rows(base.filter(first_seen__gte=cur_b, first_seen__lt=add_months(month_d, 1)))
+    prev = _budget_rows(base.filter(first_seen__gte=prev_b, first_seen__lt=cur_b))
+    terms = _bid_terms([r[3] for r in cur])
+
+    def group(rows, prev_rows=()):
+        amts = [a for _s, _b, a, _p in rows if a]
+        ratio = Counter((terms[p][0] if terms[p][0] in RATIOS else ("기타" if terms[p][0] else "")) for *_x, p in rows)
+        method = Counter(terms[p][1] or "" for *_x, p in rows)
+        prev_amts = [a for _s, _b, a, _p in prev_rows if a]
+        return {"n": len(rows), "n_amt": len(amts), **_quart(amts), "prev_n": len(prev_rows),
+                "prev_med": _quart(prev_amts)["med"],
+                "ratio": {k: ratio[k] for k in (*RATIOS, "기타") if ratio[k]}, "ratio_n": sum(v for k, v in ratio.items() if k),
+                "method": dict(Counter({k: v for k, v in method.items() if k}).most_common(4))}
+
+    by_biz = [dict(group([r for r in cur if r[1] == b], [r for r in prev if r[1] == b]), biz=b)
+              for b in BIZ_ORDER if any(r[1] == b for r in cur)]
+    by_sector = []
+    for s in SECTOR_NAMES:
+        rows = [r for r in cur if r[0] == s]
+        if rows:
+            by_sector.append({"sector": s, **group(rows, [r for r in prev if r[0] == s]),
+                              "biz": [dict(group([r for r in rows if r[1] == b]), biz=b) for b in BIZ_ORDER if any(r[1] == b for r in rows)]})
+    return {"months": months, "window": [month_str(cur_b), month_str(month_d)], "min_amount": MIN_AMOUNT,
+            "total": dict(group(cur, prev), biz="전체"), "biz": by_biz, "sectors": by_sector}
+
+
+def won(x) -> str:
+    """원 → '3.2억', '4,500만' (화면용)"""
+    if x is None:
+        return "-"
+    if x >= 100_000_000:
+        v = x / 100_000_000
+        return (f"{v:,.0f}" if v >= 100 else f"{v:.1f}".rstrip("0").rstrip(".")) + "억"
+    return f"{round(x / 10_000):,}만"
+
+
+def budget_view(b: dict) -> dict:
+    """금액 범위 그림(로그 눈금)·평가 비율 막대용 값. 화면은 이 값만 읽음"""
+    import math
+    rows = [r for r in b.get("biz", []) if r["biz"] in BUDGET_BIZ and r["med"]]
+    if not rows:
+        return {}
+    lo = math.floor(math.log10(min(r["q1"] for r in rows)))
+    hi = math.ceil(math.log10(max(r["q3"] for r in rows)))
+    hi = max(hi, lo + 1)
+    pos = lambda x: round((math.log10(x) - lo) / (hi - lo) * 100, 2)
+    ticks = [{"at": pos(10 ** e), "label": won(10 ** e)} for e in range(lo, hi + 1)]
+    out = []
+    for r in rows:
+        rt = r["ratio_n"] or 1
+        out.append(dict(r, x1=pos(r["q1"]), x3=pos(r["q3"]), xm=pos(r["med"]), w=max(pos(r["q3"]) - pos(r["q1"]), 0.6),
+                        med_s=won(r["med"]), q1_s=won(r["q1"]), q3_s=won(r["q3"]), prev_s=won(r["prev_med"]),
+                        diff=(None if not r["prev_med"] else round((r["med"] - r["prev_med"]) / r["prev_med"] * 100)),
+                        ratio_bars=[{"k": k, "n": r["ratio"].get(k, 0), "w": round(r["ratio"].get(k, 0) / rt * 100, 1),
+                                     "cls": ("r1" if k == RATIOS[0] else "r2" if k == RATIOS[1] else "r3")}
+                                    for k in (*RATIOS, "기타") if r["ratio"].get(k)],
+                        ratio_pct=round(r["ratio_n"] / r["n"] * 100) if r["n"] else 0))
+    sectors = [dict(s, med_s=won(s["med"]), q1_s=won(s["q1"]), q3_s=won(s["q3"]),
+                    biz={x["biz"]: dict(x, med_s=won(x["med"])) for x in s["biz"]}) for s in b.get("sectors", [])]
+    t = b["total"]
+    return {"rows": out, "ticks": ticks, "sectors": sectors, "cols": [r["biz"] for r in b.get("biz", [])],
+            "total": dict(t, med_s=won(t["med"]), prev_s=won(t["prev_med"])), "months": b["months"], "window": b["window"],
+            "min_s": won(b["min_amount"])}
+
+
 def build(month: str, months: int | None = None, today: date | None = None) -> dict:
     """한 달 치 리포트 내용(JSON 으로 저장할 사전). as_of = 만든 날 (그 달이 끝나기 전에 만든 것이면 ensure_monthly 가 다시 만듦)"""
     d = month_start(month)
@@ -352,6 +465,7 @@ def build(month: str, months: int | None = None, today: date | None = None) -> d
         # ISP·컨설팅, 감리는 따로 (요구사항 대부분이 기능 아닌 과업이라 모든 분류로). 구간은 유형마다 표본에 맞게
         "by_biz": {b: keyword_change(d, months=months, maint=False, biz=(b,)) for b in OTHER_BIZ},
         "sectors": sector_mix(d, kw["months"]),                                       # 분야별·사업유형별 사업 수 (모든 사업유형, 키워드 비교와 같은 구간)
+        "budget": budget_mix(d, kw["months"]),                                        # 사업 금액·평가 비율 (요구사항 유무와 상관없이 공고 전부, T-10)
     }
 
 

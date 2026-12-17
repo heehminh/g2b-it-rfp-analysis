@@ -33,7 +33,7 @@ class ReportTests(TestCase):
         for i in range(2):
             make_project(f"최근{i}", date(2026, 11, 1 + i), fields=("기타",), reqs=["대시보드 조회"])
         d = report.build("2026-11", months=3)
-        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "by_biz", "sectors"})
+        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "by_biz", "sectors", "budget"})
         self.assertIn("대시보드", [r["k"] for r in d["keywords"]["new"]])
 
     def test_examples_carry_definition_org_and_biz(self):
@@ -349,3 +349,45 @@ class QuadrantTests(TestCase):
                          [["A"], ["B"], ["C"], ["D"], ["E"]])   # RFP 0건은 '검토 후보'에 넣지 않음
         self.assertEqual(newstrend.quadrant([{"k": "A", "cur": 3}]), {})   # rfp 없는 옛 자료는 그리지 않음
         self.assertEqual(newstrend.charts({"terms": rows})["quad"]["early"][0]["k"], "B")
+
+
+class BudgetTests(TestCase):
+    """T-10: 분야·사업유형별 사업 금액(중앙값·사분위)과 기술:가격 평가 비율·계약방법"""
+
+    def _bid(self, p, tech, price, method, posted):
+        Notice.objects.create(source="g2b_bid", notice_no=f"{p.name}-{posted}", title=p.name, project=p, posted=posted,
+                              tech_ratio=tech, price_ratio=price, contract_method=method)
+
+    def test_budget_mix(self):
+        for i, amt in enumerate([100_000_000, 200_000_000, 300_000_000, 1]):   # 1원은 잘못 적은 값 → 금액 통계에서 뺌
+            p = make_project(f"최근 ERP 구축{i}", date(2026, 11, 1 + i), amount=amt)
+            self._bid(p, "80", "20", "일반경쟁", date(2026, 10, 1))          # 옛 공고
+            self._bid(p, "90" if i else "", "10" if i else "", "제한경쟁", date(2026, 11, 1))   # 새 공고 (첫 사업은 비율 없음 → 옛 값)
+        make_project("최근 ERP 유지보수", date(2026, 11, 9), biz="유지보수·운영", amount=900_000_000)   # 동향 범위 밖
+        make_project("최근 학사정보시스템 구축", date(2026, 11, 9), amount=900_000_000)                  # 뺀 분야
+        make_project("이전 ERP 구축", date(2026, 7, 1), amount=50_000_000)
+        b = report.budget_mix(date(2026, 11, 1), 3)
+        r = next(x for x in b["biz"] if x["biz"] == "신규 구축")
+        self.assertEqual((r["n"], r["n_amt"], r["med"], r["prev_med"]), (4, 3, 200_000_000, 50_000_000))
+        self.assertEqual((r["ratio"], r["ratio_n"], r["method"]), ({"90:10": 3, "80:20": 1}, 4, {"제한경쟁": 4}))
+        self.assertEqual(b["total"]["n"], 4)
+        self.assertEqual([s["sector"] for s in b["sectors"]], ["행정·경영지원"])
+        v = report.budget_view(b)
+        self.assertEqual((v["rows"][0]["med_s"], v["rows"][0]["diff"], v["rows"][0]["ratio_bars"][0]["w"]), ("2억", 300, 75.0))
+        self.assertEqual((report.won(45_000_000), report.won(1_250_000_000), report.won(None)), ("4,500만", "12.5억", "-"))
+
+    def test_page_shows_budget_and_old_report_without_it(self):
+        for i in range(2):
+            make_project(f"이전 ERP{i}", date(2026, 7, 1 + i), reqs=["챗봇 상담"], amount=80_000_000)
+            make_project(f"최근 ERP{i}", date(2026, 11, 1 + i), reqs=["대시보드 조회"], amount=120_000_000)
+        d = report.build("2026-11", months=3)
+        u = get_user_model().objects.create_user("bd1", password="pw-Test-12345", is_active=True)
+        self.client.force_login(u)
+        Report.objects.create(month="2026-11", data=d)
+        page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
+        self.assertIn("사업유형별 사업 금액", page)
+        self.assertIn("1.2억", page)
+        d.pop("budget")
+        Report.objects.filter(month="2026-11").update(data=d)
+        page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
+        self.assertNotIn("사업유형별 사업 금액", page)

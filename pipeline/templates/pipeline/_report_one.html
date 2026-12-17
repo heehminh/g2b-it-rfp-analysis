@@ -1,4 +1,5 @@
 {# 2부 한 장 요약: 숫자 타일 · 분야 도넛 · 주요 키워드 · 비중 변화 · 업계 동향 용어. 값은 report.overview() #}
+{% load ui %}
 <section class="rp-one" aria-label="제안요청서 요구사항 키워드 변화 요약">
   <div class="rp-tiles">
     <div class="rp-tile"><span class="rp-tile-l">분석 사업 · 최근 {{ one.months }}개월{% if one.biz %} · {{ one.biz }}{% endif %}</span>
@@ -45,6 +46,41 @@
       </ul>
     </div>
   </figure>
+  {% endif %}
+
+  {% if bud.rows %}
+  <figure class="rp-chart">
+    <figcaption><b>사업유형별 사업 금액</b><span>막대: 1~3사분위 · 세로선: 중앙값 · 최근 {{ bud.months }}개월 공고 {{ bud.total.n|floatformat:"0g" }}개</span></figcaption>
+    <div class="rp-rng" role="img" aria-label="사업유형별 사업 금액 중앙값.{% for r in bud.rows %} {{ r.biz }} {{ r.med_s }}{% endfor %}">
+    {% for r in bud.rows %}<div class="rp-rng-row" title="{{ r.biz }} · 중앙값 {{ r.med_s }} (1사분위 {{ r.q1_s }} ~ 3사분위 {{ r.q3_s }}) · 금액 있는 사업 {{ r.n_amt }}개 · 직전 {{ bud.months }}개월 중앙값 {{ r.prev_s }}">
+      <span class="rp-rng-k">{{ r.biz }}</span>
+      <span class="rp-rng-t"><i class="band" style="left:{{ r.x1 }}%;width:{{ r.w }}%"></i><i class="med" style="left:{{ r.xm }}%"></i></span>
+      <span class="rp-rng-v">{{ r.med_s }}{% if r.diff is not None %} <small class="{% if r.diff > 0 %}up{% elif r.diff < 0 %}down{% endif %}">{% if r.diff > 0 %}▲{{ r.diff }}%{% elif r.diff < 0 %}▼{{ r.diff|cut:"-" }}%{% else %}=0%{% endif %}</small>{% endif %}</span>
+    </div>{% endfor %}
+    <div class="rp-rng-row rp-rng-axis" aria-hidden="true"><span class="rp-rng-k"></span><span class="rp-rng-t">{% for t in bud.ticks %}<em style="left:{{ t.at }}%">{{ t.label }}</em>{% endfor %}</span><span class="rp-rng-v"></span></div>
+    </div>
+    <p class="rp-note">눈금은 10배 간격(로그). ▲▼ 직전 {{ bud.months }}개월 중앙값 대비. 금액 = 공고 추정가격(없으면 배정예산), {{ bud.min_s }}원 미만 제외</p>
+  </figure>
+
+  <figure class="rp-chart">
+    <figcaption><b>기술:가격 평가 비율</b><span>비율이 공개된 본공고 기준</span></figcaption>
+    <ul class="rp-legend" aria-hidden="true"><li><i class="r1"></i>90:10</li><li><i class="r2"></i>80:20</li><li><i class="r3"></i>기타</li></ul>
+    <div role="img" aria-label="사업유형별 기술:가격 평가 비율.{% for r in bud.rows %} {{ r.biz }}{% for x in r.ratio_bars %} {{ x.k }} {{ x.w }}%{% endfor %}{% endfor %}">
+    {% for r in bud.rows %}{% if r.ratio_n %}<div class="rp-hb" title="{{ r.biz }} ·{% for x in r.ratio_bars %} {{ x.k }} {{ x.n }}개({{ x.w }}%){% endfor %} · 비율 공개 {{ r.ratio_n }}/{{ r.n }}개 사업">
+      <span class="rp-hb-k">{{ r.biz }}</span>
+      <span class="rp-hb-t rp-ratio">{% for x in r.ratio_bars %}<i class="{{ x.cls }}" style="width:{{ x.w }}%"></i>{% endfor %}</span>
+      <span class="rp-hb-v">{% for x in r.ratio_bars %}{% if forloop.first %}{{ x.w|floatformat:"0" }}%{% endif %}{% endfor %} <small>n={{ r.ratio_n }}</small></span></div>{% endif %}{% endfor %}
+    </div>
+    <p class="rp-note">% = 90:10 비중. 사전규격·수의계약 등 비율 미공개 공고 제외</p>
+  </figure>
+
+  <details class="rp-how rp-wide rp-bud-table"><summary>분야 × 사업유형 금액 중앙값 · 계약방법 표</summary>
+    <table class="rp-stable"><thead><tr><th scope="col">분야</th>{% for c in bud.cols %}<th scope="col">{{ c }}</th>{% endfor %}<th scope="col">전체 (1~3사분위)</th></tr></thead>
+    <tbody>{% for s in bud.sectors %}<tr><th scope="row">{{ s.sector }}</th>{% for c in bud.cols %}<td>{% with x=s.biz|get_item:c %}{% if x.n %}{{ x.med_s }} <small class="muted">({{ x.n }})</small>{% endif %}{% endwith %}</td>{% endfor %}<td>{{ s.med_s }} <small class="muted">({{ s.q1_s }}~{{ s.q3_s }}, {{ s.n }}개)</small></td></tr>{% endfor %}</tbody></table>
+    <table class="rp-stable"><thead><tr><th scope="col">사업유형</th><th scope="col">사업</th><th scope="col">계약방법 (본공고)</th></tr></thead>
+    <tbody>{% for r in bud.rows %}<tr><th scope="row">{{ r.biz }}</th><td>{{ r.n }}</td><td>{% for k, v in r.method.items %}{{ k }} {{ v }}{% if not forloop.last %} · {% endif %}{% endfor %}</td></tr>{% endfor %}</tbody></table>
+    <p class="rp-note">괄호 = 사업 수. 요구사항 분석 여부와 무관하게 해당 구간({{ bud.window.0 }}~{{ bud.window.1 }}) 공고 전체(유지보수·인력지원, 교육·학사·공간정보·안전·재난 분야 제외). 분야는 사업명 기준</p>
+  </details>
   {% endif %}
 
   {% if one.most %}

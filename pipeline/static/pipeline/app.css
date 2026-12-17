@@ -580,6 +580,22 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 .rp-qc li { font-size:var(--fs-sm); white-space:nowrap; }
 .rp-qc li small { color:var(--muted); font-variant-numeric:tabular-nums; }
 .rp-qc-early { border:2px solid var(--navy); background:#fff; }
+/* 2부 사업 금액 범위(로그 눈금)·평가 비율 (T-10). 색은 이미 검사한 막대 두 색 + 회색 */
+.rp-rng-row { display:grid; grid-template-columns:7.5em 1fr 6.5em; align-items:center; gap:var(--s2); min-height:26px; }
+.rp-rng-k { text-align:right; font-size:var(--fs-sm); }
+.rp-rng-t { position:relative; height:12px; background:var(--track); border-radius:6px; }
+.rp-rng-t .band { position:absolute; top:0; bottom:0; background:var(--bar-prev); border-radius:4px; }
+.rp-rng-t .med { position:absolute; top:-4px; bottom:-4px; width:3px; margin-left:-1.5px; background:var(--navy); border-radius:2px; box-shadow:0 0 0 2px #fff; }
+.rp-rng-v { font-size:var(--fs-sm); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.rp-rng-v small { color:var(--muted); } .rp-rng-v small.up { color:#0f7b6c; } .rp-rng-v small.down { color:#b3261e; }
+.rp-rng-axis .rp-rng-t { background:none; height:16px; }
+.rp-rng-axis em { position:absolute; transform:translateX(-50%); font-style:normal; font-size:var(--fs-xs); color:var(--muted); white-space:nowrap; }
+.rp-rng-axis em:first-child { transform:none; } .rp-rng-axis em:last-child { transform:translateX(-100%); }
+.rp-hb-t.rp-ratio { flex-direction:row; justify-content:flex-start; gap:2px; overflow:hidden; border-radius:4px; }
+.rp-hb-t.rp-ratio i { height:100%; border-radius:0; }
+.rp i.r1 { background:var(--bar); } .rp i.r2 { background:var(--bar-prev); } .rp i.r3 { background:var(--tr-hold); }
+.rp-legend i.r1, .rp-legend i.r2, .rp-legend i.r3 { display:inline-block; }
+.rp-bud-table { grid-column:1 / -1; } .rp-bud-table .rp-stable { margin-top:var(--s2); }
 .rp-chart figcaption { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 var(--s2); margin-bottom:var(--s3); }
 .rp-chart figcaption b { color:var(--navy); font-size:var(--fs-lg); }
 .rp-chart figcaption span { color:var(--muted); font-size:var(--fs-xs); }
