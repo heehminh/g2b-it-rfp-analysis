@@ -28,12 +28,14 @@ class Command(BaseCommand):
         parser.add_argument("--csv", action="store_true", help="--report 결과를 CSV로도 저장")
         parser.add_argument("--define", action="store_true", help="설명 없는 용어에 로컬 AI 설명 초안 쓰기")
         parser.add_argument("--limit", type=int, default=20, help="--define 때 최대 용어 수")
+        parser.add_argument("--model", default=None,
+                            help="--define 때 쓸 로컬 AI 모델 (기본 settings.ASK_MODEL: qwen2.5:7b 는 용어 뜻을 지어내는 일이 있어 gemma4)")
 
     def handle(self, *a, **o):
         if o["report"]:
             return self.report(o["csv"])
         if o["define"]:
-            return self.define(o["limit"])
+            return self.define(o["limit"], o["model"] or settings.ASK_MODEL)
         if not o["no_fetch"]:
             r = articles.collect(google=not o["no_google"], log=lambda n, e: self.stderr.write(f"[{n}] 받지 못함: {e}"))
             self.stdout.write(f"기사 받음: 피드 {r['feeds']:,}건 · Google 뉴스 {r['google']:,}건 → 새로 저장 {r['new']:,}건 · 유관기관 보고서 새로 {r.get('reports', 0):,}건")
@@ -68,7 +70,7 @@ class Command(BaseCommand):
                         w.writerow([r["term"], pr.name, pr.demand_org or pr.org, p["file"], p["snippet"]])
             self.stdout.write(self.style.SUCCESS(f"저장: {out}"))
 
-    def define(self, limit):
+    def define(self, limit, model=None):
         from ... import llm, newstrend, termdefs
         from ...models import HotTerm
         if not llm.available():
@@ -77,7 +79,7 @@ class Command(BaseCommand):
         todo = [h for h in HotTerm.objects.exclude(status=HotTerm.Status.IGNORED).filter(definition="")
                 if not termdefs.builtin(h.name) and not hotterms.is_noise_term(h)][:limit]   # 숨기는 용어(MBC 등)는 설명을 만들지 않음
         for h in todo:
-            text = newstrend.define_ai(h)
+            text = newstrend.define_ai(h, model)
             if text:
                 h.definition, h.definition_by = text, "ai"
                 h.save(update_fields=["definition", "definition_by", "updated"])

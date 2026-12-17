@@ -375,6 +375,22 @@ class NewsArticleTests(TestCase):
             with self.assertRaises(FileExistsError):
                 backup(src, dst)
 
+    def test_define_uses_ask_model_and_skips_defined(self):
+        import io
+        from unittest import mock
+        from django.conf import settings
+        from django.core.management import call_command
+        from . import llm, newstrend
+        HotTerm.objects.create(name="에이전틱 OS", articles=5)
+        HotTerm.objects.create(name="자율형 AI", articles=5, definition="사람이 적은 설명", definition_by="manual")
+        HotTerm.objects.create(name="MOU", articles=5, status=HotTerm.Status.IGNORED)
+        with mock.patch.object(llm, "available", return_value=True), \
+                mock.patch.object(newstrend, "define_ai", return_value="기존 시스템에 AI 를 잇는 운영 체계.") as d:
+            call_command("hot_terms", "--define", stdout=io.StringIO())
+        self.assertEqual([(c.args[0].name, c.args[1]) for c in d.call_args_list], [("에이전틱 OS", settings.ASK_MODEL)])
+        h = HotTerm.objects.get(name="에이전틱 OS")
+        self.assertEqual((h.definition, h.definition_by), ("기존 시스템에 AI 를 잇는 운영 체계.", "ai"))
+
     def test_queries_include_approved_terms_once(self):
         from . import articles
         HotTerm.objects.create(name="피클", search="피클 에이전트", status=HotTerm.Status.APPROVED)
