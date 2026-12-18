@@ -215,13 +215,18 @@ class ReportAiTests(TestCase):
             "검토: '누출금지 대상정보' 관련 요구사항(예: 누출금지 대상정보 보안) 반영 검토 필요\n"
             "검토: 'DB 접근제어 ’솔루션’' 반영 검토 필요\n"
             "검토: '근태 관리' 요구사항(예: 출퇴근 기록) 반영 검토 필요\n"
+            "점검: 'DB 접근제어 ’솔루션’' 요구사항(예: 출퇴근 기록) 300곳 확인 필요\n"
             "점검: 'DB 접근제어 ’솔루션’' 요구사항(예: 누출금지 대상정보, 늘어남] 누출금지 대상정보 보안: 누출금지 정보 목록 관리) 확인 필요",
             llm._nums(facts), facts + "\n" + exs, dirs)
         self.assertEqual(out["add"], ["'누출금지 대상정보' 관련 요구사항(예: 누출금지 대상정보 보안) 반영 검토 필요",
                                       "'근태 관리' 요구사항(예: 출퇴근 기록) 반영 검토 필요"])
         self.assertEqual(out["check"], ["'DB 접근제어 ’솔루션’' 요구사항 확인 필요"])   # 너무 긴 예시(본문)는 괄호를 지움
         self.assertEqual([d["why"] for d in dropped], ["분석한 사업 수(표본)를 동향으로 씀",
-                                                       "줄어든 키워드(DB 접근제어 ’솔루션’)를 반영 검토로 씀"])
+                                                       "줄어든 키워드(DB 접근제어 ’솔루션’)를 반영 검토로 씀",
+                                                       "집계에 없는 숫자(300)"])
+        out, _ = llm.parse_report("점검: 'DB 접근제어 ’솔루션’' 요구사항(예: 정보 목록 2000건) 확인 필요", set(),
+                                  facts + "\n- [x] 정보 목록 2000건", dirs)
+        self.assertEqual(out["check"], ["'DB 접근제어 ’솔루션’' 요구사항(예: 정보 목록 2000건) 확인 필요"])   # 실제 예시 속 숫자는 허용
 
     def test_old_dropped_lines_still_print(self):
         self.assertEqual(llm.dropped_text("옛 줄 5%"), "(집계에 없는 숫자) 옛 줄 5%")

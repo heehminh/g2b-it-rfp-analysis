@@ -682,7 +682,9 @@ def parse_report(output: str, allowed: set, source: str | None = None,
                 if bad:
                     dropped.append({"text": body, "why": f"집계에 없는 키워드({', '.join(bad)})"})
                     continue
-            extra = _nums(body) - allowed
+            # 실제 요구사항에서 그대로 옮긴 '(예: …)' 안의 숫자('200명 이상 동시 접속')는 지어낸 것이 아님
+            ex = re.search(r"\s*\(예\s*[:：]\s*([^)]*)\)", body) if source is not None else None
+            extra = _nums(body[:ex.start()] + body[ex.end():] if ex else body) - allowed
             if extra:
                 dropped.append({"text": body, "why": f"집계에 없는 숫자({', '.join(sorted(extra))})"})
                 continue
