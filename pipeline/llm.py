@@ -467,6 +467,7 @@ REPORT_SYSTEM = """너는 공공기관 정보화사업 제안요청서(RFP)를 �
 - 숫자는 '집계'에 있는 숫자만 쓴다. 새 숫자를 계산하거나 지어내지 않는다.
 - 키워드는 작은따옴표로 묶는다 (예: '전자결재'). '검토'·'점검' 줄에는 집계의 키워드를 하나 이상 작은따옴표로 쓴다.
 - '검토'·'점검' 줄은 '요구사항 예시'에 나온 실제 표현을 참고해 구체적인 요구사항 이름으로 쓴다. '(예: …)'를 쓸 때는 요구사항 예시의 이름을 그대로 옮긴다.
+- '○○ 분야 위주'로 표시된 묶음은 그 분야 사업의 변화로 쓴다 (예: '행정·경영지원 분야 사업에서 '근태관리' 늘어남'). 업계 전체 흐름으로 쓰지 않는다.
 - 집계에 없는 기술 동향, 원인, 전망을 덧붙이지 않는다.
 - 한 줄에는 한 가지 내용만 쓴다. 문장을 이어 붙이지 않는다.
 
@@ -544,7 +545,8 @@ def report_dirs(kw: dict, n: int = 5, bundles: dict | None = None) -> dict:
 def _fmt(r: dict, up: bool, kind: str) -> str:
     sign = "늘어남" if up else "줄어듦"
     if kind == "bundle":
-        return (f"'{r['k']}'({r['label']}) 넣은 기관 비중 {r['share_prev']}%→{r['share_cur']}% "
+        where = f", {r['sector']} 분야 위주" if r.get("sector") else ""
+        return (f"'{r['k']}'({r['label']}{where}) 넣은 기관 비중 {r['share_prev']}%→{r['share_cur']}% "
                 f"({sign}, 기관 {r['prev_orgs']}→{r['orgs']}곳)")
     return f"'{r['k']}' 비중 {r['share_prev']}%→{r['share_cur']}% ({sign}, 사업 {r['prev']}→{r['cur']}개)"
 

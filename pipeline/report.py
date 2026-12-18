@@ -350,11 +350,30 @@ BUNDLE_EX = 3            # 묶음마다 실제 요구사항 예시 수 (기관�
 _GENERIC = re.compile(r"요구사항|일반|공통|사항|기타|시스템|기능")   # 이것만 남는 이름('기타', '시스템 공통 요구사항')은 내용이 없어 뺌
 
 
+SKEW_SHARE = 0.7          # 묶음을 넣은 기관의 이만큼 이상이 한 분야이고
+SKEW_LIFT = 2             # 그 분야가 전체 기관에서 차지하는 비율의 이 배 이상이면 '○○ 위주' (ERP 사업의 근태·자금·세무 같은 것)
+SECTOR_MIN_ORGS = 3       # 분야별 묶음: 그 분야에서 이만큼 이상의 기관이 넣은 묶음만 (분야는 기관이 적어 전체 기준 4 보다 낮춤)
+SECTOR_SMALL = 20         # 분야 기관이 이보다 적으면 '추세 참고용'
+SECTOR_TOP = 10           # 분야별 '많이 넣는'·'늘어난' 묶음 수
+
+
+def _pick(xs: list, min_orgs: int, top: int) -> tuple[list, list, list]:
+    """묶음 행들 → (많이 넣는, 늘어난, 줄어든). 늘어남 = 비중이 직전의 BUNDLE_RISE 배 이상·BUNDLE_GAP %p 이상"""
+    common = sorted((x for x in xs if x["orgs"] >= min_orgs), key=lambda x: (-x["orgs"], -x["cur"], x["k"]))[:top]
+    rising = sorted((x for x in xs if x["orgs"] >= min_orgs and x["diff"] >= BUNDLE_GAP
+                     and x["share_cur"] >= x["share_prev"] * BUNDLE_RISE), key=lambda x: (-x["diff"], x["k"]))[:top]
+    falling = sorted((x for x in xs if x["prev_orgs"] >= min_orgs and x["diff"] <= -BUNDLE_GAP
+                      and x["share_cur"] * BUNDLE_RISE <= x["share_prev"]), key=lambda x: (x["diff"], x["k"]))[:max(1, top // 2)]
+    return common, rising, falling
+
+
 def bundles(month_d: date, months: int, biz: tuple | None = BUILD) -> dict:
     """요구사항 이름을 비슷한 것끼리 묶어(gaps.cluster_rows, 글자 두 개씩 겹침 — 마법사 '빠진 요구사항 점검'과 같은 방법)
     분류(기능·보안·품질·성능 …)마다 많이 넣는 묶음·늘어난 묶음·줄어든 묶음. 두 구간을 한꺼번에 묶어 같은 묶음끼리 비교한다.
     비중 = 그 묶음을 넣은 기관 ÷ 구간 기관 (사업으로 나누면 같은 기관의 비슷한 사업, 지난 문서 채우기로 늘어난 직전 구간 사업 수에 흔들림).
-    묶음 이름 = 가장 많이 쓴 이름"""
+    묶음 이름 = 가장 많이 쓴 이름.
+    분야(2026-12-18): 같은 묶음을 리포트 분야(classify_sector)마다 다시 세어 by_sector(분모 = 그 분야 기관)를 만들고,
+    넣은 기관이 한 분야에 몰린 묶음에는 sector('행정·경영지원' 등)를 붙임 — ERP 사업 몇 건의 근태·자금·세무가 전체 '늘어난 묶음'을 채우던 것"""
     from . import gaps
     from .store import normalize_org
     _, _, cur_q, prev_q = _queries(month_d, months, False, biz)
@@ -363,11 +382,30 @@ def bundles(month_d: date, months: int, biz: tuple | None = BUILD) -> dict:
         return {}
     info = {p.pk: p for p in Project.objects.filter(pk__in=cur | prev).only("name", "org", "demand_org")}
     org = {pk: normalize_org(p.demand_org or p.org) or str(pk) for pk, p in info.items()}
+    sec = {pk: classify_sector(p.name, p.demand_org or p.org) for pk, p in info.items()}
     rows = list(Requirement.objects.filter(project_id__in=cur | prev).exclude(name="").order_by("id")
                 .values("id", "project_id", "name", "category", "req_id", "definition", "detail"))
     by_id = {r["id"]: r for r in rows}
     n_cur, n_prev = len({org[x] for x in cur}), len({org[x] for x in prev})   # 비중의 분모 = 구간 기관 수
-    out = defaultdict(list)
+    # 분야별 분모: (분야, 기관) 쌍 — 한 기관이 두 분야 사업을 냈으면 두 분야에 다 셈
+    sec_cur = Counter(s for s, _o in {(sec[x], org[x]) for x in cur})
+    sec_prev = Counter(s for s, _o in {(sec[x], org[x]) for x in prev})
+
+    def examples(core, only=None):
+        ex, seen = [], set()
+        for r in sorted(core, key=lambda r: (r["project_id"] not in cur, r["name"].strip() != top, not r["detail"], r["id"])):
+            o = org[r["project_id"]]
+            if o in seen or (only and sec[r["project_id"]] != only):
+                continue
+            seen.add(o)
+            p = info[r["project_id"]]
+            ex.append({"pid": p.pk, "project": p.name, "org": p.demand_org or p.org, "req": r["name"].strip(),
+                       "text": _excerpt(r["detail"] or r["definition"])})
+            if len(ex) >= BUNDLE_EX:
+                break
+        return ex
+
+    out, per_sec = defaultdict(list), defaultdict(list)
     for c in gaps.cluster_rows(rows):
         if len(c["projects"]) < BUNDLE_MIN_ORGS:
             continue
@@ -381,38 +419,52 @@ def bundles(month_d: date, months: int, biz: tuple | None = BUILD) -> dict:
         pc = {r["project_id"] for r in core} & cur
         pp = {r["project_id"] for r in core} & prev
         oc, op = {org[x] for x in pc}, {org[x] for x in pp}
-        if len(oc) < BUNDLE_MIN_ORGS and len(op) < BUNDLE_MIN_ORGS:
-            continue
         cats = Counter(category_of(Requirement(category=r["category"], req_id=r["req_id"])) for r in core)
         cat = max(cats, key=lambda k: (cats[k], k))
+        label = dict(BUNDLE_CATS).get(cat, cat)
         alias = [n for n in sorted(near, key=lambda k: (-c["names"][k], len(k))) if n != top and len(n) <= 40][:3]
-        sc, sp = len(oc) / n_cur * 100, len(op) / n_prev * 100
-        ex, seen = [], set()
-        for r in sorted(core, key=lambda r: (r["project_id"] not in cur, r["name"].strip() != top, not r["detail"], r["id"])):
-            o = org[r["project_id"]]
-            if o in seen:
+        sc_pairs = Counter(s for s, _o in {(sec[x], org[x]) for x in pc})
+        sp_pairs = Counter(s for s, _o in {(sec[x], org[x]) for x in pp})
+        # 분야별로 다시 셈 (분모 = 그 분야 기관)
+        for s in set(sc_pairs) | set(sp_pairs):
+            a, b = sc_pairs[s], sp_pairs[s]
+            if (a < SECTOR_MIN_ORGS and b < SECTOR_MIN_ORGS) or not sec_cur[s] or not sec_prev[s]:
                 continue
-            seen.add(o)
-            p = info[r["project_id"]]
-            ex.append({"pid": p.pk, "project": p.name, "org": p.demand_org or p.org, "req": r["name"].strip(),
-                       "text": _excerpt(r["detail"] or r["definition"])})
-            if len(ex) >= BUNDLE_EX:
-                break
+            x, y = a / sec_cur[s] * 100, b / sec_prev[s] * 100
+            per_sec[s].append({"k": top, "alias": alias, "cat": cat, "label": label, "orgs": a, "prev_orgs": b,
+                               "cur": len({p for p in pc if sec[p] == s}), "prev": len({p for p in pp if sec[p] == s}),
+                               "share_cur": round(x, 1), "share_prev": round(y, 1), "diff": round(x - y, 1),
+                               "examples": examples(core, s)})
+        if len(oc) < BUNDLE_MIN_ORGS and len(op) < BUNDLE_MIN_ORGS:
+            continue
+        # 한 분야 위주인가: 넣은 기관(최근, 없으면 직전) 중 가장 많은 분야의 몫이 SKEW_SHARE 이상이고 그 분야 기본 몫의 SKEW_LIFT 배 이상
+        pairs, den, base = (sc_pairs, len(oc), sec_cur) if oc else (sp_pairs, len(op), sec_prev)
+        skew = ""
+        if pairs:
+            s, n = max(pairs.items(), key=lambda kv: (kv[1], kv[0]))
+            share, base_share = n / den, base[s] / (sum(base.values()) or 1)
+            if s != "기타" and share >= SKEW_SHARE and share >= base_share * SKEW_LIFT:
+                skew = s
+        sc, sp = len(oc) / n_cur * 100, len(op) / n_prev * 100
         out[cat].append({"k": top, "alias": alias, "orgs": len(oc), "prev_orgs": len(op), "cur": len(pc), "prev": len(pp),
-                         "share_cur": round(sc, 1), "share_prev": round(sp, 1), "diff": round(sc - sp, 1), "examples": ex})
+                         "share_cur": round(sc, 1), "share_prev": round(sp, 1), "diff": round(sc - sp, 1),
+                         "sector": skew, "examples": examples(core)})
     groups = []
     for cat, label in BUNDLE_CATS:
-        xs = out.get(cat, [])
-        common = sorted((x for x in xs if x["orgs"] >= BUNDLE_MIN_ORGS), key=lambda x: (-x["orgs"], -x["cur"], x["k"]))[:BUNDLE_TOP]
-        rising = sorted((x for x in xs if x["orgs"] >= BUNDLE_MIN_ORGS and x["diff"] >= BUNDLE_GAP
-                         and x["share_cur"] >= x["share_prev"] * BUNDLE_RISE), key=lambda x: (-x["diff"], x["k"]))[:BUNDLE_TOP]
-        falling = sorted((x for x in xs if x["prev_orgs"] >= BUNDLE_MIN_ORGS and x["diff"] <= -BUNDLE_GAP
-                          and x["share_cur"] * BUNDLE_RISE <= x["share_prev"]), key=lambda x: (x["diff"], x["k"]))[:BUNDLE_TOP // 2]
+        common, rising, falling = _pick(out.get(cat, []), BUNDLE_MIN_ORGS, BUNDLE_TOP)
         if common or rising or falling:
             groups.append({"cat": cat, "label": label, "common": common, "rising": rising, "falling": falling})
+    by_sector = {}
+    for s in SECTOR_NAMES:
+        if not per_sec.get(s):
+            continue
+        common, rising, falling = _pick(per_sec[s], SECTOR_MIN_ORGS, SECTOR_TOP)
+        by_sector[s] = {"orgs": sec_cur[s], "prev_orgs": sec_prev[s], "small": min(sec_cur[s], sec_prev[s]) < SECTOR_SMALL,
+                        "common": common, "rising": rising, "falling": falling}
     return {"months": months, "projects": len(cur), "prev_projects": len(prev), "biz": list(biz or []),
             "orgs": n_cur, "prev_orgs": n_prev,
-            "min_orgs": BUNDLE_MIN_ORGS, "rise": BUNDLE_RISE, "gap": BUNDLE_GAP, "groups": groups}
+            "min_orgs": BUNDLE_MIN_ORGS, "rise": BUNDLE_RISE, "gap": BUNDLE_GAP, "groups": groups,
+            "sector_min_orgs": SECTOR_MIN_ORGS, "sector_small": SECTOR_SMALL, "by_sector": by_sector}
 
 
 RISING_BARS = 12   # 2부 '요구사항 묶음 비중 변화' 그림의 늘어난 묶음 행 수
@@ -438,7 +490,7 @@ def bundle_view(b: dict) -> dict:
     return {"rows": [bar(r) for r in rows], "falling": [bar(r) for r in falling],
             "most": [dict(r, w=round(r["share_cur"] / m_top * 100)) for r in most],
             "n_rising": sum(len(g["rising"]) for g in b.get("groups", [])), "n_nonfunc": nonfunc,
-            "n_falling": sum(len(g["falling"]) for g in b.get("groups", []))}
+            "n_falling": sum(len(g["falling"]) for g in b.get("groups", [])), "skew_pct": round(SKEW_SHARE * 100)}
 
 
 # ---------------------------------------------------------------- 사업 금액 · 평가 비율 (T-10)

@@ -24,6 +24,18 @@
 </tr>{% endfor %}</tbody></table></div>
 {% else %}<p class="empty">해당 구간·분야 사업 없음</p>{% endif %}
 
+{% if sb %}<section id="sec-bundles" class="rp-bundles sec-bundles" aria-labelledby="sec-bun-h">
+<h2 id="sec-bun-h">{{ name }} 분야 요구사항 묶음 <small class="muted">{{ bun.biz|join:"·" }} 사업 · 기관 {{ sb.prev_orgs }} → {{ sb.orgs }}곳</small></h2>
+{% if sb.small %}<p class="note warn" role="note">구간별 기관 {{ bun.sector_small }}곳 미만으로 <b>추세 참고용</b></p>{% endif %}
+<div class="rp-kw">
+{% with rows=sb.common label="많이 넣는 요구사항" hint="최근 구간 넣은 기관 수 순" show_label=1 %}{% include "pipeline/_report_bundle.html" %}{% endwith %}
+{% with rows=sb.rising label="늘어난 요구사항" hint="이 분야 기관 중 넣은 비율이 늘어난 것" show_label=1 %}{% include "pipeline/_report_bundle.html" %}{% endwith %}
+{% with rows=sb.falling label="줄어든 요구사항" hint="이름이 바뀌었을 수 있음" show_label=1 %}{% include "pipeline/_report_bundle.html" %}{% endwith %}
+</div>
+<p class="muted">비중 = 이 분야에서 그 묶음을 넣은 기관 ÷ 이 분야 기관(최근 {{ sb.orgs }}곳, 직전 {{ sb.prev_orgs }}곳). {{ bun.sector_min_orgs }}곳 이상 넣은 묶음만. 위 사업 목록은 모든 사업유형, 묶음은 {{ bun.biz|join:"·" }} 사업만</p>
+</section>
+{% elif bun.groups %}<p class="muted">이 분야는 {{ bun.sector_min_orgs|default:3 }}곳 이상 넣은 요구사항 묶음이 없거나, 분야별 묶음 계산 전에 만든 리포트임</p>{% endif %}
+
 <p class="muted">다른 분야: {% for n in others %}<a href="?month={{ report.month }}&amp;name={{ n|urlencode }}{% if prev %}&amp;period=prev{% endif %}">{{ n }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>
 <p class="muted">분야는 사업명 기준(교육·학사는 발주기관명 포함). 교육·학사, 공간정보, 안전·재난 분야와 유지보수·인력지원 사업은 분석 제외. 사업 선택 시 제안요청서·요구사항 확인</p>
 {% endblock %}

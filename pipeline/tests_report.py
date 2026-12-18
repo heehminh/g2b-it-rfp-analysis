@@ -427,6 +427,50 @@ class BundleTests(TestCase):
         v = report.bundle_view(b)
         self.assertEqual((v["rows"][0]["label"], v["n_nonfunc"]), ("보안", 1))
 
+    def _sector_data(self):
+        """AI 사업은 두 구간 모두 대시보드, ERP 사업은 최근에만 근태 관리 (직전엔 대시보드)"""
+        for i in range(5):
+            make_project(f"AI 챗봇 구축 이전{i}", date(2026, 7, 1 + i), reqs=["대시보드 조회"], org=f"AI이전{i}")
+            make_project(f"통합 ERP 구축 이전{i}", date(2026, 7, 10 + i), reqs=["대시보드 조회"], org=f"ERP이전{i}")
+            make_project(f"AI 챗봇 구축 최근{i}", date(2026, 11, 1 + i), reqs=["대시보드 조회"], org=f"AI최근{i}")
+            make_project(f"통합 ERP 구축 최근{i}", date(2026, 11, 10 + i), reqs=["근태 관리"], org=f"ERP최근{i}")
+
+    def test_bundles_by_sector_and_skew_tag(self):
+        self._sector_data()
+        b = report.bundles(date(2026, 11, 1), 3)
+        sfr = {g["cat"]: g for g in b["groups"]}["SFR"]
+        kt = next(x for x in sfr["rising"] if x["k"] == "근태 관리")
+        self.assertEqual(kt["sector"], "행정·경영지원")             # 넣은 기관 5곳이 모두 ERP 분야 (기본 몫 50%의 2배)
+        dash = next(x for x in sfr["common"] if x["k"] == "대시보드 조회")
+        self.assertEqual(dash["sector"], "AI·데이터")              # 최근엔 AI 사업만 넣음
+        erp = b["by_sector"]["행정·경영지원"]
+        self.assertEqual((erp["orgs"], erp["prev_orgs"], erp["small"]), (5, 5, True))
+        self.assertEqual([(x["k"], x["share_prev"], x["share_cur"], x["label"]) for x in erp["rising"]], [("근태 관리", 0.0, 100.0, "기능")])
+        self.assertEqual([x["k"] for x in erp["falling"]], ["대시보드 조회"])
+        self.assertTrue(all("ERP" in e["project"] for e in erp["rising"][0]["examples"]))
+        ai = b["by_sector"]["AI·데이터"]
+        self.assertEqual(([x["k"] for x in ai["common"]], ai["rising"]), (["대시보드 조회"], []))   # 분야 안에선 그대로
+        v = report.bundle_view(b)
+        self.assertEqual(next(r for r in v["rows"] if r["k"] == "근태 관리")["sector"], "행정·경영지원")
+
+    def test_sector_page_shows_its_bundles(self):
+        self._sector_data()
+        Report.objects.create(month="2026-11", data=report.build("2026-11", months=3))
+        self.client.force_login(get_user_model().objects.create_user("bs1", password="pw-Test-12345", is_active=True))
+        page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
+        self.assertIn("행정·경영지원 위주", page)
+        self.assertIn("분야별 요구사항 묶음", page)
+        page = self.client.get(reverse("pipeline:report_sector"), {"month": "2026-11", "name": "행정·경영지원"}).content.decode()
+        self.assertIn("행정·경영지원 분야 요구사항 묶음", page)
+        self.assertIn("근태 관리", page)
+        self.assertIn("추세 참고용", page)
+        d = Report.objects.get(month="2026-11").data
+        d["bundles"].pop("by_sector")      # 분야별 계산 전에 만든 리포트
+        Report.objects.filter(month="2026-11").update(data=d)
+        r = self.client.get(reverse("pipeline:report_sector"), {"month": "2026-11", "name": "행정·경영지원"})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("분야 요구사항 묶음 <small", r.content.decode())
+
     def test_page_shows_bundles(self):
         self._data()
         d = report.build("2026-11", months=3)

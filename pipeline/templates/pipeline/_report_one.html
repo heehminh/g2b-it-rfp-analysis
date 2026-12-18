@@ -59,14 +59,15 @@
     <p class="rp-dv-group">줄어든 요구사항 묶음</p>
     {% for r in bun_view.falling %}{% include "pipeline/_report_bunbar.html" %}{% empty %}<p class="rp-empty">없음</p>{% endfor %}
     </div>
-    <p class="rp-note">늘어남 = 넣은 기관 비율이 직전의 {{ bun.rise }}배 이상·{{ bun.gap }}%p 이상 상승, 최근 {{ bun.min_orgs }}곳 이상(줄어듦은 반대). 늘어난 묶음 {{ bun_view.n_rising }}개 중 비기능 {{ bun_view.n_nonfunc }}개, 줄어든 묶음 {{ bun_view.n_falling }}개. 줄어든 묶음은 이름이 바뀌었을 수 있음. 분류별 목록·실제 요구사항 문장은 '2부 자세히 보기 → 요구사항 묶음'</p>
+    <p class="rp-note">늘어남 = 넣은 기관 비율이 직전의 {{ bun.rise }}배 이상·{{ bun.gap }}%p 이상 상승, 최근 {{ bun.min_orgs }}곳 이상(줄어듦은 반대). 늘어난 묶음 {{ bun_view.n_rising }}개 중 비기능 {{ bun_view.n_nonfunc }}개, 줄어든 묶음 {{ bun_view.n_falling }}개. 줄어든 묶음은 이름이 바뀌었을 수 있음. '○○ 위주' = 넣은 기관의 {{ bun_view.skew_pct }}% 이상이 한 분야. 분류별 목록·실제 요구사항 문장은 '2부 자세히 보기 → 요구사항 묶음'</p>
+    {% if bun.by_sector %}<p class="rp-note noprint">분야별 요구사항 묶음 (분야 안에서 넣은 기관 비율로 비교): {% for s in bun.by_sector %}<a href="{% url 'pipeline:report_sector' %}?month={{ report.month }}&amp;name={{ s|urlencode }}#sec-bundles">{{ s }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
   </figure>
   {% if bun_view.most %}
   <figure class="rp-chart rp-wide">
     <figcaption><b>많이 넣는 기능 요구사항</b><span>최근 {{ bun.months }}개월 넣은 기관 비율 · 기관 {{ bun.orgs }}곳 중</span></figcaption>
     <div role="img" aria-label="많이 넣는 기능 요구사항 묶음.{% for r in bun_view.most %} {{ r.k }} {{ r.share_cur }}%{% endfor %}">
-    {% for r in bun_view.most %}<div class="rp-hb rp-bun" title="{{ r.k }}{% if r.alias %} (같은 묶음: {{ r.alias|join:', ' }}){% endif %} · 기관 {{ r.orgs }}곳 ({{ r.share_cur }}%), 직전 {{ r.prev_orgs }}곳 ({{ r.share_prev }}%){% for e in r.examples|slice:':1' %} · 예: {{ e.org }} ‘{{ e.req }}’{% endfor %}">
-      <span class="rp-hb-k">{{ r.k|truncatechars:28 }}</span><span class="rp-hb-t"><i style="width:{{ r.w }}%"></i></span>
+    {% for r in bun_view.most %}<div class="rp-hb rp-bun" title="{{ r.k }}{% if r.sector %} ({{ r.sector }} 위주){% endif %}{% if r.alias %} (같은 묶음: {{ r.alias|join:', ' }}){% endif %} · 기관 {{ r.orgs }}곳 ({{ r.share_cur }}%), 직전 {{ r.prev_orgs }}곳 ({{ r.share_prev }}%){% for e in r.examples|slice:':1' %} · 예: {{ e.org }} ‘{{ e.req }}’{% endfor %}">
+      <span class="rp-hb-k">{% if r.sector %}<em class="rp-cat rp-sec-tag" title="넣은 기관 대부분이 {{ r.sector }} 분야">{{ r.sector }} 위주</em>{% endif %}{{ r.k|truncatechars:28 }}</span><span class="rp-hb-t"><i style="width:{{ r.w }}%"></i></span>
       <span class="rp-hb-v">{{ r.share_cur }}% <small>{{ r.orgs }}곳</small>{% if r.diff > 0 %} <em class="rp-tag tr-up">▲</em>{% endif %}</span></div>{% endfor %}
     </div>
   </figure>

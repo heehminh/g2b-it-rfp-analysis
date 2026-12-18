@@ -81,8 +81,9 @@ def report_sector(request):
     if biz not in counts:
         biz = ""
     shown = [r for r in rows if r["biz"] == biz] if biz else rows
+    bun = obj.data.get("bundles") or {}   # sb = 이 분야 요구사항 묶음 (2026-12-18 이후 리포트에만)
     return render(request, "pipeline/report_sector.html", {
-        "report": obj, "name": name, "rows": shown, "total": len(rows), "biz": biz, "prev": prev, "k": k,
+        "report": obj, "name": name, "bun": bun, "sb": (bun.get("by_sector") or {}).get(name), "rows": shown, "total": len(rows), "biz": biz, "prev": prev, "k": k,
         "hint": report.SECTOR_HINT.get(name, ""),
         "bizs": [{"biz": b, "n": counts[b], "color": report.BIZ_COLORS[b]} for b in report.BIZ_ORDER if counts[b]],
         "others": [n for n in report.SECTOR_NAMES if n != name]})

@@ -189,7 +189,7 @@ class ReportAiTests(TestCase):
 
     BUN = {"months": 3, "orgs": 120, "prev_orgs": 150, "projects": 288, "prev_projects": 465, "groups": [
         {"cat": "SFR", "label": "기능", "common": [], "falling": [],
-         "rising": [{"k": "근태 관리", "orgs": 6, "prev_orgs": 1, "share_cur": 5.0, "share_prev": 0.7, "diff": 4.3,
+         "rising": [{"k": "근태 관리", "sector": "행정·경영지원", "orgs": 6, "prev_orgs": 1, "share_cur": 5.0, "share_prev": 0.7, "diff": 4.3,
                      "examples": [{"req": "근태 신청 및 승인", "text": "출퇴근 기록"}]}]},
         {"cat": "SER", "label": "보안", "common": [],
          "rising": [{"k": "누출금지 대상정보", "orgs": 9, "prev_orgs": 2, "share_cur": 7.5, "share_prev": 1.3, "diff": 6.2,
@@ -202,6 +202,7 @@ class ReportAiTests(TestCase):
         up, down = facts.split("[줄어든 것")
         self.assertIn("기관 120곳(사업 288개)", facts)
         self.assertLess(up.index("'누출금지 대상정보'(보안) 넣은 기관 비중 1.3%→7.5% (늘어남, 기관 2→9곳)"), up.index("'근태 관리'"))
+        self.assertIn("'근태 관리'(기능, 행정·경영지원 분야 위주) 넣은 기관 비중", up)
         self.assertIn("'GEO'", up)                     # 업계 동향 용어는 그대로
         self.assertNotIn("'인증서'", facts)            # 낱말 키워드는 묶음이 있으면 안 씀
         self.assertIn("'DB 접근제어 ’솔루션’'(보안)", down)
