@@ -1,0 +1,20 @@
+{# T-5 본공고 전 사업 (사전규격만 나온 사업). 값은 Report.data["prespec"] (report.prespec), 2026-12-18 이전 리포트에는 없음 #}
+{% load ui %}{% with ps=d.prespec %}
+<section class="rp-org rp-prespec" aria-labelledby="rp-ps-h">
+  <h3 id="rp-ps-h" class="rp-sub">본공고 전 사업 <small>사전규격 단계 {{ ps.n }}개{% if ps.amount %} · {{ ps.amount|won }}{% endif %}</small></h3>
+  {% if ps.n %}
+  <p class="muted">{{ ps.as_of|slice:"5:7"|add:0 }}월 {{ ps.as_of|slice:"8:"|add:0 }}일까지 사전규격만 나오고 입찰공고는 아직인 신규 구축·고도화 사업 → <b>곧 나올 제안요청서</b> (사전규격 → 입찰공고 보통 1~2주).
+    요구사항은 사전규격 문서를 받은 {{ ps.with_req }}개 사업만.</p>
+  {% if ps.terms %}<p class="rp-ps-terms"><b>나오는 업계 동향 용어</b>{% for t in ps.terms %}
+    <span class="rp-cat" title="{{ t.projects|join:' · ' }}">{% if t.k %}<a href="{% term_url t.k report.month %}">{{ t.k }}</a>{% endif %} {{ t.n }}</span>{% endfor %}
+    <small class="muted">(숫자: 사업명·요구사항에 나온 사업 수)</small></p>{% endif %}
+  <div class="table-scroll" tabindex="0" role="region" aria-label="본공고 전 사업 표">
+  <table class="list rp-otable"><tr><th scope="col">사업명</th><th scope="col">수요기관</th><th scope="col">분야</th><th scope="col">금액</th><th scope="col">사전규격</th><th scope="col">요구사항</th></tr>
+  {% for r in ps.rows %}<tr><td>{{ r.name|truncatechars:60 }} <span class="rp-cat">{{ r.biz }}</span>{% if r.terms %}<br><small class="muted">{{ r.terms|slice:":6"|join:" · " }}{% if r.terms|length > 6 %} 외 {{ r.terms|length|add:"-6" }}{% endif %}</small>{% endif %}</td>
+    <td>{{ r.org|default:"-" }}</td><td>{{ r.sector }}</td><td class="num">{{ r.amount|won }}</td><td class="num">{{ r.day|slice:"5:" }}</td><td class="num">{% if r.n_req %}{{ r.n_req|floatformat:"0g" }}{% else %}-{% endif %}</td></tr>{% endfor %}
+  </table></div>
+  <p class="muted">금액 큰 순 {{ ps.rows|length }}개{% if ps.n > ps.rows|length %} (전체 {{ ps.n }}개){% endif %}. 분야: {% for s, n in ps.sectors %}{{ s }} {{ n }}{% if not forloop.last %} · {% endif %}{% endfor %}.
+    취소·수의계약 등으로 끝내 입찰공고가 안 나오는 사업도 섞임</p>
+  {% else %}<p class="empty">{{ ps.as_of|slice:"5:7"|add:0 }}월 {{ ps.as_of|slice:"8:"|add:0 }}일 기준 본공고 전 사업 없음</p>{% endif %}
+</section>
+{% endwith %}

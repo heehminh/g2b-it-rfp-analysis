@@ -11,8 +11,9 @@
 import re
 from pathlib import Path
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, timedelta
 
+from django.db.models import Count
 from django.utils import timezone
 
 
@@ -159,7 +160,8 @@ def without_ignored_watch(data: dict) -> dict:
     1부는 newstrend.without_ignored 가 같은 일을 함. 화면과 AI 해설이 이것을 씀"""
     from .models import HotTerm
     kws = [data.get("keywords") or {}, data.get("keywords_all") or {}, *(data.get("by_biz") or {}).values()]
-    names = {r["k"] for k in kws for r in k.get("watch", [])}
+    ps = data.get("prespec") or {}
+    names = {r["k"] for k in kws for r in k.get("watch", [])} | {t["k"] for t in ps.get("terms", [])}
     gone = set(HotTerm.objects.filter(status=HotTerm.Status.IGNORED, name__in=names).values_list("name", flat=True)) if names else set()
     if not gone:
         return data
@@ -167,6 +169,9 @@ def without_ignored_watch(data: dict) -> dict:
     out = {**data, "keywords": strip(data.get("keywords")), "keywords_all": strip(data.get("keywords_all"))}
     if data.get("by_biz"):
         out["by_biz"] = {b: strip(k) for b, k in data["by_biz"].items()}
+    if ps:                                      # T-5 본공고 전 사업의 용어
+        out["prespec"] = {**ps, "terms": [t for t in ps.get("terms", []) if t["k"] not in gone],
+                          "rows": [{**r, "terms": [t for t in r.get("terms", []) if t not in gone]} for r in ps.get("rows", [])]}
     return out
 
 
@@ -613,6 +618,51 @@ def budget_mix(month_d: date, months: int) -> dict:
             "total": dict(group(cur, prev), biz="전체"), "biz": by_biz, "sectors": by_sector}
 
 
+PRESPEC_SRC = ("g2b_prespec", "korail_prespec")
+BID_SRC = ("g2b_bid", "korail_bid")
+PRESPEC_ROWS = 15      # 표에 보일 사업 수 (금액 큰 순)
+PRESPEC_TERMS = 15
+
+
+def prespec(month_d: date, today: date | None = None) -> dict:
+    """T-5 본공고 전 사업: 그 달에 사전규격이 나왔고 기준일(진행 중이면 오늘, 아니면 그 달 말일)까지 입찰공고가 없는 사업.
+    2부와 같은 범위(신규 구축·고도화, 동향 제외 분야 뺌). 사전규격 → 입찰공고는 보통 1~2주(중앙값 8일)라 '곧 나올 제안요청서'.
+    끝내 입찰공고가 안 나오는 것(취소·수의계약 등)도 섞임. 요구사항은 사전규격 문서를 받은 사업만 있음.
+    terms: 업계 동향 용어가 사업명·요구사항에 나온 사업 수 ('곧 RFP 에 나올 말')"""
+    end = add_months(month_d, 1)
+    cut = min(today or date.today(), end - timedelta(days=1))
+    first = {}
+    for pid, day in Notice.objects.filter(source__in=PRESPEC_SRC, posted__gte=month_d, posted__lte=cut,
+                                          project__isnull=False).values_list("project_id", "posted"):
+        first[pid] = min(day, first.get(pid, day))
+    bid = set(Notice.objects.filter(project_id__in=list(first), source__in=BID_SRC, posted__lte=cut)
+              .values_list("project_id", flat=True))
+    qs = Project.objects.filter(pk__in=[p for p in first if p not in bid], biz_type__in=BUILD)
+    qs = qs.exclude(pk__in=_out_of_scope(qs)).annotate(n_req=Count("requirements"))
+    projects = list(qs.only("name", "org", "demand_org", "amount", "biz_type"))
+    compiled = glossary.compile_terms([(n, a, "") for n, a in watch_terms()])
+    hits = _watch_hits([p.pk for p in projects], False, compiled)
+    for p in projects:                                         # 요구사항이 없어도 사업명에 나오면 셈
+        for name, _c, rx in compiled:
+            if p.pk not in hits[name] and rx.search(p.name or ""):
+                hits[name][p.pk] = ("", "")
+    by_term = defaultdict(list)
+    for name, got in hits.items():
+        for pid in got:
+            by_term[pid].append(name)
+    rows = [{"name": p.name, "org": p.demand_org or p.org, "amount": p.amount, "biz": p.biz_type,
+             "sector": classify_sector(p.name, p.demand_org or p.org), "day": first[p.pk].isoformat(),
+             "n_req": p.n_req, "terms": sorted(by_term[p.pk])} for p in projects]
+    rows.sort(key=lambda r: (-(r["amount"] or 0), r["day"]))
+    names = {p.pk: p.name for p in projects}
+    terms = sorted(({"k": k, "n": len(v), "projects": [names[i] for i in list(v)[:5]]} for k, v in hits.items() if v),
+                   key=lambda t: (-t["n"], t["k"]))
+    return {"as_of": cut.isoformat(), "n": len(rows), "with_req": sum(1 for r in rows if r["n_req"]),
+            "amount": sum(r["amount"] or 0 for r in rows), "sectors": Counter(r["sector"] for r in rows).most_common(),
+            "biz": Counter(r["biz"] for r in rows).most_common(), "rows": rows[:PRESPEC_ROWS],
+            "terms": terms[:PRESPEC_TERMS]}
+
+
 def won(x) -> str:
     """원 → '3.2억', '4,500만' (화면용)"""
     if x is None:
@@ -670,6 +720,7 @@ def build(month: str, months: int | None = None, today: date | None = None) -> d
         "sectors": sector_mix(d, kw["months"]),                                       # 분야별·사업유형별 사업 수 (모든 사업유형, 키워드 비교와 같은 구간)
         "bundles": bundles(d, kw["months"]),                                         # 요구사항 묶음 — 기능·비기능 분류별 (T-11)
         "budget": budget_mix(d, kw["months"]),                                        # 사업 금액·평가 비율 (요구사항 유무와 상관없이 공고 전부, T-10)
+        "prespec": prespec(d, today),                                                 # 본공고 전 사업(사전규격만 나온 사업, T-5)
     }
 
 
@@ -699,6 +750,13 @@ def add_policy(obj: Report) -> Report:
     """저장된 리포트에 제도·지침 변화(data["policy"])만 새로 계산해 붙임 (다른 칸·AI 해설은 그대로, 몇 초)"""
     from . import policy
     obj.data = {**obj.data, "policy": policy.month(month_start(obj.month))}
+    obj.save(update_fields=["data"])
+    return obj
+
+
+def add_prespec(obj: Report) -> Report:
+    """저장된 리포트에 본공고 전 사업(data["prespec"])만 새로 계산해 붙임 (기준일 = 리포트 기준일, 다른 칸·AI 해설은 그대로)"""
+    obj.data = {**obj.data, "prespec": prespec(month_start(obj.month), as_of(obj))}
     obj.save(update_fields=["data"])
     return obj
 

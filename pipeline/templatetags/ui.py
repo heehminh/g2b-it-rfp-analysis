@@ -41,6 +41,13 @@ def nobullet(text) -> str:
 
 
 @register.filter
+def won(x) -> str:
+    """{{ 금액|won }} → '3.2억', '4,500만'"""
+    from ..report import won as _won
+    return _won(x)
+
+
+@register.filter
 def get_item(d, key):
     """{{ 사전|get_item:키 }}"""
     try:

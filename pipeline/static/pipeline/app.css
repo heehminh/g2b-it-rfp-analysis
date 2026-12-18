@@ -651,6 +651,7 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 .rp-policy td:first-child { white-space:nowrap; }
 .rp-pol-more summary { font-size:var(--fs-xs); cursor:pointer; } .rp-pol-more ul { margin:var(--s1) 0 0; padding-left:1.2em; font-size:var(--fs-sm); }
 .rp-pol-ign { margin:var(--s1) 0 0; padding-left:1.2em; font-size:var(--fs-sm); } .rp-pol-ign li { margin-bottom:var(--s1); } .rp-pol-ign form, .rp-policy td form { display:inline; margin:0; }
+.rp-prespec { margin-top:var(--s5); } .rp-ps-terms { display:flex; flex-wrap:wrap; gap:var(--s1) var(--s2); align-items:baseline; margin:var(--s2) 0; } .rp-ps-terms .rp-cat { font-size:var(--fs-sm); color:var(--fg); }
 .rp-more-row td { text-align:center; padding:var(--s4) 0 var(--s2); border-bottom:0; }
 /* 2부 분야별 사업 · 사업유형 (분야 막대 안을 사업유형 색으로 나눔). 색은 report.BIZ_COLORS */
 .rp-legend { list-style:none; display:flex; flex-wrap:wrap; gap:2px var(--s3); margin:0 0 var(--s2); padding:0; font-size:var(--fs-xs); color:var(--muted); }

@@ -33,7 +33,7 @@ class ReportTests(TestCase):
         for i in range(2):
             make_project(f"최근{i}", date(2026, 11, 1 + i), fields=("기타",), reqs=["대시보드 조회"])
         d = report.build("2026-11", months=3)
-        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "by_biz", "sectors", "bundles", "budget", "policy"})
+        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "by_biz", "sectors", "bundles", "budget", "policy", "prespec"})
         self.assertIn("대시보드", [r["k"] for r in d["keywords"]["new"]])
 
     def test_examples_carry_definition_org_and_biz(self):
@@ -124,6 +124,63 @@ class ReportTests(TestCase):
         self.assertEqual((got.data["as_of"], "ai" in got.data, got.auto), ("2026-12-16", False, True))
         self.assertIsNone(report.refresh_current(date(2026, 12, 16)))
         self.assertIsNone(report.refresh_current(date(2027, 1, 2)))             # 1월 리포트는 없음 (12월은 ensure_monthly 가)
+
+
+class PrespecTests(TestCase):
+    """T-5 본공고 전 사업: 그 달 사전규격이 나왔고 기준일까지 입찰공고가 없는 신규 구축·고도화 사업"""
+    def _project(self, name, pre, bid=None, biz="신규 구축", amount=100_000_000, reqs=()):
+        p = make_project(name, pre, biz=biz, amount=amount, reqs=reqs)
+        Notice.objects.create(source="g2b_prespec", notice_no="R" + name, title=name, project=p, posted=pre)
+        if bid:
+            Notice.objects.create(source="g2b_bid", notice_no="B" + name, title=name, project=p, posted=bid)
+        return p
+
+    def test_waiting_projects_terms_and_page(self):
+        from .models import HotTerm
+        HotTerm.objects.create(name="RAG", aliases="RAG", status=HotTerm.Status.APPROVED)
+        HotTerm.objects.create(name="잡음말", aliases="잡음말", status=HotTerm.Status.AUTO)
+        self._project("AI 상담 RAG 구축", date(2026, 12, 3), amount=900_000_000, reqs=["잡음말 연계"])
+        self._project("민원 포털 고도화", date(2026, 12, 10), biz="고도화", reqs=["RAG 기반 검색"])
+        self._project("입찰 나온 사업", date(2026, 12, 2), bid=date(2026, 12, 9))
+        self._project("입찰 늦게 나온 사업", date(2026, 12, 2), bid=date(2026, 12, 20))   # 기준일 뒤 입찰 → 아직 본공고 전
+        self._project("서버 유지관리", date(2026, 12, 4), biz="유지보수·운영")
+        self._project("지난달 사전규격", date(2026, 11, 28))
+        self._project("기준일 뒤 사전규격", date(2026, 12, 16))
+        ps = report.prespec(date(2026, 12, 1), date(2026, 12, 15))
+        self.assertEqual(ps["as_of"], "2026-12-15")
+        self.assertEqual([r["name"] for r in ps["rows"]], ["AI 상담 RAG 구축", "입찰 늦게 나온 사업", "민원 포털 고도화"])  # 금액 큰 순, 같으면 사전규격 이른 순
+        self.assertEqual((ps["n"], ps["with_req"]), (3, 2))
+        self.assertEqual(ps["rows"][0]["terms"], ["RAG", "잡음말"])                       # 사업명·요구사항 모두
+        self.assertEqual({t["k"]: t["n"] for t in ps["terms"]}, {"RAG": 2, "잡음말": 1})
+        self.assertEqual(report.prespec(date(2026, 11, 1))["as_of"], "2026-11-30")       # 지난 달은 말일 기준
+        obj = Report.objects.create(month="2026-12", data={**report.build("2026-12", months=3, today=date(2026, 12, 15))})
+        self.assertEqual(obj.data["prespec"]["n"], 3)
+        HotTerm.objects.filter(name="잡음말").update(status=HotTerm.Status.IGNORED)    # 만든 뒤 '제외'한 용어는 화면에서 빠짐
+        self.client.force_login(get_user_model().objects.create_user("ps", password="pw"))
+        page = self.client.get(reverse("pipeline:report"), {"month": "2026-12"}).content.decode()
+        self.assertIn("본공고 전 사업", page)
+        self.assertIn("AI 상담 RAG 구축", page)
+        self.assertIn("9억", page)
+        self.assertIn('<small class="muted">RAG</small>', page)                         # 사업 줄 용어에서 '잡음말' 빠짐
+        self.assertNotIn("잡음말</a>", page)                                              # 용어 목록에서도
+        d = obj.data
+        d.pop("prespec")                                                                 # 예전 리포트: 칸을 숨김
+        Report.objects.filter(pk=obj.pk).update(data=d)
+        self.assertNotIn("본공고 전 사업", self.client.get(reverse("pipeline:report"), {"month": "2026-12"}).content.decode())
+
+    def test_prespec_only_command_keeps_other_parts(self):
+        import io
+        from django.core.management import call_command
+        self._project("AI 상담 구축", date(2026, 11, 20))
+        obj = report.generate("2026-11", today=date(2026, 12, 3))
+        d = obj.data
+        d.pop("prespec")
+        d["ai"] = {"summary": ["남겨 둘 해설"]}
+        Report.objects.filter(pk=obj.pk).update(data=d)
+        out = io.StringIO()
+        call_command("make_report", month="2026-11", prespec_only=True, stdout=out)
+        self.assertIn("본공고 전 사업: 1개 (2026-11-30 기준", out.getvalue())
+        self.assertEqual(Report.objects.get(pk=obj.pk).data["ai"], {"summary": ["남겨 둘 해설"]})
 
 
 class ReportViewTests(TestCase):
