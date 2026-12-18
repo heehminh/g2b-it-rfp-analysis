@@ -657,11 +657,12 @@ def build(month: str, months: int | None = None, today: date | None = None) -> d
     d = month_start(month)
     # 기능 요구사항(SFR)만: RFP 에 넣을 기능을 고를 때 보는 목록. 신규 구축·고도화만 (T-8: ISP·감리가 섞이면 '감리·목표'가 늘어 보임)
     kw = keyword_change(d, sfr_only=True, months=months, maint=False, biz=BUILD)
-    from . import newstrend
+    from . import newstrend, policy
     return {
         "month": month, "as_of": (today or date.today()).isoformat(),
         "scope": "정보화사업 (요구사항을 읽어 둔 사업 · 유지보수·인력지원 사업과 교육·학사·공간정보·안전·재난 분야 제외)",
         "news": newstrend.cloud(d),                                                   # 1부: 그 달 IT 뉴스 워드클라우드
+        "policy": policy.month(d),                                                    # 1부: 제도·지침 변화 (T-12)
         "keywords": kw,
         "keywords_all": keyword_change(d, months=kw["months"], maint=False, biz=BUILD),   # 모든 분류(보안·성능·테스트 포함)
         # ISP·컨설팅, 감리는 따로 (요구사항 대부분이 기능 아닌 과업이라 모든 분류로). 구간은 유형마다 표본에 맞게
@@ -692,6 +693,14 @@ def add_ai(obj: Report, model: str | None = None) -> bool:
     obj.data = {**obj.data, "ai": ai}
     obj.save(update_fields=["data"])
     return True
+
+
+def add_policy(obj: Report) -> Report:
+    """저장된 리포트에 제도·지침 변화(data["policy"])만 새로 계산해 붙임 (다른 칸·AI 해설은 그대로, 몇 초)"""
+    from . import policy
+    obj.data = {**obj.data, "policy": policy.month(month_start(obj.month))}
+    obj.save(update_fields=["data"])
+    return obj
 
 
 def previous_month(today: date | None = None) -> str:

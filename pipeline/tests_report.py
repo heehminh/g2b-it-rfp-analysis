@@ -33,7 +33,7 @@ class ReportTests(TestCase):
         for i in range(2):
             make_project(f"최근{i}", date(2026, 11, 1 + i), fields=("기타",), reqs=["대시보드 조회"])
         d = report.build("2026-11", months=3)
-        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "by_biz", "sectors", "bundles", "budget"})
+        self.assertEqual(set(d), {"month", "as_of", "scope", "news", "keywords", "keywords_all", "by_biz", "sectors", "bundles", "budget", "policy"})
         self.assertIn("대시보드", [r["k"] for r in d["keywords"]["new"]])
 
     def test_examples_carry_definition_org_and_biz(self):

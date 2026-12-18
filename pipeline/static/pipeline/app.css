@@ -643,6 +643,11 @@ i.tr-down { background:var(--tr-down); } i.tr-hold { background:var(--tr-hold); 
 @media print { .rp section.rp-part, .rp section.rp-detail { break-inside:auto; } .rp-part-h, .rp-sub { break-after:avoid; } }   /* 큰 부(部)는 쪽을 넘겨도 됨: 그래프 하나하나만 안 쪼갬 */
 @media print { .rp-detail { display:none; } }   /* 2부 상세(접힌 목록)는 화면에서만 */
 .rp-otable.rp-folded .rp-extra { display:none; }
+.rp-stage { display:inline-block; font-size:var(--fs-xs); font-weight:700; border-radius:var(--r); padding:0 6px; white-space:nowrap; }   /* 제도·지침 단계 (T-12) */
+.rp-stage.done { background:var(--accent-soft); color:var(--accent-dark); }
+.rp-stage.pending { background:var(--warn-soft); color:var(--fg); border:1px solid var(--warn-line); }
+.rp-policy td:first-child { white-space:nowrap; }
+.rp-pol-more summary { font-size:var(--fs-xs); cursor:pointer; } .rp-pol-more ul { margin:var(--s1) 0 0; padding-left:1.2em; font-size:var(--fs-sm); }
 .rp-more-row td { text-align:center; padding:var(--s4) 0 var(--s2); border-bottom:0; }
 /* 2부 분야별 사업 · 사업유형 (분야 막대 안을 사업유형 색으로 나눔). 색은 report.BIZ_COLORS */
 .rp-legend { list-style:none; display:flex; flex-wrap:wrap; gap:2px var(--s3); margin:0 0 var(--s2); padding:0; font-size:var(--fs-xs); color:var(--muted); }
