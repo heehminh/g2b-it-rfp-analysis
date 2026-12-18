@@ -31,7 +31,7 @@
 <section class="rp-part" aria-labelledby="rp-p2">
   <div class="rp-part-h"><span class="rp-part-n">2부</span>
     <h2 id="rp-p2">타 기관 제안요청서 요구사항 동향</h2>
-    <p>{% if d.keywords.biz %}{{ d.keywords.biz|join:"·" }} 사업 제안요청서의 기능 요구사항 (ISP·감리는 자세히 보기){% else %}구축·고도화 사업 제안요청서의 기능 요구사항{% endif %}</p></div>
+    <p>{% if d.bundles.groups %}{{ d.bundles.biz|join:"·" }} 사업 제안요청서의 요구사항 묶음 — 기능·보안·품질 등 (ISP·감리는 자세히 보기){% elif d.keywords.biz %}{{ d.keywords.biz|join:"·" }} 사업 제안요청서의 기능 요구사항 (ISP·감리는 자세히 보기){% else %}구축·고도화 사업 제안요청서의 기능 요구사항{% endif %}</p></div>
 {% if one %}{% include "pipeline/_report_one.html" %}{% else %}<p class="empty">비교 가능한 제안요청서 요구사항 부족</p>{% endif %}
 </section>
 <section class="rp-detail" aria-labelledby="rp-kw">

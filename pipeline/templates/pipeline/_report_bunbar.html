@@ -1,0 +1,5 @@
+{# 요구사항 묶음 막대 한 줄 (직전·최근 기관 비율). r = bundle_view 의 행 #}
+<div class="rp-hb rp-hb-pair rp-bun" title="{{ r.label }} · {{ r.k }}{% if r.alias %} (같은 묶음: {{ r.alias|join:', ' }}){% endif %} · 기관 {{ r.prev_orgs }}→{{ r.orgs }}곳, {{ r.share_prev }}→{{ r.share_cur }}%{% for e in r.examples|slice:':1' %} · 예: {{ e.org }} ‘{{ e.req }}’{% endfor %}">
+  <span class="rp-hb-k"><em class="rp-cat">{{ r.label }}</em>{{ r.k|truncatechars:24 }}</span>
+  <span class="rp-hb-t"><i class="prev" style="width:{{ r.w_prev }}%"></i><i class="cur" style="width:{{ r.w_cur }}%"></i></span>
+  <span class="rp-hb-v">{{ r.share_prev }}→{{ r.share_cur }}% <small>{{ r.prev_orgs }}→{{ r.orgs }}곳</small></span></div>

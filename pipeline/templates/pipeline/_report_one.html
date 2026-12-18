@@ -1,4 +1,4 @@
-{# 2부 한 장 요약: 숫자 타일 · 분야 도넛 · 주요 키워드 · 비중 변화 · 업계 동향 용어. 값은 report.overview() #}
+{# 2부 한 장 요약: 숫자 타일 · 분야 막대 · 요구사항 묶음(예전 리포트는 낱말 키워드) · 사업 금액 · 업계 동향 용어. 값은 report.overview()·bundle_view() #}
 {% load ui %}
 <section class="rp-one" aria-label="제안요청서 요구사항 키워드 변화 요약">
   <div class="rp-tiles">
@@ -49,18 +49,28 @@
   {% endif %}
 
 
-  {% if bun_view.rows %}
+  {% if bun.groups %}{# 2026-12-18 부터 낱말 키워드 그림 대신 요구사항 묶음 (T-11). 묶음이 없는 예전 리포트는 아래 낱말 그림 #}
   <figure class="rp-chart rp-wide">
-    <figcaption><b>늘어난 요구사항 묶음</b><span>비슷한 이름의 요구사항을 묶어 기관 비율 비교 · 기능·비기능 전체 · 기관 {{ bun.prev_orgs }} → {{ bun.orgs }}곳</span></figcaption>
+    <figcaption><b>요구사항 묶음 비중 변화</b><span>비슷한 이름의 요구사항을 묶어 넣은 기관 비율 비교 · 기능·비기능 전체 · 기관 {{ bun.prev_orgs }} → {{ bun.orgs }}곳</span></figcaption>
     <p class="rp-pair-lg" aria-hidden="true"><span class="prev">직전 {{ bun.months }}개월</span><span class="cur">최근 {{ bun.months }}개월</span></p>
-    <div role="img" aria-label="늘어난 요구사항 묶음, 넣은 기관 비율.{% for r in bun_view.rows %} {{ r.label }} {{ r.k }} {{ r.share_prev }}에서 {{ r.share_cur }}%{% endfor %}">
-    {% for r in bun_view.rows %}<div class="rp-hb rp-hb-pair rp-bun" title="{{ r.label }} · {{ r.k }}{% if r.alias %} (같은 묶음: {{ r.alias|join:', ' }}){% endif %} · 기관 {{ r.prev_orgs }}→{{ r.orgs }}곳, {{ r.share_prev }}→{{ r.share_cur }}%{% for e in r.examples|slice:':1' %} · 예: {{ e.org }} ‘{{ e.req }}’{% endfor %}">
-      <span class="rp-hb-k"><em class="rp-cat">{{ r.label }}</em>{{ r.k|truncatechars:24 }}</span>
-      <span class="rp-hb-t"><i class="prev" style="width:{{ r.w_prev }}%"></i><i class="cur" style="width:{{ r.w_cur }}%"></i></span>
-      <span class="rp-hb-v">{{ r.share_prev }}→{{ r.share_cur }}% <small>{{ r.prev_orgs }}→{{ r.orgs }}곳</small></span></div>{% endfor %}
+    <div role="img" aria-label="요구사항 묶음별 넣은 기관 비율. 늘어난 묶음{% for r in bun_view.rows %} {{ r.label }} {{ r.k }} {{ r.share_prev }}에서 {{ r.share_cur }}%{% endfor %}. 줄어든 묶음{% for r in bun_view.falling %} {{ r.label }} {{ r.k }} {{ r.share_prev }}에서 {{ r.share_cur }}%{% endfor %}">
+    <p class="rp-dv-group">늘어난 요구사항 묶음</p>
+    {% for r in bun_view.rows %}{% include "pipeline/_report_bunbar.html" %}{% empty %}<p class="rp-empty">없음</p>{% endfor %}
+    <p class="rp-dv-group">줄어든 요구사항 묶음</p>
+    {% for r in bun_view.falling %}{% include "pipeline/_report_bunbar.html" %}{% empty %}<p class="rp-empty">없음</p>{% endfor %}
     </div>
-    <p class="rp-note">늘어남 = 넣은 기관 비율이 직전의 {{ bun.rise }}배 이상·{{ bun.gap }}%p 이상 상승, 최근 {{ bun.min_orgs }}곳 이상. 늘어난 묶음 {{ bun_view.n_rising }}개 중 비기능 {{ bun_view.n_nonfunc }}개. 분류별 목록·실제 요구사항 문장은 '2부 자세히 보기 → 요구사항 묶음'</p>
+    <p class="rp-note">늘어남 = 넣은 기관 비율이 직전의 {{ bun.rise }}배 이상·{{ bun.gap }}%p 이상 상승, 최근 {{ bun.min_orgs }}곳 이상(줄어듦은 반대). 늘어난 묶음 {{ bun_view.n_rising }}개 중 비기능 {{ bun_view.n_nonfunc }}개, 줄어든 묶음 {{ bun_view.n_falling }}개. 줄어든 묶음은 이름이 바뀌었을 수 있음. 분류별 목록·실제 요구사항 문장은 '2부 자세히 보기 → 요구사항 묶음'</p>
   </figure>
+  {% if bun_view.most %}
+  <figure class="rp-chart rp-wide">
+    <figcaption><b>많이 넣는 기능 요구사항</b><span>최근 {{ bun.months }}개월 넣은 기관 비율 · 기관 {{ bun.orgs }}곳 중</span></figcaption>
+    <div role="img" aria-label="많이 넣는 기능 요구사항 묶음.{% for r in bun_view.most %} {{ r.k }} {{ r.share_cur }}%{% endfor %}">
+    {% for r in bun_view.most %}<div class="rp-hb rp-bun" title="{{ r.k }}{% if r.alias %} (같은 묶음: {{ r.alias|join:', ' }}){% endif %} · 기관 {{ r.orgs }}곳 ({{ r.share_cur }}%), 직전 {{ r.prev_orgs }}곳 ({{ r.share_prev }}%){% for e in r.examples|slice:':1' %} · 예: {{ e.org }} ‘{{ e.req }}’{% endfor %}">
+      <span class="rp-hb-k">{{ r.k|truncatechars:28 }}</span><span class="rp-hb-t"><i style="width:{{ r.w }}%"></i></span>
+      <span class="rp-hb-v">{{ r.share_cur }}% <small>{{ r.orgs }}곳</small>{% if r.diff > 0 %} <em class="rp-tag tr-up">▲</em>{% endif %}</span></div>{% endfor %}
+    </div>
+  </figure>
+  {% endif %}
   {% endif %}
 
   {% if bud.rows %}
@@ -98,7 +108,7 @@
   </details>
   {% endif %}
 
-  {% if one.most %}
+  {% if not bun.groups %}{% if one.most %}
   <figure class="rp-chart">
     <figcaption><b>주요 요구사항 키워드</b><span>기능 요구사항 명칭 포함 사업 비율</span></figcaption>
     <div role="img" aria-label="주요 요구사항 키워드.{% for r in one.most %} {{ r.k }} {{ r.share }}%{% endfor %}">
@@ -125,6 +135,7 @@
       {% empty %}<p class="rp-empty">없음</p>{% endfor %}
     </div>
   </figure>
+  {% endif %}
 
   {% if one.watch %}
   <figure class="rp-chart rp-wide">

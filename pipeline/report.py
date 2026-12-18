@@ -415,17 +415,30 @@ def bundles(month_d: date, months: int, biz: tuple | None = BUILD) -> dict:
             "min_orgs": BUNDLE_MIN_ORGS, "rise": BUNDLE_RISE, "gap": BUNDLE_GAP, "groups": groups}
 
 
-RISING_BARS = 12   # 2부 '늘어난 요구사항 묶음' 그림의 행 수
+RISING_BARS = 12   # 2부 '요구사항 묶음 비중 변화' 그림의 늘어난 묶음 행 수
+FALLING_BARS = 6   # 같은 그림의 줄어든 묶음 행 수
+MOST_BUNDLES = 10  # 2부 '많이 넣는 기능 요구사항' 그림의 행 수
+
+
+def _flat(b: dict, key: str) -> list:
+    return [{**x, "label": g["label"], "cat": g["cat"]} for g in b.get("groups", []) for x in g[key]]
 
 
 def bundle_view(b: dict) -> dict:
-    """2부 그림용: 모든 분류의 늘어난 묶음을 오름 폭 순으로 RISING_BARS 개 (분류 이름 붙여), 막대 길이는 가장 큰 비중 = 100%"""
-    rows = sorted(({**x, "label": g["label"], "cat": g["cat"]} for g in b.get("groups", []) for x in g["rising"]),
-                  key=lambda x: (-x["diff"], x["k"]))[:RISING_BARS]
-    top = max([max(r["share_cur"], r["share_prev"]) for r in rows] + [1])
-    rows = [dict(r, w_cur=round(r["share_cur"] / top * 100), w_prev=round(r["share_prev"] / top * 100)) for r in rows]
+    """2부 그림용 (2026-12-18 부터 낱말 키워드 그림 대신):
+    rows = 모든 분류의 늘어난 묶음(오름 폭 순 RISING_BARS 개), falling = 줄어든 묶음(내림 폭 순 FALLING_BARS 개) — 같은 눈금,
+    most = 기능 묶음 중 넣은 기관이 많은 것(MOST_BUNDLES 개, 1등 = 100%). 비기능 '많이 넣는' 묶음은 착수보고·하자보수 같은 상투 과업이 대부분이라 자세히 보기에만"""
+    rows = sorted(_flat(b, "rising"), key=lambda x: (-x["diff"], x["k"]))[:RISING_BARS]
+    falling = sorted(_flat(b, "falling"), key=lambda x: (x["diff"], x["k"]))[:FALLING_BARS]
+    top = max([max(r["share_cur"], r["share_prev"]) for r in rows + falling] + [1])
+    bar = lambda r: dict(r, w_cur=round(r["share_cur"] / top * 100), w_prev=round(r["share_prev"] / top * 100))
+    most = sorted((x for x in _flat(b, "common") if x["cat"] == "SFR"), key=lambda x: (-x["share_cur"], -x["orgs"], x["k"]))[:MOST_BUNDLES]
+    m_top = max([r["share_cur"] for r in most] + [1])
     nonfunc = sum(len(g["rising"]) for g in b.get("groups", []) if g["cat"] != "SFR")
-    return {"rows": rows, "n_rising": sum(len(g["rising"]) for g in b.get("groups", [])), "n_nonfunc": nonfunc}
+    return {"rows": [bar(r) for r in rows], "falling": [bar(r) for r in falling],
+            "most": [dict(r, w=round(r["share_cur"] / m_top * 100)) for r in most],
+            "n_rising": sum(len(g["rising"]) for g in b.get("groups", [])), "n_nonfunc": nonfunc,
+            "n_falling": sum(len(g["falling"]) for g in b.get("groups", []))}
 
 
 # ---------------------------------------------------------------- 사업 금액 · 평가 비율 (T-10)

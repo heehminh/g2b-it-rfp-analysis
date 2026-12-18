@@ -434,10 +434,15 @@ class BundleTests(TestCase):
         self.client.force_login(u)
         Report.objects.create(month="2026-11", data=d)
         page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
+        self.assertIn("요구사항 묶음 비중 변화", page)   # 2026-12-18 부터 낱말 키워드 그림 대신
         self.assertIn("늘어난 요구사항 묶음", page)
+        self.assertIn("많이 넣는 기능 요구사항", page)
+        self.assertNotIn("주요 요구사항 키워드", page)
+        self.assertNotIn("키워드 비중 변화", page)
         self.assertIn("rp-bundles", page)
         self.assertIn("행정안전부 SW 개발보안 가이드 준수", page)
         d.pop("bundles")
         Report.objects.filter(month="2026-11").update(data=d)
         page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
         self.assertNotIn("늘어난 요구사항 묶음", page)
+        self.assertIn("키워드 비중 변화", page)   # 묶음이 없는 예전 리포트는 낱말 그림
