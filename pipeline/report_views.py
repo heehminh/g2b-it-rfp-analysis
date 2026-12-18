@@ -40,8 +40,11 @@ def report_view(request):
     month = request.GET.get("month", "")
     obj = Report.objects.filter(month=month).first() if MONTH.match(month) else (
         Report.objects.first())
-    ctx = {"months": months, "report": obj, "default_month": report.previous_month()}
+    ctx = {"months": months, "report": obj, "default_month": report.previous_month(),
+           "pending_months": report.in_progress_months() if months else set()}
     if obj:
+        # T-6: 그 달이 끝나기 전에 만든 리포트는 '진행 중(○일까지 자료)' — 달이 끝난 뒤 첫 매일 수집에서 다시 만들어짐
+        ctx.update(in_progress=report.made_before_month_end(obj), as_of=report.as_of(obj))
         d = report.without_ignored_watch(obj.data)   # 만든 뒤 '제외'한 업계 동향 용어는 2부에서도 뺌
         news = newstrend.current_definitions(newstrend.without_ignored(d.get("news") or {}))   # 만든 뒤 '제외'한 용어는 빼고, 설명은 지금 것으로
         kw_groups = _groups(d["keywords"], ("watch", "new", "up", "down", "gone"))

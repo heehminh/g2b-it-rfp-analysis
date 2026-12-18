@@ -101,7 +101,7 @@
 
   {% if d.policy %}{% with pol=d.policy %}
   <section class="rp-org rp-policy" aria-labelledby="rp-pol-h">
-    <h3 id="rp-pol-h" class="rp-sub">제도·지침 변화 <small>{{ pol.total }}건</small></h3>
+    <h3 id="rp-pol-h" class="rp-sub">제도·지침 변화 <small>{{ pol.total }}건{% if in_progress and pol.as_of and pol.as_of > d.as_of %} · {{ pol.as_of|slice:"5:7"|add:0 }}월 {{ pol.as_of|slice:"8:"|add:0 }}일까지 다시 셈{% endif %}</small></h3>
     {% if pol.items %}
     <p class="muted">공공 IT 제도·지침·법령 소식 (기사 {{ pol.articles|floatformat:"0g" }}건{% if pol.reports %} · 유관기관 보고서 {{ pol.reports }}건{% endif %}을 같은 발표끼리 묶음). <b>나옴</b> = 배포·시행된 것 → RFP 반영 검토, <b>진행 중</b> = 입법예고·추진 단계 → 지켜볼 것</p>
     <div class="table-scroll" tabindex="0" role="region" aria-label="제도·지침 변화 표">

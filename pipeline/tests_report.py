@@ -117,6 +117,27 @@ class ReportViewTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("u", password="pw")
 
+    def test_report_made_mid_month_is_marked_in_progress(self):
+        """T-6: 그 달이 끝나기 전에 만든 리포트는 '진행 중 · ○월 ○일까지 자료' (인쇄에도 나옴). 달이 끝난 뒤 만든 것은 표시 없음"""
+        report.generate("2026-12", today=date(2026, 12, 15))
+        report.generate("2026-11", today=date(2026, 12, 2))
+        self.client.force_login(self.user)
+        url = reverse("pipeline:report")
+        page = self.client.get(url, {"month": "2026-12"}).content.decode()
+        self.assertIn("진행 중 · 12월 15일까지 자료", page)
+        self.assertIn('2026-12 (진행 중)</option>', page)
+        self.assertIn('>2026-11</option>', page)
+        self.assertNotIn("진행 중 ·", self.client.get(url, {"month": "2026-11"}).content.decode())
+        d = Report.objects.get(month="2026-12").data                            # as_of 없는 예전 리포트는 생성 시각으로
+        d.pop("as_of")
+        from datetime import datetime, timezone as tz
+        Report.objects.filter(month="2026-12").update(data=d, generated=datetime(2026, 12, 10, 1, tzinfo=tz.utc))
+        self.assertIn("진행 중 · 12월 10일까지 자료", self.client.get(url, {"month": "2026-12"}).content.decode())
+        self.assertEqual(report.in_progress_months(), {"2026-12"})
+        Report.objects.filter(month="2026-12").update(generated=datetime(2027, 1, 2, 1, tzinfo=tz.utc))
+        self.assertNotIn("진행 중 ·", self.client.get(url, {"month": "2026-12"}).content.decode())
+        self.assertEqual(report.in_progress_months(), set())
+
     def test_requires_login(self):
         self.assertEqual(self.client.get(reverse("pipeline:report")).status_code, 302)
         self.assertEqual(self.client.post(reverse("pipeline:report_generate"), {"month": "2026-11"}).status_code, 302)

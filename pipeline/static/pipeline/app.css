@@ -357,6 +357,8 @@ td a { text-decoration:none; } td a:hover { text-decoration:underline; }
 .rp-hero h2 { color:#fff; font-size:clamp(1.6rem,4.2vw,2.4rem); margin:var(--s2) 0 var(--s1); border:0; }
 .rp-hero p { margin:0; color:#d6e2f5; }
 .rp-pill { display:inline-block; background:#1b9ad6; color:#fff; font-weight:700; padding:2px 14px; border-radius:999px; }
+.rp-pill.rp-pending { background:#f5b942; color:#3a2a00; margin-left:var(--s2); }
+.rp-hero .rp-pending-note { margin-top:var(--s2); color:#ffe3a3; font-size:var(--fs-sm); }
 .rp-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:var(--s4); padding:var(--s4) var(--s3) 0; }
 .rp-kpi { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2) var(--s3); }
 .rp-kpi-l { flex-basis:100%; font-size:var(--fs-lg); }

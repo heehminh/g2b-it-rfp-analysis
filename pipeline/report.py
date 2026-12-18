@@ -707,12 +707,25 @@ def previous_month(today: date | None = None) -> str:
     return month_str(add_months((today or date.today()).replace(day=1), -1))
 
 
+def as_of(obj: Report) -> date:
+    """리포트 자료 기준일 = 만든 날 (예전 리포트는 as_of 가 없어 생성 시각)"""
+    a = (obj.data or {}).get("as_of")
+    return date.fromisoformat(a) if a else timezone.localdate(obj.generated)
+
+
 def made_before_month_end(obj: Report) -> bool:
-    """그 달이 끝나기 전에 만든 리포트인가 (월중에 '이번 달까지' 보려고 만든 것)"""
-    end = add_months(month_start(obj.month), 1)
-    as_of = obj.data.get("as_of")
-    made = date.fromisoformat(as_of) if as_of else timezone.localdate(obj.generated)
-    return made < end
+    """그 달이 끝나기 전에 만든 리포트인가 (월중에 '이번 달까지' 보려고 만든 것 → 화면에 '진행 중', 달이 끝나면 ensure_monthly 가 다시 만듦)"""
+    return as_of(obj) < add_months(month_start(obj.month), 1)
+
+
+def in_progress_months() -> set:
+    """진행 중(그 달이 끝나기 전에 만든) 리포트의 월 — 대상 월 고르기 목록에 표시"""
+    out = set()
+    for month, a, gen in Report.objects.values_list("month", "data__as_of", "generated"):
+        made = date.fromisoformat(a) if a else timezone.localdate(gen)
+        if made < add_months(month_start(month), 1):
+            out.add(month)
+    return out
 
 
 def ensure_monthly(today: date | None = None) -> Report | None:

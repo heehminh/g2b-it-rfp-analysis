@@ -211,5 +211,6 @@ def month(month_d: date) -> dict:
             pub = next(p for p in PUBLISHERS if p in r.publisher)
             items.append({"title": r.title, "link": r.link, "press": pub, "publisher": pub, "day": r.day, "src": "report"})
     groups = group(items)
-    return {"items": groups[:TOP], "total": len(groups), "articles": len(items) - n_reports, "reports": n_reports,
+    return {"as_of": date.today().isoformat(),                 # 따로 다시 계산(--policy-only·'제외')하면 리포트 기준일보다 뒤일 수 있음
+            "items": groups[:TOP], "total": len(groups), "articles": len(items) - n_reports, "reports": n_reports,
             "show": SHOW, "hidden": max(0, min(len(groups), TOP) - SHOW)}

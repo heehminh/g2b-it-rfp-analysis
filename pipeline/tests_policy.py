@@ -115,6 +115,12 @@ class PolicyTests(TestCase):
         page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
         self.assertIn("제도·지침 변화", page)
         self.assertIn("공공 AI 서비스 UI·UX 가이드라인", page)
+        self.assertNotIn("까지 다시 셈", page)
+        d["as_of"], d["policy"]["as_of"] = "2026-11-20", "2026-11-25"     # T-6: 진행 중 리포트에 제도·지침만 나중에 다시 셈
+        Report.objects.filter(month="2026-11").update(data=d)
+        page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
+        self.assertIn("진행 중 · 11월 20일까지 자료", page)
+        self.assertIn("11월 25일까지 다시 셈", page)
         d.pop("policy")                                    # 예전 리포트: 칸을 숨김
         Report.objects.filter(month="2026-11").update(data=d)
         page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
