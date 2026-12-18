@@ -258,6 +258,18 @@ class ReportAiTests(TestCase):
         self.assertContains(page, "집계와 맞지 않아 뺀 문장 1개")
         self.assertContains(page, "줄어든 키워드(상담)를 반영 검토로 씀")
 
+    def test_terms_ignored_after_making_are_left_out(self):
+        from pipeline.models import HotTerm
+        HotTerm.objects.create(name="GLOBAL", status=HotTerm.Status.IGNORED)
+        data = {"keywords": {**self.KW, "watch": self.KW["watch"] + [
+            {"k": "GLOBAL", "prev": 6, "cur": 10, "share_prev": 1, "share_cur": 3}]}}
+        clean = report.without_ignored_watch(data)
+        self.assertEqual([r["k"] for r in clean["keywords"]["watch"]], ["GEO", "PQC"])
+        self.assertIn("GLOBAL", [r["k"] for r in data["keywords"]["watch"]])   # 저장본은 그대로
+        with mock.patch.object(llm, "chat", return_value="요약: '인증서'가 새로 나타남") as chat:
+            llm.report_ai(data, tries=1)
+        self.assertNotIn("GLOBAL", chat.call_args.args[0][1]["content"])
+
     def test_monthly_report_is_made_even_when_ai_fails(self):
         with mock.patch.object(llm, "available", return_value=True), \
                 mock.patch.object(llm, "report_ai", side_effect=llm.OllamaError("꺼짐")) as ai:

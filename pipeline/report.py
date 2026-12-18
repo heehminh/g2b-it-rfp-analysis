@@ -143,6 +143,22 @@ def watch_terms() -> list[tuple]:
     return [(name, aliases) for name, aliases, _cat in terms if not hotterms.is_noise(name)]   # '통해 AI'·'비상' 같은 잡음 꼴은 뺌
 
 
+def without_ignored_watch(data: dict) -> dict:
+    """저장된 리포트 data 에서 만든 뒤 '제외'한 업계 동향 용어를 2부 비교(keywords·keywords_all·by_biz 의 watch)에서 뺀 사본.
+    1부는 newstrend.without_ignored 가 같은 일을 함. 화면과 AI 해설이 이것을 씀"""
+    from .models import HotTerm
+    kws = [data.get("keywords") or {}, data.get("keywords_all") or {}, *(data.get("by_biz") or {}).values()]
+    names = {r["k"] for k in kws for r in k.get("watch", [])}
+    gone = set(HotTerm.objects.filter(status=HotTerm.Status.IGNORED, name__in=names).values_list("name", flat=True)) if names else set()
+    if not gone:
+        return data
+    strip = lambda k: {**k, "watch": [r for r in k.get("watch", []) if r["k"] not in gone]} if k else k
+    out = {**data, "keywords": strip(data.get("keywords")), "keywords_all": strip(data.get("keywords_all"))}
+    if data.get("by_biz"):
+        out["by_biz"] = {b: strip(k) for b, k in data["by_biz"].items()}
+    return out
+
+
 def _watch_hits(projects, sfr_only: bool, compiled) -> dict:
     """용어 → {사업 id: (요구사항 명칭, 용어 둘레 본문)}. 요구사항 명칭·정의·세부내용에서 찾고, 한 사업은 한 번만 센다"""
     hits = {name: {} for name, _c, _r in compiled}

@@ -703,6 +703,8 @@ def dropped_text(d) -> str:
 
 def report_ai(data: dict, model: str | None = None, tries: int = 2) -> dict:
     """리포트 data(report.build) → AI 해설 {summary, add, check, dropped, model, at, seconds}"""
+    from . import report
+    data = report.without_ignored_watch(data)   # 리포트를 만든 뒤 '제외'한 업계 동향 용어는 해설에도 쓰지 않음
     kw, bundles = data["keywords"], data.get("bundles")
     if not kw.get("enough") and not _uses_bundles(bundles):
         return {}

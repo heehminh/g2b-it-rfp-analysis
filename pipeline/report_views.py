@@ -42,7 +42,7 @@ def report_view(request):
         Report.objects.first())
     ctx = {"months": months, "report": obj, "default_month": report.previous_month()}
     if obj:
-        d = obj.data
+        d = report.without_ignored_watch(obj.data)   # 만든 뒤 '제외'한 업계 동향 용어는 2부에서도 뺌
         news = newstrend.current_definitions(newstrend.without_ignored(d.get("news") or {}))   # 만든 뒤 '제외'한 용어는 빼고, 설명은 지금 것으로
         kw_groups = _groups(d["keywords"], ("watch", "new", "up", "down", "gone"))
         all_groups = _groups(d["keywords_all"], ("new", "up", "down"))
