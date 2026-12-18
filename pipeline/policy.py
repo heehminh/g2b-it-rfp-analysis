@@ -22,7 +22,7 @@ DOC = re.compile(r"가이드라인|가이드북|지침|안내서|매뉴얼|(?<![
 # (찾을 말, 보일 이름) — 앞에서부터 처음 맞는 것
 ACTORS = [
     (r"행안부|행정안전부", "행정안전부"), (r"과기정통부|과학기술정보통신부|과기부", "과학기술정보통신부"),
-    (r"조달청", "조달청"), (r"개인정보위|개보위|개인정보보호위원회|개인정보 보호위원회", "개인정보보호위원회"),
+    (r"조달청", "조달청"), (r"개인정보위|개보위|개인정보\s?보호위원회|개인정보\s?보호법|개보법", "개인정보보호위원회"),
     (r"국정원|국가정보원", "국가정보원"), (r"디지털플랫폼정부|디플정", "디지털플랫폼정부위원회"),
     (r"기재부|기획재정부|재경부|재정경제부", "기획재정부"), (r"KISA|인터넷진흥원", "한국인터넷진흥원"), (r"\bNIA\b|지능정보사회진흥원", "한국지능정보사회진흥원"),
     (r"SPRi|소프트웨어정책연구소", "소프트웨어정책연구소"), (r"\bTTA\b|정보통신기술협회", "한국정보통신기술협회"),
@@ -39,6 +39,10 @@ PUBLISHERS = ("과학기술정보통신부", "행정안전부", "조달청", "�
               "디지털플랫폼정부위원회")
 LAW = re.compile(r"법|시행령|시행규칙|입법|(?<![가-힣])고시(?!스템|험|원)|개정안|법률안")
 RULE_DOC = re.compile(r"가이드라인|가이드북|지침|안내서|매뉴얼|기준|표준\s?계약")
+STRONG_RULE = re.compile(r"가이드라인|가이드북|지침|안내서|매뉴얼|표준\s?계약")   # '기준 마련'만으로는 지침인지 법령 설명인지 모름
+# 같은 기관이 같은 법령 문서를 다루면 핵심 글자 하나만 겹쳐도 같은 발표 ('개보위, AI개발 특례 시행령' ~ 'AI 개인정보 활용 특례 …시행령 개정안'),
+# 같은 지침류 문서(안내서·가이드라인 …)면 두 개 ('안전성 확보조치 기준 안내서 개정' ~ '안전조치 안내서 개정…취약점 점검')
+LAW_DOC = re.compile(r"시행령|시행규칙|법률안|개정안|(?<![가-힣])고시(?!스템|험|원)")
 PENDING = re.compile(r"입법\s?예고|의결|추진|검토|예정|연내|연말|만지작|문턱|논의|발의|착수|앞두|준비|필요|해야|촉구|건의")
 DONE = re.compile(r"배포|마련|공개|발표|시행|제정|확정|발간|개정(?!안)|내놨|나왔|선보|도입")
 _QUOTE = re.compile(r"[‘'“\"「『<《]([^’'”\"」』>》]{3,60})[’'”\"」』>》]")
@@ -73,7 +77,12 @@ def is_policy(title: str, press: str = "") -> bool:
 
 
 def kind(text: str) -> str:
-    return "법령" if LAW.search(text) and not RULE_DOC.search(text) else "지침" if RULE_DOC.search(text) else "법령" if LAW.search(text) else "제도"
+    """법령 / 지침 / 제도. 가이드라인·안내서 같은 말이 있으면 지침, 법·시행령이면 법령, '기준'만 있으면 제도(어느 쪽과도 묶일 수 있음)"""
+    if STRONG_RULE.search(text):
+        return "지침"
+    if LAW.search(text):
+        return "법령"
+    return "지침" if RULE_DOC.search(text) and not re.search(r"기준\s?(?:마련|제시|만든)", text) else "제도"
 
 
 def stage(text: str) -> str:
@@ -92,6 +101,16 @@ def _same_topic(a: set, b: set, strict: bool = False) -> bool:
     return (many and most) if strict else (many or most)
 
 
+def _score(a: dict, b: dict, similarity) -> float:
+    """두 기사가 같은 발표인 정도 (0 = 다름, 클수록 확실). 이을 때 큰 것부터 이음"""
+    if a["key"] and b["key"] and (a["key"] == b["key"] or similarity(a["key"], b["key"]) >= 0.8):
+        return 2.0
+    if not _same(a, b, similarity):
+        return 0.0
+    common = len(a["core"] & b["core"])
+    return max(common / (min(len(a["core"]), len(b["core"])) or 1), 0.01)
+
+
 def _same(a: dict, b: dict, similarity) -> bool:
     """두 기사가 같은 발표인가.
     - 문서 이름(따옴표 안)이 같으면 같음
@@ -105,6 +124,10 @@ def _same(a: dict, b: dict, similarity) -> bool:
         return False
     if a["who"] and b["who"] and a["who"] != b["who"]:
         return False
+    if a["who"] and a["who"] == b["who"]:
+        common = len(a["core"] & b["core"])
+        if (a["laws"] & b["laws"] and common) or (a["rules"] & b["rules"] and common >= 2):   # 같은 기관의 같은 문서 종류
+            return True
     return _same_topic(a["core"], b["core"], strict=bool(a["who"]) != bool(b["who"]))
 
 
@@ -123,9 +146,12 @@ def group(items: list[dict]) -> list[dict]:
     for it in sorted(items, key=lambda x: (x["day"], x["title"])):
         title = (it["title"] or "").strip()
         rows.append({"it": {**it, "title": title}, "key": _key(title), "core": _core(title), "kind": kind(title),
-                     "who": actor(title) or it.get("publisher", "")})
-    # 기사 두 개씩 비교해 같은 발표면 이음 (union-find). 한 묶음에만 붙여 보면 처리 순서에 따라 같은 발표가 둘로 갈림
+                     "who": actor(title) or it.get("publisher", ""), "laws": {_norm(m) for m in LAW_DOC.findall(title)},
+                     "rules": {_norm(m) for m in STRONG_RULE.findall(title)}})
+    # 기사 두 개씩 비교해 같은 발표면 이음 (union-find). 한 묶음에만 붙여 보면 처리 순서에 따라 같은 발표가 둘로 갈림.
+    # 확실한 쌍부터 잇고, 법령 묶음과 지침 묶음은 '제도' 기사(예: '…안전조치·위험평가 기준 마련')를 다리로 해서 합쳐지지 않게 함
     parent = list(range(len(rows)))
+    kinds = [{r["kind"]} - {"제도"} for r in rows]
 
     def root(i):
         while parent[i] != i:
@@ -133,10 +159,14 @@ def group(items: list[dict]) -> list[dict]:
             i = parent[i]
         return i
 
-    for i, a in enumerate(rows):
-        for j in range(i):
-            if root(i) != root(j) and _same(a, rows[j], similarity):
-                parent[root(i)] = root(j)
+    edges = sorted(((sc, i, j) for i, a in enumerate(rows) for j in range(i)
+                    if (sc := _score(a, rows[j], similarity))), key=lambda e: (-e[0], e[1], e[2]))
+    for _sc, i, j in edges:
+        ri, rj = root(i), root(j)
+        if ri == rj or len(kinds[ri] | kinds[rj]) > 1:
+            continue
+        parent[ri] = rj
+        kinds[rj] |= kinds[ri]
     groups = {}
     for i, r in enumerate(rows):
         groups.setdefault(root(i), {"items": []})["items"].append(r["it"])

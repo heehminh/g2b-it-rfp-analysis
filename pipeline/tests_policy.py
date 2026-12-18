@@ -70,6 +70,25 @@ class PolicyTests(TestCase):
         self.assertEqual(next(g for g in p["items"] if g["src"] == "report")["issuer"], "과학기술정보통신부")
         self.assertEqual(p["items"][0]["n"], 3)            # 기사 많은 순
 
+    def test_differently_worded_news_on_one_law_is_one_row(self):
+        """개인정보위 AI 특례 시행령: 기사마다 '특례'·'활용'·'개발' 중 한두 글자만 겹침 → 같은 기관·같은 법령 문서면 한 줄.
+        '…위험평가 기준 마련'('기준'만 있어 종류 미정)이 다리가 되어 안전성 확보조치 안내서(지침)까지 합쳐지면 안 됨"""
+        d = date(2026, 11, 23)
+        law = ["개보위, AI개발 특례 시행령 입법예고...내년 1월4일까지",
+               "AI 개인정보 활용 특례 구체화…개인정보위, 시행령 개정안 입법예고",
+               "AI 개발에 개인정보 활용 길 열려… 개인정보위, 개정 시행령 입법 예고",
+               "개인정보보호법 AI 특례 기준 만든다…시행령 개정안 입법예고",          # 기관 대신 법 이름
+               "개인정보위, AI 개발에 개인정보 활용 허용…강화된 안전조치·위험평가 기준 마련"]
+        guide = ["개인정보위, 위험 기반 안전조치 및 AI 보안을 강화하는 「개인정보의 안전성 확보조치 기준 안내서」 개정",
+                 "개인정보위, 안전조치 안내서 개정…취약점 점검 의무 등 해설 추가"]
+        for t in law + guide + ["\"스마트안경 촬영·녹음땐 알려야\"…개인정보위 가이드라인 추진"]:
+            art(t, d)
+        items = policy.month(date(2026, 11, 1))["items"]
+        self.assertEqual(sorted((g["n"], g["kind"]) for g in items), [(1, "지침"), (2, "지침"), (5, "법령")])
+        rows = {g["n"]: {g["title"], *(x["title"] for x in g["more"])} for g in items}
+        self.assertEqual(rows[5], set(law))
+        self.assertEqual(rows[2], set(guide))
+
     def test_report_page_and_policy_only_command(self):
         art("편리함 넘어 신뢰 목표… 행안부, ‘공공 AI 서비스 UI·UX 가이드라인’ 배포", date(2026, 11, 24))
         art("AI 에이전트 플랫폼 확산", date(2026, 11, 24))
