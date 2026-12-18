@@ -167,6 +167,32 @@ class NewsArticleTests(TestCase):
         self.assertEqual(moi[0]["desc"], "- 공공데이터 개방 확대 본문")
         self.assertEqual(len(other), 3)                                                  # IT 매체는 거르지 않음
 
+    def test_pipc_press_list_is_read_like_a_feed(self):
+        """개인정보위는 RSS 가 없어 누리집 보도자료 목록을 읽음 (평소 수집 2쪽, --pipc-since 로 지난 것)"""
+        from unittest import mock
+        from .sources import pipc
+
+        def page(*rows):
+            body = "".join(f'<tr><td> {n} </td><td class="boardTitle"> <a href="/np/cop/bbs/selectBoardArticle.do?bbsId=BS074&amp;mCode=C020010000&amp;nttId={n}">'
+                           f' {t} <span class="new">N</span> </a> </td> <td>신기술개인정보과</td> <td>{d}</td><td></td><td>1</td></tr>'
+                           for n, t, d in rows)
+            return (f"<table class=\"board\"><tbody>{body}</tbody></table>".encode(), {})
+        pages = {1: page((3, "기술환경 변화 등을 알기 쉽게 반영한 안전조치 안내서 개정", "2026-11-04"),
+                         (2, "개인정보위, 스마트 글래스 이용 시 유의사항 당부", "2026-10-09")),
+                 2: page((1, "옛 보도자료", "2026-09-30")), 3: page()}
+        with mock.patch.object(pipc, "fetch", side_effect=lambda url, **kw: pages[int(url.rsplit("=", 1)[1])]):
+            got = pipc.fetch_page(1)
+            self.assertEqual((got[0]["title"], got[0]["day"], got[0]["press"], got[0]["source"]),
+                             ("기술환경 변화 등을 알기 쉽게 반영한 안전조치 안내서 개정", date(2026, 11, 4),
+                              "개인정보보호위원회", "개인정보보호위원회 보도자료"))
+            self.assertEqual(got[0]["link"], "https://www.pipc.go.kr/np/cop/bbs/selectBoardArticle.do?bbsId=BS074&mCode=C020010000&nttId=3")
+            saved = []
+            r = pipc.backfill(date(2026, 10, 1), save=lambda items: saved.extend(items) or len(items))
+            self.assertEqual((r["pages"], r["new"]), (2, 2))                            # 2쪽에서 10월 1일보다 옛 글 → 멈춤
+            with mock.patch.object(news, "fetch", return_value=(b'<?xml version="1.0"?><rss><channel></channel></rss>', {})):
+                items = news.fetch_all()                                                  # 평소 수집에 들어감
+        self.assertEqual(sum(i["source"] == pipc.NAME for i in items), 3)
+
     def test_title_key_drops_google_press_tail(self):
         self.assertEqual(news.title_key("'모두의 AI' 15일 출시 - 경향신문", "경향신문"), news.title_key("'모두의 AI'  15일 출시!"))
 

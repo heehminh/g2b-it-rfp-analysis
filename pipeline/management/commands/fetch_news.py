@@ -8,6 +8,7 @@
 
 RSS 를 받을 때 ITFIND 유관기관 보고서(OrgReport, 리포트 1부 용어의 근거 자료)도 함께 받는다 (sources.itfind).
     python manage.py fetch_news --org-since 2025-01-01   # 지난 유관기관 보고서 채우기 (ITFIND 웹 목록 + 상세 요약, 몇 시간)
+    python manage.py fetch_news --pipc-since 2025-01-01  # 지난 개인정보위 보도자료 채우기 (누리집 목록, 1분쯤)
 
 피드는 최근 기사만 주므로(어떤 곳은 그날 것만) 하루 여러 번 받는 것이 좋다:
 매일 자동 수집(collect_daily)에 들어 있고, 따로 'schedule_task --install-news' 로 몇 시간마다 돌릴 수 있다.
@@ -42,6 +43,7 @@ class Command(BaseCommand):
         parser.add_argument("--restart", action="store_true", help="지난 기사 채우기를 처음부터 (다 받은 기간 기록 무시)")
         parser.add_argument("--stats", action="store_true", help="저장된 기사 수만 보기")
         parser.add_argument("--org-since", help="지난 유관기관 보고서 채우기 시작일 YYYY-MM-DD (ITFIND 웹 목록, 끝일은 --until)")
+        parser.add_argument("--pipc-since", help="지난 개인정보위 보도자료 채우기 시작일 YYYY-MM-DD (누리집 목록, 끝일은 --until)")
 
     def handle(self, *a, **o):
         if o["stats"]:
@@ -49,6 +51,8 @@ class Command(BaseCommand):
         log = lambda name, e: self.stderr.write(f"[{name}] 받지 못함: {e}")
         if o["org_since"]:
             return self.org_backfill(o["org_since"], o["until"], log)
+        if o["pipc_since"]:
+            return self.pipc_backfill(o["pipc_since"], o["until"], log)
         if o["since"]:
             try:
                 since = date.fromisoformat(o["since"])
@@ -100,6 +104,19 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(msg + " — 요청이 잇따라 실패해 멈췄습니다. 같은 명령을 다시 실행하면 이어서 받습니다."))
         else:
             self.stdout.write(self.style.SUCCESS(msg))
+
+    def pipc_backfill(self, since, until, log):
+        from ...sources import pipc
+        try:
+            since = date.fromisoformat(since)
+            until = date.fromisoformat(until) if until else None
+        except ValueError:
+            raise CommandError("날짜는 YYYY-MM-DD 로 적어 주세요.")
+        self.stdout.write(f"지난 개인정보위 보도자료 채우기: {since} ~ {until or date.today()} (이미 있는 것은 건너뜀)")
+        r = pipc.backfill(since, until, save=lambda items: articles.save_retry(items, log=log),
+                          progress=lambda p, day, k: (self.stdout.write(f"  {p}쪽 ({day} 까지)  새로 {k}건"), self.stdout.flush()))
+        self.stdout.write(self.style.SUCCESS(f"목록 {r['pages']}쪽에서 {r['listed']:,}건 → 새로 저장 {r['new']:,}건 · "
+                                             f"전체 {NewsArticle.objects.count():,}건"))
 
     def stats(self):
         self.stdout.write(f"전체 {NewsArticle.objects.count():,}건")

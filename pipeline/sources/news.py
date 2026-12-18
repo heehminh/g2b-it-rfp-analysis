@@ -146,6 +146,16 @@ def fetch_all(feeds=None, log=None) -> list[dict]:
                 continue
             seen |= keys
             items.append({**it, "source": name, "press": it.get("press") or name.split()[0]})
+    if feeds is None:                       # RSS 가 없는 곳: 누리집 게시판 목록 (개인정보위 보도자료)
+        from . import pipc
+        try:
+            for it in pipc.recent():
+                if ("l", it["link"]) not in seen:
+                    seen.add(("l", it["link"]))
+                    items.append(it)
+        except Exception as e:
+            if log:
+                log(pipc.NAME, e)
     return items
 
 
