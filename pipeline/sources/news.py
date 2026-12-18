@@ -40,14 +40,34 @@ FEEDS = {
     "IT비즈뉴스": "https://www.itbiznews.com/rss/allArticle.xml",
     "한국경제 IT": "https://www.hankyung.com/feed/it",
     "과기정통부 보도자료": "https://www.msit.go.kr/user/rss/rss.do?bbsSeqNo=94",
+    # 2026-12-18 더함 (T-7). 정책브리핑(korea.kr) RSS 는 404 라 부처 누리집 RSS 를 바로 받음. 개인정보위·NIA 는 RSS 없음
+    "행정안전부 보도자료": "https://www.mois.go.kr/gpms/view/jsp/rss/rss.jsp?ctxCd=1012",
+    "조달청 보도자료": "https://www.pps.go.kr/kor/rssFeed.do?boardId=00060",
+    "한국인터넷진흥원 보도자료": "https://kisa.or.kr/rss/402",
+    "아이티데일리": "https://www.itdaily.kr/rss/allArticle.xml",
+    "정보통신신문": "https://www.koit.co.kr/rss/allArticle.xml",
+    "테크M": "https://www.techm.kr/rss/allArticle.xml",
 }
+
+# 부처 보도자료 중 IT 와 상관없는 것(산불·가뭄·입찰동향 …)이 대부분인 곳은 제목에 IT·디지털 말이 있는 것만 받음 (용어가 흐려지지 않게).
+# 영어판 보도자료(조달청)도 뺌
+IT_TITLE = re.compile(r"정보화|디지털|전자정부|AI|인공지능|데이터|클라우드|소프트웨어|SW|시스템|플랫폼|정보보호|개인정보|보안|사이버|해킹|"
+                      r"네트워크|온라인|모바일|앱|누리집|홈페이지|전산|정보통신|ICT|IT|블록체인|메타버스|챗봇|지능형|스마트|"
+                      r"전자조달|나라장터|혁신제품|공공서비스|API|양자|반도체")
+IT_ONLY = {"행정안전부 보도자료", "조달청 보도자료"}
+
+
+def it_title(title: str) -> bool:
+    return bool(re.search(r"[가-힣]", title or "") and IT_TITLE.search(title or ""))
 
 GOOGLE = "Google 뉴스"
 GOOGLE_URL = "https://news.google.com/rss/search?q={q}&hl=ko&gl=KR&ceid=KR:ko"
 
 
 def _clean(s: str) -> str:
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
+    # 행안부 보도자료 요약에는 한글 편집기 내용이 HTML 주석(<!--[data-hwpjson]{…}-->)으로 수만 자 들어 있음 → 주석부터 뺌
+    s = re.sub(r"<!--.*?-->", " ", s or "", flags=re.S)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s))).strip()
 
 
 def parse_day(s: str) -> date | None:
@@ -61,6 +81,12 @@ def parse_day(s: str) -> date | None:
         return (d.astimezone(KST) if d.tzinfo else d).date()
     except (TypeError, ValueError, IndexError):
         pass
+    m = re.search(r"(\d{1,2})\s+(\d{1,2})월\s+(\d{4})", s)   # 행안부: '금, 18 12월 2026 12:00:00 KST'
+    if m:
+        try:
+            return date(int(m[3]), int(m[2]), int(m[1]))
+        except ValueError:
+            return None
     m = re.match(r"(\d{4})[-./](\d{1,2})[-./](\d{1,2})", s)
     if m:
         try:
@@ -111,6 +137,8 @@ def fetch_all(feeds=None, log=None) -> list[dict]:
                 log(name, e)
             continue
         for it in got:
+            if name in IT_ONLY and not it_title(it["title"]):
+                continue
             keys = {("t", title_key(it["title"]))} if it["title"] else set()
             if it["link"]:
                 keys.add(("l", it["link"]))

@@ -73,7 +73,7 @@ def is_policy(title: str, press: str = "") -> bool:
     t = title or ""
     if not DOC.search(t) or FOREIGN.search(t) or COLUMN.search(t) or BLOG.search(press or ""):
         return False
-    return bool(actor(t) or PUBLIC.search(t))
+    return bool(actor(t) or actor(press or "") or PUBLIC.search(t))   # 부처 보도자료 피드는 언론사 = 부처 이름(과기정통부·행정안전부 …)
 
 
 def kind(text: str) -> str:
@@ -201,7 +201,8 @@ def month(month_d: date) -> dict:
     items = []
     for a in NewsArticle.objects.filter(day__gte=start, day__lt=end).only("title", "link", "press", "day", "source"):
         if a.link not in ignored and is_policy(a.title, a.press):
-            items.append({"title": a.title, "link": a.link, "press": a.press or a.source, "day": a.day, "src": "news"})
+            items.append({"title": a.title, "link": a.link, "press": a.press or a.source, "day": a.day, "src": "news",
+                          **({"publisher": who} if (who := actor(a.press or "")) else {})})
     n_reports = 0
     for r in OrgReport.objects.filter(day__gte=start, day__lt=end).only("title", "link", "publisher", "day"):
         if (r.link not in ignored and any(p in (r.publisher or "") for p in PUBLISHERS) and DOC.search(r.title)

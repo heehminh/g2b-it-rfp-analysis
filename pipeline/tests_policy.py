@@ -37,6 +37,14 @@ class PolicyTests(TestCase):
             self.assertFalse(policy.is_policy(t), t)
         self.assertFalse(policy.is_policy("개인의 생성형 AI 모델 활용 가이드라인, 정부 방침", press="브런치스토리"))
 
+    def test_ministry_press_release_counts_its_feed_as_issuer(self):
+        """T-7: 부처 보도자료 피드 제목에는 부처 이름이 없는 일이 많음 → 언론사(=부처)로 주체를 봄"""
+        t = "소프트웨어사업 평가제도 개선 가이드라인 배포"
+        self.assertFalse(policy.is_policy(t, "전자신문"))
+        self.assertTrue(policy.is_policy(t, "조달청"))
+        art(t, date(2026, 11, 20), press="조달청")
+        self.assertEqual(policy.month(date(2026, 11, 1))["items"][0]["issuer"], "조달청")
+
     def test_stage_and_kind(self):
         self.assertEqual(policy.stage("행안부, '공공 AI 서비스 UI/UX 가이드라인' 마련"), "나옴")
         self.assertEqual(policy.stage("개보위, AI개발 특례 시행령 입법예고...내년 1월4일까지"), "진행 중")

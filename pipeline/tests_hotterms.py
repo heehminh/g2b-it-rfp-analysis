@@ -148,6 +148,24 @@ class NewsArticleTests(TestCase):
         self.assertEqual(news.parse_day("Mon, 14 Dec 2026 19:30:00 GMT"), date(2026, 12, 15))   # GMT → 한국 날짜
         self.assertIsNone(news.parse_day(""))
         self.assertIsNone(news.parse_day("언젠가"))
+        self.assertEqual(news.parse_day("금, 18 12월 2026 12:00:00 KST"), date(2026, 12, 18))   # 행안부 보도자료 RSS
+
+    def test_ministry_press_feeds_keep_only_it_titles_and_drop_hwp_json(self):
+        """T-7: 행안부·조달청 보도자료는 IT 말이 든 제목만, 영어판은 뺌. 요약 속 한글 편집기 주석(수만 자)은 지움"""
+        from unittest import mock
+        desc = "<![CDATA[<div><b>- 공공데이터 개방 확대</b></div><!--[data-hwpjson]{<br />\"documentPr\": {<br />\"dn\": \"test.hwp\"}-->본문]]>"
+        body = "".join(f"<item><title><![CDATA[{t}]]></title><link>https://m.kr/{i}</link><description>{desc}</description>"
+                       f"<pubDate>금, 18 12월 2026 12:00:00 KST</pubDate></item>"
+                       for i, t in enumerate(["인공지능(AI) 시대 필수 경쟁력, 공공데이터", "12월 가뭄 예·경보 발표",
+                                              "PPS Expands Global Cooperation through Digital Procurement"]))
+        data = (f'<?xml version="1.0"?><rss><channel>{body}</channel></rss>'.encode(), {})
+        with mock.patch.object(news, "fetch", return_value=data):
+            moi = news.fetch_all({"행정안전부 보도자료": "x"})
+            other = news.fetch_all({"테크M": "x"})
+        self.assertEqual([(i["title"], i["press"], i["day"]) for i in moi],
+                         [("인공지능(AI) 시대 필수 경쟁력, 공공데이터", "행정안전부", date(2026, 12, 18))])
+        self.assertEqual(moi[0]["desc"], "- 공공데이터 개방 확대 본문")
+        self.assertEqual(len(other), 3)                                                  # IT 매체는 거르지 않음
 
     def test_title_key_drops_google_press_tail(self):
         self.assertEqual(news.title_key("'모두의 AI' 15일 출시 - 경향신문", "경향신문"), news.title_key("'모두의 AI'  15일 출시!"))
