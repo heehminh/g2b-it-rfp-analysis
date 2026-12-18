@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from . import newstrend, report
-from .models import HotTerm, Report
+from .models import HotTerm, PolicyIgnore, Report
 
 MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
@@ -59,6 +59,7 @@ def report_view(request):
             d=d, one=report.overview(d["keywords"], d.get("fields"), d.get("sectors")) if d["keywords"].get("enough") else None, kw_groups=kw_groups, all_groups=all_groups, common_groups=common_groups,
             biz_cards=biz_cards, quad_cells=QUAD_CELLS,
             bud=report.budget_view(d["budget"]) if d.get("budget") else {},
+            pol_ignored=_policy_ignored(obj.month) if request.user.is_staff else [],   # 관리자: '제외'한 제도·지침 묶음 (되돌리기용)
             bun=d.get("bundles") or {}, bun_view=report.bundle_view(d["bundles"]) if d.get("bundles") else {},   # T-11 요구사항 묶음   # T-10 사업 금액·평가 비율 (2026-12-17 이전 리포트에는 없음)
         )
     return render(request, "pipeline/report.html", ctx)
@@ -144,3 +145,63 @@ def term_remove(request):
     messages.info(request, f"'{h.name}' 을(를) 업계 동향 용어에서 제거했습니다. 다시 수집해도 살아나지 않습니다.")
     back = request.POST.get("month", "")
     return redirect(reverse("pipeline:report") + (f"?month={back}" if MONTH.match(back) else ""))
+
+
+# ---------------------------------------------------------------- 제도·지침 변화: 잡음 묶음 제외·되돌리기 (관리자)
+
+def _policy_ignored(month: str) -> list[dict]:
+    """그 달에 '제외'한 묶음 [{rep, title, n}] (최근 제외한 것 먼저)"""
+    out = {}
+    for p in PolicyIgnore.objects.filter(month=month):
+        out.setdefault(p.rep, {"rep": p.rep, "title": p.title, "n": 0})["n"] += 1
+    return list(out.values())
+
+
+def _policy_back(month: str):
+    return redirect(reverse("pipeline:report") + f"?month={month}#rp-pol-h")
+
+
+@login_required
+@require_POST
+def policy_ignore(request):
+    """관리자: 리포트 '제도·지침 변화' 표에서 잡음 묶음을 '제외' — 묶음 기사 링크를 모두 저장해 다시 계산해도 안 나오게 하고,
+    그 달 표만 바로 다시 계산 (AI 해설 등 다른 칸은 그대로). 되돌리기는 표 아래 '제외한 묶음'에서"""
+    month = request.POST.get("month", "")
+    obj = get_object_or_404(Report, month=month) if MONTH.match(month) else None
+    if obj is None:
+        raise Http404("리포트 월이 올바르지 않습니다.")
+    if not request.user.is_staff:
+        messages.error(request, "관리자만 제외할 수 있습니다.")
+        return _policy_back(month)
+    link = request.POST.get("link", "")
+    g = next((g for g in (obj.data.get("policy") or {}).get("items", []) if g.get("link") == link), None)
+    if g is None:
+        messages.error(request, "그 묶음을 찾지 못했습니다. 이미 제외했거나 표가 새로 계산됐을 수 있습니다.")
+        return _policy_back(month)
+    links = g.get("links") or [link] + [x["link"] for x in g.get("more", [])]   # 'links' 없는 예전 리포트: 보이는 기사만
+    for x in dict.fromkeys(links):
+        PolicyIgnore.objects.update_or_create(link=x, defaults={"rep": link, "title": g["title"][:500], "month": month,
+                                                                "by": request.user})
+    report.add_policy(obj)
+    messages.info(request, f"제도·지침 변화에서 '{g['title'][:60]}' 묶음(기사 {len(set(links))}건)을 제외했습니다. 다시 계산해도 나오지 않습니다.")
+    return _policy_back(month)
+
+
+@login_required
+@require_POST
+def policy_restore(request):
+    """관리자: '제외'한 제도·지침 묶음을 되돌리고 그 달 표를 다시 계산"""
+    month = request.POST.get("month", "")
+    obj = get_object_or_404(Report, month=month) if MONTH.match(month) else None
+    if obj is None:
+        raise Http404("리포트 월이 올바르지 않습니다.")
+    if not request.user.is_staff:
+        messages.error(request, "관리자만 되돌릴 수 있습니다.")
+        return _policy_back(month)
+    n, _ = PolicyIgnore.objects.filter(rep=request.POST.get("rep", ""), month=month).delete()
+    if n:
+        report.add_policy(obj)
+        messages.info(request, f"제외했던 묶음(기사 {n}건)을 되돌렸습니다.")
+    else:
+        messages.error(request, "되돌릴 묶음을 찾지 못했습니다.")
+    return _policy_back(month)

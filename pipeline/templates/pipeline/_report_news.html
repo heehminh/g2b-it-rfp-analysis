@@ -105,16 +105,21 @@
     {% if pol.items %}
     <p class="muted">공공 IT 제도·지침·법령 소식 (기사 {{ pol.articles|floatformat:"0g" }}건{% if pol.reports %} · 유관기관 보고서 {{ pol.reports }}건{% endif %}을 같은 발표끼리 묶음). <b>나옴</b> = 배포·시행된 것 → RFP 반영 검토, <b>진행 중</b> = 입법예고·추진 단계 → 지켜볼 것</p>
     <div class="table-scroll" tabindex="0" role="region" aria-label="제도·지침 변화 표">
-    <table class="list rp-otable" id="rp-ptable"><tr><th scope="col">단계</th><th scope="col">내용</th><th scope="col">기관</th><th scope="col">기사</th><th scope="col">보도일</th></tr>
+    <table class="list rp-otable" id="rp-ptable"><tr><th scope="col">단계</th><th scope="col">내용</th><th scope="col">기관</th><th scope="col">기사</th><th scope="col">보도일</th>{% if user.is_staff %}<th scope="col" class="noprint"><span class="sr-only">관리</span></th>{% endif %}</tr>
     {% for g in pol.items %}<tr{% if forloop.counter > pol.show %} class="rp-extra"{% endif %}>
       <td><span class="rp-stage {% if g.stage == '나옴' %}done{% else %}pending{% endif %}">{{ g.stage }}</span> <span class="rp-cat">{{ g.kind }}</span></td>
       <td><a href="{{ g.link }}" target="_blank" rel="noopener noreferrer">{{ g.title|truncatechars:80 }}</a>{% if g.more %}<details class="rp-pol-more"><summary class="muted">같은 소식 {{ g.more|length }}건{% if g.n|add:"-1" > g.more|length %} 외{% endif %}</summary><ul>{% for x in g.more %}<li><a href="{{ x.link }}" target="_blank" rel="noopener noreferrer">{{ x.title|truncatechars:70 }}</a> <span class="muted">{{ x.press }}</span></li>{% endfor %}</ul></details>{% endif %}</td>
-      <td>{{ g.issuer|default:"-" }}</td><td class="num">{{ g.n }}</td><td class="num">{{ g.first|slice:"5:" }}{% if g.last != g.first %}~{{ g.last|slice:"5:" }}{% endif %}</td></tr>{% endfor %}
-    {% if pol.hidden %}<tr class="rp-more-row noprint"><td colspan="5">
+      <td>{{ g.issuer|default:"-" }}</td><td class="num">{{ g.n }}</td><td class="num">{{ g.first|slice:"5:" }}{% if g.last != g.first %}~{{ g.last|slice:"5:" }}{% endif %}</td>{% if user.is_staff %}
+      <td class="noprint"><form method="post" action="{% url 'pipeline:policy_ignore' %}" onsubmit="return confirm('이 묶음(기사 {{ g.n }}건)을 제도·지침 변화에서 제외할까요?\n다시 계산해도 나오지 않습니다. (표 아래 \'제외한 묶음\'에서 되돌릴 수 있음)')">{% csrf_token %}<input type="hidden" name="month" value="{{ report.month }}"><input type="hidden" name="link" value="{{ g.link }}">
+        <button type="submit" class="light small" aria-label="{{ g.title|truncatechars:40 }} 묶음 제외">제외</button></form></td>{% endif %}</tr>{% endfor %}
+    {% if pol.hidden %}<tr class="rp-more-row noprint"><td colspan="{% if user.is_staff %}6{% else %}5{% endif %}">
       <button type="button" class="light small rp-more" aria-controls="rp-ptable" aria-expanded="true" data-n="{{ pol.hidden }}">접기</button></td></tr>{% endif %}
     </table></div>
     <p class="muted">제목에 지침·가이드라인·안내서·시행령·개정안·입법예고·대가산정 등과 공공 IT 제도 기관(행안부·과기정통부·조달청·개인정보위·국정원·KISA·NIA 등) 또는 '공공·정부·전자정부·SW진흥법·조달'이 함께 나온 기사만. 해외 소식·블로그·칼럼 제외. 제목만 보고 자동으로 고르고 묶으므로 빠지거나 잘못 묶일 수 있음</p>
     {% else %}<p class="empty">해당 월 제도·지침 소식 없음</p>{% endif %}
+    {% if pol_ignored %}<details class="rp-how noprint"><summary>제외한 묶음 {{ pol_ignored|length }}개 (관리자)</summary>
+      <ul class="rp-pol-ign">{% for x in pol_ignored %}<li>{{ x.title|truncatechars:70 }} <span class="muted">기사 {{ x.n }}건</span>
+        <form method="post" action="{% url 'pipeline:policy_restore' %}">{% csrf_token %}<input type="hidden" name="month" value="{{ report.month }}"><input type="hidden" name="rep" value="{{ x.rep }}"><button type="submit" class="light small">되돌리기</button></form></li>{% endfor %}</ul></details>{% endif %}
   </section>
   {% endwith %}{% endif %}
 

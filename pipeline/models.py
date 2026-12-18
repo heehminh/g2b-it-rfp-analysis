@@ -407,6 +407,25 @@ class HotTerm(models.Model):
         return self.name
 
 
+class PolicyIgnore(models.Model):
+    """리포트 '제도·지침 변화' 표에서 관리자가 '제외'한 잡음 묶음의 기사 (기사·보고서 링크 하나에 한 줄).
+    다시 계산해도 이 링크들은 빼고 묶는다. 같은 묶음은 rep(제외할 때 대표 링크)로 모아 한꺼번에 되돌림"""
+    link = models.CharField("기사 링크", max_length=1000, unique=True)
+    rep = models.CharField("묶음 대표 링크", max_length=1000, db_index=True)
+    title = models.CharField("묶음 대표 제목", max_length=500)
+    month = models.CharField("리포트 월", max_length=7, db_index=True, help_text="YYYY-MM")
+    by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="제외한 사람", null=True, blank=True,
+                           on_delete=models.SET_NULL, related_name="+")
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "제도·지침 변화 제외"
+        ordering = ["-created"]
+
+    def __str__(self):
+        return f"{self.month} {self.title}"
+
+
 class NewsArticle(models.Model):
     """IT 뉴스 기사 (RSS·Google 뉴스 검색). 업계 동향 용어를 뽑고, 리포트 워드클라우드·용어 설명의 근거 기사로 쓴다.
     같은 기사는 링크나 제목(띄어쓰기·꼬리 언론사 이름 무시)이 같으면 한 번만 저장한다 (news.title_key)."""

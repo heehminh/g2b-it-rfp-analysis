@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from . import policy, report
-from .models import NewsArticle, OrgReport, Report
+from .models import NewsArticle, OrgReport, PolicyIgnore, Report
 
 
 def art(title, day, press="전자신문", n=[0]):
@@ -111,3 +111,50 @@ class PolicyTests(TestCase):
         Report.objects.filter(month="2026-11").update(data=d)
         page = self.client.get(reverse("pipeline:report"), {"month": "2026-11"}).content.decode()
         self.assertNotIn("제도·지침 변화", page)
+
+    def test_staff_can_ignore_a_noise_row_and_restore_it(self):
+        a1 = art("과기정통부 '에이전틱 AI 제로트러스트 안내서' 발간", date(2026, 11, 20))
+        a2 = art("과기정통부, 에이전틱 AI 제로트러스트 안내서 공개", date(2026, 11, 21))
+        art("편리함 넘어 신뢰 목표… 행안부, ‘공공 AI 서비스 UI·UX 가이드라인’ 배포", date(2026, 11, 24))
+        art("AI 에이전트 플랫폼 확산", date(2026, 11, 24))
+        d = report.build("2026-11", months=3)
+        d["ai"] = {"summary": ["남겨 둘 해설"]}
+        Report.objects.create(month="2026-11", data=d)
+        row = next(g for g in d["policy"]["items"] if "제로트러스트" in g["title"])
+        self.assertEqual((row["n"], set(row["links"])), (2, {a1.link, a2.link}))
+        url = reverse("pipeline:report")
+        user = get_user_model().objects.create_user("pol2", password="pw-Test-12345", is_active=True)
+        self.client.force_login(user)
+        self.assertNotIn("policy/ignore", self.client.get(url, {"month": "2026-11"}).content.decode())   # 일반 직원: 버튼 없음
+        self.client.post(reverse("pipeline:policy_ignore"), {"month": "2026-11", "link": row["link"]})
+        self.assertFalse(PolicyIgnore.objects.exists())                                                     # 일반 직원은 못 뺌
+        user.is_staff = True
+        user.save()
+        page = self.client.get(url, {"month": "2026-11"}).content.decode()
+        self.assertIn("policy/ignore", page)
+        r = self.client.post(reverse("pipeline:policy_ignore"), {"month": "2026-11", "link": row["link"]})
+        self.assertRedirects(r, url + "?month=2026-11#rp-pol-h", fetch_redirect_response=False)
+        self.assertEqual(set(PolicyIgnore.objects.values_list("link", flat=True)), {a1.link, a2.link})
+        d = Report.objects.get(month="2026-11").data
+        self.assertEqual([g["title"] for g in d["policy"]["items"]],
+                         ["편리함 넘어 신뢰 목표… 행안부, ‘공공 AI 서비스 UI·UX 가이드라인’ 배포"])
+        self.assertEqual(d["ai"]["summary"], ["남겨 둘 해설"])                                            # 다른 칸은 그대로
+        self.assertEqual(policy.month(date(2026, 11, 1))["total"], 1)                                     # 다시 계산해도 안 나옴
+        page = self.client.get(url, {"month": "2026-11"}).content.decode()
+        self.assertIn("제외한 묶음 1개", page)
+        self.client.post(reverse("pipeline:policy_restore"), {"month": "2026-11", "rep": row["link"]})
+        self.assertFalse(PolicyIgnore.objects.exists())
+        self.assertEqual(Report.objects.get(month="2026-11").data["policy"]["total"], 2)
+
+    def test_old_report_without_links_ignores_visible_articles(self):
+        a1 = art("과기정통부 '에이전틱 AI 제로트러스트 안내서' 발간", date(2026, 11, 20))
+        a2 = art("과기정통부, 에이전틱 AI 제로트러스트 안내서 공개", date(2026, 11, 21))
+        d = report.build("2026-11", months=3)
+        for g in d["policy"]["items"]:
+            g.pop("links")
+        Report.objects.create(month="2026-11", data=d)
+        self.client.force_login(get_user_model().objects.create_user("pol3", password="pw-Test-12345", is_active=True,
+                                                                     is_staff=True))
+        self.client.post(reverse("pipeline:policy_ignore"), {"month": "2026-11", "link": d["policy"]["items"][0]["link"]})
+        self.assertEqual(set(PolicyIgnore.objects.values_list("link", flat=True)), {a1.link, a2.link})
+        self.assertEqual(Report.objects.get(month="2026-11").data["policy"]["total"], 0)

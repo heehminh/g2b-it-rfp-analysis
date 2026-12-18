@@ -184,7 +184,8 @@ def group(items: list[dict]) -> list[dict]:
                     "stage": "나옴" if stages["나옴"] > stages["진행 중"] else "진행 중",
                     "n": len(xs), "first": min(x["day"] for x in xs).isoformat(), "last": max(x["day"] for x in xs).isoformat(),
                     "more": [{"title": x["title"], "link": x["link"], "press": x.get("press", "")}
-                             for x in sorted(xs, key=lambda x: x["day"], reverse=True) if x is not rep][:4]})
+                             for x in sorted(xs, key=lambda x: x["day"], reverse=True) if x is not rep][:4],
+                    "links": [x["link"] for x in xs]})             # 관리자가 '제외'하면 묶음 기사 모두를 뺌
     out.sort(key=lambda g: g["last"], reverse=True)          # 같은 기사 수면 최근 것 먼저
     out.sort(key=lambda g: -g["n"])
     return out
@@ -192,17 +193,19 @@ def group(items: list[dict]) -> list[dict]:
 
 def month(month_d: date) -> dict:
     """그 달(month_d 가 든 달)의 제도·지침 변화 → Report.data["policy"]"""
-    from .models import NewsArticle, OrgReport
+    from .models import NewsArticle, OrgReport, PolicyIgnore
     from .report import add_months
     start = month_d.replace(day=1)
     end = add_months(start, 1)
+    ignored = set(PolicyIgnore.objects.values_list("link", flat=True))   # 관리자가 잡음으로 '제외'한 묶음의 기사
     items = []
     for a in NewsArticle.objects.filter(day__gte=start, day__lt=end).only("title", "link", "press", "day", "source"):
-        if is_policy(a.title, a.press):
+        if a.link not in ignored and is_policy(a.title, a.press):
             items.append({"title": a.title, "link": a.link, "press": a.press or a.source, "day": a.day, "src": "news"})
     n_reports = 0
     for r in OrgReport.objects.filter(day__gte=start, day__lt=end).only("title", "link", "publisher", "day"):
-        if any(p in (r.publisher or "") for p in PUBLISHERS) and DOC.search(r.title) and not FOREIGN.search(r.title):
+        if (r.link not in ignored and any(p in (r.publisher or "") for p in PUBLISHERS) and DOC.search(r.title)
+                and not FOREIGN.search(r.title)):
             n_reports += 1
             pub = next(p for p in PUBLISHERS if p in r.publisher)
             items.append({"title": r.title, "link": r.link, "press": pub, "publisher": pub, "day": r.day, "src": "report"})
