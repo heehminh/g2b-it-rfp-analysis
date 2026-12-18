@@ -44,7 +44,7 @@ class Command(BaseCommand):
                 for key, label in (("summary", "요약"), ("add", "검토"), ("check", "점검")):
                     for line in ai[key]:
                         self.stdout.write(f"  {label}: {line}")
-                for line in ai["dropped"]:
-                    self.stdout.write(f"  (버림: 집계에 없는 숫자) {line}")
+                for d in ai["dropped"]:
+                    self.stdout.write(f"  버림 {llm.dropped_text(d)}")
             else:
                 self.stdout.write("AI 해설을 만들지 못했습니다 (비교할 요구사항이 부족하거나 모델 출력이 형식에 맞지 않음).")

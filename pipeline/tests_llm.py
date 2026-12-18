@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
+from django.conf import settings
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
@@ -115,7 +116,7 @@ class ReportAiTests(TestCase):
             "설명 문장은 버림", allowed={"5"})
         self.assertEqual(out["summary"], ["'대시보드'가 5개 사업에 새로 나타남"])
         self.assertEqual(out["add"], ["'대시보드 조회' 요구사항 반영 검토 필요"])
-        self.assertEqual(dropped, ["전체의 73%가 클라우드 전환을 요구함"])
+        self.assertEqual(dropped, [{"text": "전체의 73%가 클라우드 전환을 요구함", "why": "집계에 없는 숫자(73)"}])
 
     def test_polite_endings_become_report_style(self):
         out, _ = llm.parse_report("요약: 'AI'가 늘어났습니다. 비중이 높습니다\n검토: 'RAG' 요구사항을 검토해야 합니다", set())
@@ -131,7 +132,64 @@ class ReportAiTests(TestCase):
             "검토: '대시보드' 요구사항(예: 역할별 대시보드) 반영 검토 필요", {"0", "3"}, src)
         self.assertEqual(out["summary"], [])
         self.assertEqual(out["add"], ["'대시보드' 요구사항 반영 검토 필요", "'대시보드' 요구사항(예: 역할별 대시보드) 반영 검토 필요"])
-        self.assertEqual(dropped, ["'블록체인'이 늘어남"])
+        self.assertEqual(dropped, [{"text": "'블록체인'이 늘어남", "why": "집계에 없는 키워드(블록체인)"}])
+
+    KW = {"months": 3, "window": ["2026-10", "2026-12"], "prev_window": ["2026-07", "2026-09"],
+          "projects": 288, "prev_projects": 465, "enough": True,
+          "summary": ["비중이 줄어든 키워드는 DB 등입니다."],
+          "watch": [{"k": "GEO", "prev": 1, "cur": 2, "share_prev": 0, "share_cur": 1},
+                    {"k": "PQC", "prev": 0, "cur": 1, "share_prev": 0, "share_cur": 0}],
+          "new": [{"k": "인증서", "prev": 0, "cur": 8, "share_prev": 0, "share_cur": 3,
+                   "examples": [{"req": "도메인·인증서 구성"}]}],
+          "up": [{"k": "알림", "prev": 33, "cur": 36, "share_prev": 7, "share_cur": 12}],
+          # 사업 수는 늘었지만 비중은 줄어듦 (직전 구간 표본이 더 작을 때) → 줄어든 것
+          "down": [{"k": "전자결재", "prev": 13, "cur": 14, "share_prev": 13, "share_cur": 3},
+                   {"k": "DB", "prev": 39, "cur": 16, "share_prev": 8, "share_cur": 6,
+                    "examples": [{"req": "DB 이중화"}]}],
+          "gone": [{"k": "협업", "prev": 11, "cur": 0, "share_prev": 2, "share_cur": 0}]}
+
+    def test_facts_split_rising_and_falling(self):
+        facts, exs = llm.report_facts(self.KW)
+        up, down = facts.split("[줄어든 것")
+        self.assertIn("[늘어난 것", up)
+        for k in ("'인증서'", "'알림'", "'GEO'"):
+            self.assertIn(k, up)
+        for k in ("'전자결재' 비중 13%→3% (줄어듦", "'DB'", "'협업'"):
+            self.assertIn(k, down)
+        self.assertNotIn("'전자결재'", up)
+        self.assertNotIn("PQC", facts)        # 최근 1개 사업뿐인 동향 용어는 뺌
+        self.assertNotIn("입니다", facts)     # build 의 서술문(늘어남·줄어듦이 섞임)은 넣지 않음
+        self.assertIn("[DB, 줄어듦] DB 이중화", exs)
+        self.assertEqual(llm.report_dirs(self.KW), {"up": {"GEO", "인증서", "알림"}, "down": {"전자결재", "DB", "협업"},
+                                                    "sample": {"288", "465"}})
+
+    def test_lines_with_wrong_direction_are_dropped(self):
+        facts, exs = llm.report_facts(self.KW)
+        out, dropped = llm.parse_report(
+            "요약: 최근 3개월 사업 수가 465개에서 288개로 감소함\n"
+            "요약: 사업 규모가 감소했으나 신규 키워드가 늘어남\n"
+            "요약: '알림'·'전자결재' 등 기존 키워드 비중은 감소 추세임\n"
+            "요약: '알림'은 늘고 '전자결재'는 줄어듦\n"
+            "요약: '인증서'가 새로 나타남\n"
+            "요약: 'DB' 요구사항이 늘어남\n"
+            "요약: '전자결재' 비중이 줄어듦\n"
+            "검토: 'DB' 관련 요구사항 반영 검토 필요\n"
+            "검토: '인증서' 관련 요구사항(예: 도메인·인증서 구성) 반영 검토 필요\n"
+            "검토: 데이터 관련 요구사항 반영 검토 필요\n"
+            "점검: '알림' 요구사항이 아직 유효한지 확인 필요\n"
+            "점검: '전자결재' 요구사항이 아직 유효한지 확인 필요",
+            llm._nums(facts), facts + "\n" + exs, llm.report_dirs(self.KW))
+        self.assertEqual(out["summary"], ["'알림'은 늘고 '전자결재'는 줄어듦", "'인증서'가 새로 나타남", "'전자결재' 비중이 줄어듦"])
+        self.assertEqual(out["add"], ["'인증서' 관련 요구사항(예: 도메인·인증서 구성) 반영 검토 필요"])
+        self.assertEqual(out["check"], ["'전자결재' 요구사항이 아직 유효한지 확인 필요"])
+        self.assertEqual([d["why"] for d in dropped], ["분석한 사업 수(표본)를 동향으로 씀", "분석한 사업 수(표본)를 동향으로 씀",
+            "늘어난 키워드(알림)를 줄어들었다고 씀",
+            "줄어든 키워드(DB)를 늘어났다고 씀", "줄어든 키워드(DB)를 반영 검토로 씀",
+            "검토 줄에 집계 키워드가 없음", "늘어난 키워드(알림)를 노후 점검으로 씀"])
+
+    def test_old_dropped_lines_still_print(self):
+        self.assertEqual(llm.dropped_text("옛 줄 5%"), "(집계에 없는 숫자) 옛 줄 5%")
+        self.assertEqual(llm.dropped_text({"text": "줄", "why": "까닭"}), "(까닭) 줄")
 
     def make(self):
         for i in range(2):
@@ -145,13 +203,19 @@ class ReportAiTests(TestCase):
         obj = self.make()
         facts, _ = llm.report_facts(obj.data["keywords"])
         self.assertIn("'대시보드'", facts)
-        with mock.patch.object(llm, "chat", return_value="요약: '대시보드'가 새로 나타남\n점검: '상담' 요구사항 유지 여부 확인"):
+        with mock.patch.object(llm, "chat", return_value="요약: '대시보드'가 새로 나타남\n점검: '상담' 요구사항 유지 여부 확인\n"
+                                                          "검토: '상담' 요구사항 반영 검토 필요") as chat:
             self.assertTrue(report.add_ai(obj))
+        self.assertEqual(chat.call_args.args[1], settings.REPORT_MODEL)
         ai = Report.objects.get(month="2026-11").data["ai"]
         self.assertEqual((ai["summary"], ai["check"]), (["'대시보드'가 새로 나타남"], ["'상담' 요구사항 유지 여부 확인"]))
+        self.assertEqual(ai["dropped"], [{"text": "'상담' 요구사항 반영 검토 필요", "why": "줄어든 키워드(상담)를 반영 검토로 씀"}])
         from django.contrib.auth import get_user_model
         self.client.force_login(get_user_model().objects.create_user("u", password="x"))
-        self.assertContains(self.client.get("/report/?month=2026-11"), "AI 해설")
+        page = self.client.get("/report/?month=2026-11")
+        self.assertContains(page, "AI 해설")
+        self.assertContains(page, "집계와 맞지 않아 뺀 문장 1개")
+        self.assertContains(page, "줄어든 키워드(상담)를 반영 검토로 씀")
 
     def test_monthly_report_is_made_even_when_ai_fails(self):
         with mock.patch.object(llm, "available", return_value=True), \

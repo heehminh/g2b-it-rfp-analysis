@@ -45,7 +45,9 @@
 <ul>{% for line in d.ai.summary %}<li>{{ line }}</li>{% endfor %}</ul>
 {% if d.ai.add %}<h5>RFP 반영 검토</h5><ul>{% for line in d.ai.add %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
 {% if d.ai.check %}<h5>기존 RFP 노후 요구 점검</h5><ul>{% for line in d.ai.check %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
-<p class="muted">집계 수치 기반 초안. 그래프와 대조 필요</p></div>
+<p class="muted">집계 수치 기반 초안. 그래프와 대조 필요</p>
+{% if d.ai.dropped %}<details class="rp-ai-dropped"><summary class="muted">집계와 맞지 않아 뺀 문장 {{ d.ai.dropped|length }}개</summary>
+<ul class="muted">{% for x in d.ai.dropped %}<li>{% if x.why %}<b>{{ x.why }}</b> — {{ x.text }}{% else %}{{ x }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}</div>
 </details>{% endif %}
 {% if bun.groups %}<details class="rp-dcard rp-bundles"><summary><span class="rp-dt">요구사항 묶음</span><b class="rp-dn">{{ bun.groups|length }}<small>개 분류</small></b><span class="rp-dh">기능·보안·품질·성능 등 분류별 많이 넣는·늘어난·줄어든 요구사항과 실제 문장</span></summary>
 <div class="rp-dbody">{% for g in bun.groups %}<section class="rp-bgroup"><h4>{{ g.label }}</h4><div class="rp-kw">

@@ -451,55 +451,96 @@ def write_baseline(text: str, model: str | None = None) -> dict:
 # ---------------------------------------------------------------- 리포트 해설
 
 REPORT_SYSTEM = """너는 공공기관 정보화사업 제안요청서(RFP)를 쓰는 발주 담당자에게 월간 동향을 보고하는 담당자다.
-아래 '집계'는 다른 기관 제안요청서의 기능 요구사항 명칭을 세어 계산한 결과다.
+아래 '집계'는 다른 기관 제안요청서의 요구사항 명칭을 세어 계산한 결과다.
+집계는 [늘어난 것]과 [줄어든 것] 두 묶음으로 나뉘어 있다. 늘어남·줄어듦은 사업 수가 아니라 '비중'으로 판단한 것이다.
 
 출력 형식 (각 줄은 아래 머리말 중 하나로 시작한다. 다른 줄은 쓰지 않는다):
 요약: (이번 달 동향 한 줄) — 3~4줄
-검토: (내 RFP에 넣을지 검토할 요구사항 한 줄) — 2~3줄
-점검: (내 RFP에 아직 있다면 낡았는지 확인할 요구사항 한 줄) — 1~2줄
+검토: (내 RFP에 넣을지 검토할 요구사항 한 줄) — 2~3줄. 반드시 [늘어난 것]의 키워드만 쓴다
+점검: (내 RFP에 아직 있다면 낡았는지 확인할 요구사항 한 줄) — 1~2줄. 반드시 [줄어든 것]의 키워드만 쓴다
 
 규칙:
 - 공문서·제안요청서 개조식으로 쓴다. 끝맺음은 '~함', '~임', '~됨', '~필요' 같은 명사형으로 하고 '~합니다', '~입니다'를 쓰지 않는다.
+- [줄어든 것]의 키워드를 '늘어남'·'반영 검토'로 쓰지 않는다. [늘어난 것]의 키워드를 '줄어듦'·'점검'으로 쓰지 않는다.
+- '비교' 줄의 사업 수는 분석한 표본의 크기다. 사업 수·사업 규모가 늘었다·줄었다고 쓰지 않는다.
+- 집계에 없는 해석('~로 전환되는 경향', '구체화 추세', '범위 확장')을 덧붙이지 않는다. 늘어남·줄어듦만 쓴다.
 - 숫자는 '집계'에 있는 숫자만 쓴다. 새 숫자를 계산하거나 지어내지 않는다.
-- 키워드는 작은따옴표로 묶는다 (예: '전자결재').
+- 키워드는 작은따옴표로 묶는다 (예: '전자결재'). '검토'·'점검' 줄에는 집계의 키워드를 하나 이상 작은따옴표로 쓴다.
 - '검토'·'점검' 줄은 '요구사항 예시'에 나온 실제 표현을 참고해 구체적인 요구사항 이름으로 쓴다. '(예: …)'를 쓸 때는 요구사항 예시의 이름을 그대로 옮긴다.
 - 집계에 없는 기술 동향, 원인, 전망을 덧붙이지 않는다.
 - 한 줄에는 한 가지 내용만 쓴다. 문장을 이어 붙이지 않는다.
 
 출력 예시 (형식만 참고. 키워드와 숫자는 반드시 집계에서 가져온다):
-요약: 업계 동향 용어 중 '키워드A'·'키워드B' 요구사항이 늘어남
+요약: 업계 동향 용어 중 '키워드A'·'키워드B' 비중이 늘어남
 요약: 새로 나온 키워드 중 '키워드C'가 가장 많음
 요약: '키워드D' 비중이 줄어듦
 검토: '키워드C' 관련 요구사항(예: 키워드C 기반 조회 기능) 반영 검토 필요
-점검: '키워드E' 요구사항이 아직 유효한지 확인 필요"""
+점검: '키워드D' 요구사항이 아직 유효한지 확인 필요"""
 
 REPORT_TAGS = {"요약": "summary", "검토": "add", "점검": "check"}
 _NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
+REPORT_WATCH_MIN = 2  # 업계 동향 용어는 최근 구간 사업이 이만큼 이상일 때만 (0→1개 사업짜리는 방향을 말하기 어려움)
+# 줄어든 키워드로 '늘어남'을 말하는 요약 줄 / 늘어난 키워드로 '줄어듦'을 말하는 줄을 가려내는 말
+_UP_WORDS = re.compile(r"늘어|늘었|늘고|늘며|증가|새로|등장|확대|상승|올랐|오름|많아")
+_DOWN_WORDS = re.compile(r"줄어|줄었|줄고|줄며|감소|사라|소멸|축소|하락|내렸|내림|적어")
+_SAMPLE_TREND = re.compile(r"사업\s*(?:수|규모|건수|개수)\S{0,2}\s*.{0,15}?(?:늘|줄|증가|감소|급증|급감|확대|축소)")
 
 
 def _nums(text: str) -> set:
     return {n.replace(",", "") for n in _NUM.findall(text)}
 
 
+def _share_up(r: dict) -> bool:
+    """비중으로 본 방향 (사업 수는 구간마다 표본 크기가 달라 '13→14개 사업'인데 비중은 13%→3% 인 일이 있음)"""
+    a, b = r.get("share_prev", 0), r.get("share_cur", 0)
+    return b > a if a != b else r["cur"] > r["prev"]
+
+
+def _report_groups(kw: dict, n: int = 5) -> dict:
+    """{"up": [(이름, 행들)], "down": [(이름, 행들)]} — 해설 입력을 늘어난 것·줄어든 것으로 나눔"""
+    watch = [r for r in kw.get("watch", []) if r["share_cur"] != r["share_prev"] or r["cur"] != r["prev"]]
+    up_w = [r for r in watch if _share_up(r) and r["cur"] >= REPORT_WATCH_MIN]
+    down_w = [r for r in watch if not _share_up(r) and r["prev"] >= REPORT_WATCH_MIN]
+    groups = {"up": [("업계 동향 용어(비중 늘어남)", up_w), ("신규 키워드", kw.get("new", [])),
+                     ("증가 키워드", kw.get("up", []))],
+              "down": [("업계 동향 용어(비중 줄어듦)", down_w), ("감소 키워드", kw.get("down", [])),
+                       ("소멸 키워드", kw.get("gone", []))]}
+    return {d: [(name, rows[:n]) for name, rows in g if rows[:n]] for d, g in groups.items()}
+
+
+def report_dirs(kw: dict, n: int = 5) -> dict:
+    """{"up": {키워드}, "down": {키워드}, "sample": {두 구간 사업 수}} — 해설 입력에 넣은 키워드의 방향과 표본 크기
+    (parse_report 가 줄을 가려낼 때 씀. 지난 문서 채우기로 표본이 102→437개처럼 흔들려 모델이 '사업 급증'으로 씀)"""
+    out = {d: {r["k"] for _name, rows in g for r in rows} for d, g in _report_groups(kw, n).items()}
+    return {**out, "sample": {str(kw["projects"]), str(kw["prev_projects"])}}
+
+
+def _fmt(r: dict, up: bool) -> str:
+    sign = "늘어남" if up else "줄어듦"
+    return f"'{r['k']}' 비중 {r['share_prev']}%→{r['share_cur']}% ({sign}, 사업 {r['prev']}→{r['cur']}개)"
+
+
 def report_facts(kw: dict, n: int = 5) -> tuple[str, str]:
-    """(집계 글, 요구사항 예시 글) — 모델에 줄 입력"""
+    """(집계 글, 요구사항 예시 글) — 모델에 줄 입력.
+    늘어난 것·줄어든 것을 나눠 주고(섞어 주면 작은 모델이 줄어든 키워드를 '반영 검토'로 씀), 방향은 비중으로 표시.
+    report.build 의 서술문(kw["summary"])은 늘어남·줄어듦이 한 문단에 섞이고 '~입니다' 체라 넣지 않음"""
     lines = [f"비교: 최근 {kw['months']}개월({kw['window'][0]}~{kw['window'][1]}) 사업 {kw['projects']}개 vs "
              f"직전 {kw['months']}개월({kw['prev_window'][0]}~{kw['prev_window'][1]}) 사업 {kw['prev_projects']}개"]
-    lines += [f"- {s}" for s in kw.get("summary", [])]
-    label = {"watch": "업계 동향 용어", "new": "신규 키워드", "up": "증가 키워드", "down": "감소 키워드", "gone": "소멸 키워드"}
     ex_lines, seen = [], set()
-    for key, name in label.items():
-        rows = [r for r in kw.get(key, []) if key != "watch" or r["cur"] != r["prev"]][:n]
-        if not rows:
+    groups = _report_groups(kw, n)
+    for d, title in (("up", "[늘어난 것 — '요약'·'검토'에 씀]"), ("down", "[줄어든 것 — '요약'·'점검'에만 씀. '검토'에 쓰지 않음]")):
+        if not groups[d]:
             continue
-        lines.append(f"{name}: " + ", ".join(
-            f"'{r['k']}' {r['prev']}→{r['cur']}개 사업({r['share_prev']}%→{r['share_cur']}%)" for r in rows))
-        for r in rows[:3]:
-            for e in r.get("examples", [])[:1]:
-                t = (e.get("req") or "").strip()
-                if t and t not in seen:
-                    seen.add(t)
-                    ex_lines.append(f"- [{r['k']}] {t}" + (f": {e['text'][:80]}" if e.get("text") else ""))
+        lines.append(title)
+        for name, rows in groups[d]:
+            lines.append(f"{name}: " + ", ".join(_fmt(r, d == "up") for r in rows))
+            for r in rows[:3]:
+                for e in r.get("examples", [])[:1]:
+                    t = (e.get("req") or "").strip()
+                    if t and t not in seen:
+                        seen.add(t)
+                        ex_lines.append(f"- [{r['k']}, {'늘어남' if d == 'up' else '줄어듦'}] {t}"
+                                        + (f": {e['text'][:80]}" if e.get("text") else ""))
     if kw.get("small"):
         lines.append(f"주의: 구간별 사업이 {kw['small_sample']}개보다 적어 방향만 참고")
     return "\n".join(lines), "\n".join(ex_lines)
@@ -551,11 +592,40 @@ def _split(body: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-def parse_report(output: str, allowed: set, source: str | None = None) -> tuple[dict, list[str]]:
-    """모델 출력 → ({summary, add, check}, 버린 줄).
+def _direction_problem(tag: str, keys: list[str], body: str, dirs: dict) -> str:
+    """줄의 키워드 방향이 어긋나면 그 까닭, 맞으면 ''"""
+    sample = dirs.get("sample")
+    if (sample and sample <= _nums(body)) or _SAMPLE_TREND.search(body):
+        return "분석한 사업 수(표본)를 동향으로 씀"
+    up = [k for k in keys if k in dirs["up"]]
+    down = [k for k in keys if k in dirs["down"]]
+    if tag == "add":
+        if not keys:
+            return "검토 줄에 집계 키워드가 없음"
+        if down and not up:
+            return f"줄어든 키워드({', '.join(down)})를 반영 검토로 씀"
+    elif tag == "check":
+        if not keys:
+            return "점검 줄에 집계 키워드가 없음"
+        if up and not down:
+            return f"늘어난 키워드({', '.join(up)})를 노후 점검으로 씀"
+    elif keys:  # 방향 낱말이 한쪽뿐이면 그 줄의 키워드는 모두 그 방향이어야 함 ('A'·'B' 비중 감소 — A 가 늘어난 것이면 틀림)
+        says_up, says_down = bool(_UP_WORDS.search(body)), bool(_DOWN_WORDS.search(body))
+        if down and says_up and not says_down:
+            return f"줄어든 키워드({', '.join(down)})를 늘어났다고 씀"
+        if up and says_down and not says_up:
+            return f"늘어난 키워드({', '.join(up)})를 줄어들었다고 씀"
+    return ""
+
+
+def parse_report(output: str, allowed: set, source: str | None = None,
+                 dirs: dict | None = None) -> tuple[dict, list[dict]]:
+    """모델 출력 → ({summary, add, check}, 버린 줄 [{text, why}]).
     - 집계에 없는 숫자가 들어간 줄은 버림
     - source(집계+예시 글)가 있으면: 작은따옴표로 묶은 키워드가 그 글에 없으면 버리고,
-      '(예: …)' 가 실제 요구사항 예시에 없는 표현이면 괄호만 지움 (모델이 지어낸 예시)"""
+      '(예: …)' 가 실제 요구사항 예시에 없는 표현이면 괄호만 지움 (모델이 지어낸 예시)
+    - dirs(report_dirs)가 있으면: 검토 줄은 늘어난 키워드, 점검 줄은 줄어든 키워드여야 하고,
+      요약 줄이 줄어든 키워드를 '늘어남'으로(또는 반대로) 쓰면 버림"""
     out, dropped = {v: [] for v in REPORT_TAGS.values()}, []
     t = re.sub(r"<think>.*?</think>", "", output or "", flags=re.S)
     for line in t.splitlines():
@@ -563,20 +633,33 @@ def parse_report(output: str, allowed: set, source: str | None = None) -> tuple[
         m = re.match(r"^(요약|검토|점검)\s*[:：]\s*(.+)$", line)
         if not m:
             continue
+        tag = REPORT_TAGS[m.group(1)]
         for body in _split(m.group(2)):
             body = gaejosik(body)
+            keys = re.findall(r"'([^']+)'", body)
             if source is not None:
                 ex = re.search(r"\s*\(예\s*[:：]\s*([^)]*)\)", body)
                 if ex and ex.group(1).strip() not in source:
                     body = (body[:ex.start()] + body[ex.end():]).strip()
-                if any(k not in source for k in re.findall(r"'([^']+)'", body)):
-                    dropped.append(body)
+                bad = [k for k in keys if k not in source]
+                if bad:
+                    dropped.append({"text": body, "why": f"집계에 없는 키워드({', '.join(bad)})"})
                     continue
-            if _nums(body) - allowed:
-                dropped.append(body)
+            extra = _nums(body) - allowed
+            if extra:
+                dropped.append({"text": body, "why": f"집계에 없는 숫자({', '.join(sorted(extra))})"})
                 continue
-            out[REPORT_TAGS[m.group(1)]].append(body)
+            why = _direction_problem(tag, keys, body, dirs) if dirs is not None else ""
+            if why:
+                dropped.append({"text": body, "why": why})
+                continue
+            out[tag].append(body)
     return out, dropped
+
+
+def dropped_text(d) -> str:
+    """버린 줄 한 개 → 'why: text' (예전 리포트는 문자열만 저장됨)"""
+    return f"({d['why']}) {d['text']}" if isinstance(d, dict) else f"(집계에 없는 숫자) {d}"
 
 
 def report_ai(data: dict, model: str | None = None, tries: int = 2) -> dict:
@@ -585,18 +668,20 @@ def report_ai(data: dict, model: str | None = None, tries: int = 2) -> dict:
     if not kw.get("enough"):
         return {}
     facts, exs = report_facts(kw)
+    dirs = report_dirs(kw)
     allowed = _nums(facts) | {str(i) for i in range(1, 11)}  # 1~10 은 '2개 사업' 같은 서술에 흔해서 허용
     user = f"집계:\n{facts}" + (f"\n\n요구사항 예시 (실제 제안요청서):\n{exs}" if exs else "")
     model = model or settings.REPORT_MODEL
     t0 = time.time()
-    best, dropped = None, []
+    best, best_dropped = None, []
     for _ in range(tries):
         raw = chat([{"role": "system", "content": REPORT_SYSTEM}, {"role": "user", "content": user}],
                    model, temperature=0.2, num_predict=700)
-        parsed, dropped = parse_report(raw, allowed, facts + "\n" + exs)
+        parsed, dropped = parse_report(raw, allowed, facts + "\n" + exs, dirs)
         if best is None or sum(map(len, parsed.values())) > sum(map(len, best.values())):
-            best = parsed
+            best, best_dropped = parsed, dropped
         if len(parsed["summary"]) >= 2 and (parsed["add"] or parsed["check"]) and not dropped:
+            best, best_dropped = parsed, dropped
             break
-    return {**best, "dropped": dropped, "model": model, "at": timezone.now().isoformat(timespec="seconds"),
+    return {**best, "dropped": best_dropped, "model": model, "at": timezone.now().isoformat(timespec="seconds"),
             "seconds": round(time.time() - t0, 1)}
