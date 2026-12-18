@@ -106,8 +106,19 @@ def tokens(text: str, vocab=None) -> set:
     return out
 
 
-def _excerpt(text: str) -> str:
+# 세부내용 원문의 글머리표 ('ㅇ 주요 서비스는 …', '… 지원 ㅇ 백업은 …'): 맨 앞은 지우고, 중간 것은 ' · ' 로
+_LEAD_BULLET = re.compile(r"^(?:(?:[◦○￮❍•·■□◯●▪∘-]|ㅇ(?=\s))\s*)+")
+_MID_BULLET = re.compile(r"\s+(?:[◦○￮❍•■□◯●▪∘]|ㅇ)\s+")
+
+
+def clean_bullets(text: str) -> str:
+    """요구사항 예시 글의 글머리표 정리 (리포트 화면·AI 해설 입력). 예전에 저장한 리포트에도 화면에서 씀"""
     t = re.sub(r"\s+", " ", text or "").strip()
+    return _MID_BULLET.sub(" · ", _LEAD_BULLET.sub("", t)).strip()
+
+
+def _excerpt(text: str) -> str:
+    t = clean_bullets(text)
     return t if len(t) <= EXCERPT else t[:EXCERPT].rstrip() + "…"
 
 

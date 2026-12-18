@@ -556,6 +556,7 @@ def report_facts(kw: dict, n: int = 5, bundles: dict | None = None) -> tuple[str
     늘어난 것·줄어든 것을 나눠 주고(섞어 주면 작은 모델이 줄어든 키워드를 '반영 검토'로 씀), 방향은 비중으로 표시.
     bundles(report.bundles)가 있으면 낱말 키워드 대신 요구사항 묶음(분류·기관 비중·실제 요구사항 문장).
     report.build 의 서술문(kw["summary"])은 늘어남·줄어듦이 한 문단에 섞이고 '~입니다' 체라 넣지 않음"""
+    from . import report
     win = f"최근 {kw['months']}개월({kw['window'][0]}~{kw['window'][1]})", f"직전 {kw['months']}개월({kw['prev_window'][0]}~{kw['prev_window'][1]})"
     if _uses_bundles(bundles):
         lines = [f"비교: {win[0]} 기관 {bundles['orgs']}곳(사업 {bundles['projects']}개) vs "
@@ -576,8 +577,9 @@ def report_facts(kw: dict, n: int = 5, bundles: dict | None = None) -> tuple[str
                     t = (e.get("req") or "").strip()
                     if t and t not in seen:
                         seen.add(t)
-                        ex_lines.append(f"- [{r['k']}, {'늘어남' if d == 'up' else '줄어듦'}] {t}"
-                                        + (f": {e['text'][:80]}" if e.get("text") else ""))
+                        body = report.clean_bullets(e.get("text") or "")[:80]   # 원문 글머리표('ㅇ')를 모델이 예시에 그대로 옮김
+                        ex_lines.append(f"- [{r['k']}, {'늘어남' if d == 'up' else '줄어듦'}] {report.clean_bullets(t)}"
+                                        + (f": {body}" if body else ""))
     if kw.get("small"):
         lines.append(f"주의: 구간별 사업이 {kw['small_sample']}개보다 적어 방향만 참고")
     return "\n".join(lines), "\n".join(ex_lines)

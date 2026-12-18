@@ -1,6 +1,6 @@
 {# 요구사항 묶음 한 목록 (2부 자세히 보기 '요구사항 묶음' 카드). rows = 묶음 목록, label·hint #}
-<div class="rp-kwbox"><h5>{{ label }}</h5>{% if hint %}<p class="muted">{{ hint }}</p>{% endif %}
+{% load ui %}<div class="rp-kwbox"><h5>{{ label }}</h5>{% if hint %}<p class="muted">{{ hint }}</p>{% endif %}
 {% if rows %}<ul class="rp-kwlist">{% for r in rows %}<li><details><summary>{% if r.label and show_label %}<em class="rp-cat">{{ r.label }}</em> {% endif %}{% if r.sector %}<em class="rp-cat rp-sec-tag">{{ r.sector }} 위주</em> {% endif %}<b>{{ r.k }}</b> <span class="muted">기관 {{ r.prev_orgs }}→{{ r.orgs }} ({{ r.share_prev }}→{{ r.share_cur }}%)</span></summary>
 {% if r.alias %}<p class="muted">같은 묶음: {{ r.alias|join:" · " }}</p>{% endif %}
-<ul class="rp-ex">{% for e in r.examples %}<li><b>{{ e.req|truncatechars:60 }}</b>{% if e.text %}<br><span class="rp-text">{{ e.text }}</span>{% endif %}<br><span class="muted">{{ e.org|default:"기관 미상" }} · <a href="{% url 'pipeline:project_detail' e.pid %}">{{ e.project|truncatechars:40 }}</a></span></li>{% endfor %}
+<ul class="rp-ex">{% for e in r.examples %}<li><b>{{ e.req|truncatechars:60 }}</b>{% if e.text %}<br><span class="rp-text">{{ e.text|nobullet }}</span>{% endif %}<br><span class="muted">{{ e.org|default:"기관 미상" }} · <a href="{% url 'pipeline:project_detail' e.pid %}">{{ e.project|truncatechars:40 }}</a></span></li>{% endfor %}
 <li><a href="{% url 'pipeline:search' %}?q={{ r.k|urlencode }}">‘{{ r.k }}’ 요구사항 전부 검색</a></li></ul></details></li>{% endfor %}</ul>{% else %}<p class="muted">없음</p>{% endif %}</div>

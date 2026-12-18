@@ -427,6 +427,12 @@ class BundleTests(TestCase):
         v = report.bundle_view(b)
         self.assertEqual((v["rows"][0]["label"], v["n_nonfunc"]), ("보안", 1))
 
+    def test_bullets_are_cleaned_from_examples(self):
+        self.assertEqual(report.clean_bullets("ㅇ 주요 서비스는 최소 200명 이상 지원 ㅇ 백업은 매일"),
+                         "주요 서비스는 최소 200명 이상 지원 · 백업은 매일")
+        self.assertEqual(report.clean_bullets("○ - 이중화 구성"), "이중화 구성")
+        self.assertEqual(report.clean_bullets("ㅇㅇ기관 연계"), "ㅇㅇ기관 연계")   # 글머리가 아닌 'ㅇ' 은 그대로
+
     def test_short_names_need_the_same_core_word(self):
         from pipeline import gaps
         near = lambda a, b: report._near(gaps.normalize(a), gaps.normalize(b))

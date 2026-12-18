@@ -34,6 +34,13 @@ def is_new(value, days=7) -> bool:
 
 
 @register.filter
+def nobullet(text) -> str:
+    """{{ 글|nobullet }} → 원문 글머리표('ㅇ', '○') 정리 (예전에 저장한 리포트 예시 글)"""
+    from ..report import clean_bullets
+    return clean_bullets(str(text or ""))
+
+
+@register.filter
 def get_item(d, key):
     """{{ 사전|get_item:키 }}"""
     try:
