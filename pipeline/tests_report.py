@@ -427,6 +427,17 @@ class BundleTests(TestCase):
         v = report.bundle_view(b)
         self.assertEqual((v["rows"][0]["label"], v["n_nonfunc"]), ("보안", 1))
 
+    def test_short_names_need_the_same_core_word(self):
+        from pipeline import gaps
+        near = lambda a, b: report._near(gaps.normalize(a), gaps.normalize(b))
+        self.assertTrue(near("근태관리", "종합근태관리 – 기본"))
+        self.assertTrue(near("자금관리", "자금집행관리"))
+        self.assertTrue(near("시큐어 코딩 적용", "시큐어코딩 적용"))
+        self.assertFalse(near("근태관리", "로그 수집 및 수집상태 관리"))   # '태관'·'관리'만 겹침 (유사도 0.6)
+        self.assertFalse(near("세무관리", "임직원 업무 관리"))
+        self.assertFalse(near("자금관리", "퇴직금관리"))
+        self.assertFalse(near("시스템 통계", "시스템 통합 방안"))
+
     def _sector_data(self):
         """AI 사업은 두 구간 모두 대시보드, ERP 사업은 최근에만 근태 관리 (직전엔 대시보드)"""
         for i in range(5):

@@ -350,6 +350,25 @@ BUNDLE_EX = 3            # 묶음마다 실제 요구사항 예시 수 (기관�
 _GENERIC = re.compile(r"요구사항|일반|공통|사항|기타|시스템|기능")   # 이것만 남는 이름('기타', '시스템 공통 요구사항')은 내용이 없어 뺌
 
 
+_CORE_DROP = re.compile(r"관리|기능|시스템|요구사항")   # 묶음 이름 비교에서 빼는 흔한 말 (핵심어끼리도 겹쳐야 같은 묶음)
+
+
+def _near(top_n: str, n: str) -> bool:
+    """정규화한 이름 n 이 묶음 대표(가장 많이 쓴 이름) top_n 과 같은 요구사항인가.
+    gaps.similarity 만으로는 짧은 'X관리'가 '?관'+'관리' 두 글자쌍만 겹쳐도 0.6 이 됨
+    ('근태관리' ↔ '로그 수집 및 수집상태 관리', '세무관리' ↔ '임직원 업무 관리', '자금관리' ↔ '퇴직금관리') →
+    흔한 말을 뺀 핵심어('근태')가 서로 들어 있거나 핵심어끼리도 비슷해야 함. 마법사(gaps)는 그대로"""
+    from . import gaps
+    if gaps.similarity(n, top_n) < gaps.SAME:
+        return False
+    a, b = _CORE_DROP.sub("", top_n), _CORE_DROP.sub("", n)
+    if len(a) < 2:          # 대표가 흔한 말뿐('시스템 관리')이면 원래 기준만
+        return True
+    if len(b) < 2:
+        return False
+    return a in b or b in a or gaps.similarity(a, b) >= gaps.SAME
+
+
 SKEW_SHARE = 0.7          # 묶음을 넣은 기관의 이만큼 이상이 한 분야이고
 SKEW_LIFT = 2             # 그 분야가 전체 기관에서 차지하는 비율의 이 배 이상이면 '○○ 위주' (ERP 사업의 근태·자금·세무 같은 것)
 SECTOR_MIN_ORGS = 3       # 분야별 묶음: 그 분야에서 이만큼 이상의 기관이 넣은 묶음만 (분야는 기관이 적어 전체 기준 4 보다 낮춤)
@@ -414,7 +433,7 @@ def bundles(month_d: date, months: int, biz: tuple | None = BUILD) -> dict:
         top_n = gaps.normalize(top)
         if not _GENERIC.sub("", top_n):
             continue
-        near = {n for n in c["names"] if gaps.similarity(gaps.normalize(n), top_n) >= gaps.SAME}
+        near = {n for n in c["names"] if _near(top_n, gaps.normalize(n))}
         core = [by_id[i] for i in c["members"] if by_id[i]["name"].strip() in near]
         pc = {r["project_id"] for r in core} & cur
         pp = {r["project_id"] for r in core} & prev
