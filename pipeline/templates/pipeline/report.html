@@ -27,7 +27,7 @@
   <span class="rp-pill rp-pending">진행 중 · {{ as_of|date:"n월 j일" }}까지 자료</span>{% endif %}
   <h2>정보화사업 동향 리포트</h2>
   <p>1부 IT 산업 동향 키워드 · 2부 타 기관 제안요청서 요구사항 동향</p>
-  {% if in_progress %}<p class="rp-pending-note">달이 끝나기 전에 만든 리포트로 {{ as_of|date:"n월 j일" }}까지 모인 기사·공고만 셈 (전월과 비교하면 적게 보임). 달이 끝난 뒤 첫 매일 수집에서 한 달 치로 다시 만듦</p>{% endif %}
+  {% if in_progress %}<p class="rp-pending-note">달이 끝나기 전에 만든 리포트로 {{ as_of|date:"n월 j일" }}까지 모인 기사·공고만 셈 (전월과 비교하면 적게 보임). 매일 아침 자동 수집 뒤 그날까지 자료로 다시 셈{% if not d.ai.summary %}(AI 해설은 빼 둠){% endif %}. 달이 끝난 뒤 첫 매일 수집에서 한 달 치로 다시 만들고 AI 해설을 붙임</p>{% endif %}
 </div>
 {% include "pipeline/_report_news.html" %}
 <section class="rp-part" aria-labelledby="rp-p2">

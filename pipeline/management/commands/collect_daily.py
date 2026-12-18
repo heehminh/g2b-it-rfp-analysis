@@ -141,10 +141,13 @@ class Command(BaseCommand):
                     stopped = Run.objects.filter(kind="g2b_collect", started__gte=started, status=Run.Status.FAIL)
                     if stopped.exists() and results[name] == "완료":
                         results[name] = "일부 (API 오류·호출 한도로 멈춤, 다음 실행에 이어서)"
-            out.write("\n--- 월간 동향 리포트 (지난달 것이 없으면 만듦) ---\n")
+            out.write("\n--- 월간 동향 리포트 (지난달 것이 없으면 만듦, 이번 달 것이 있으면 다시 셈) ---\n")
             try:
                 made = report.ensure_monthly()
                 report_result = f"{made.month} 생성" if made else "이미 있음"
+                cur = report.refresh_current()          # T-6: 이번 달(진행 중) 리포트가 있으면 오늘 자료로 숫자만 다시 셈
+                if cur:
+                    report_result += f" · {cur.month} 진행 중 리포트 새로 계산"
             except Exception as e:  # 리포트 실패는 수집 결과(성공·실패 판정)에 넣지 않고 따로 적는다
                 report_result = f"실패 {e.__class__.__name__}: {e}"[:300]
                 out.write(traceback.format_exc())

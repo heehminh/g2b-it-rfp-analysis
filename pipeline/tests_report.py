@@ -112,6 +112,19 @@ class ReportTests(TestCase):
         self.assertEqual(Report.objects.get(month="2026-12").data["as_of"], "2027-01-02")
         self.assertIsNone(report.ensure_monthly(date(2027, 1, 3)))
 
+    def test_refresh_current_month_daily_without_ai(self):
+        """T-6: 이번 달 리포트가 있을 때만 매일 다시 셈(하루 한 번), AI 해설은 빠짐. 없으면 만들지 않음"""
+        self.assertIsNone(report.refresh_current(date(2026, 12, 16)))
+        self.assertFalse(Report.objects.exists())
+        obj = report.generate("2026-12", today=date(2026, 12, 15))
+        obj.data = {**obj.data, "ai": {"summary": ["옛 해설"]}}
+        obj.save()
+        self.assertIsNone(report.refresh_current(date(2026, 12, 15)))           # 오늘 이미 만든 것
+        got = report.refresh_current(date(2026, 12, 16))
+        self.assertEqual((got.data["as_of"], "ai" in got.data, got.auto), ("2026-12-16", False, True))
+        self.assertIsNone(report.refresh_current(date(2026, 12, 16)))
+        self.assertIsNone(report.refresh_current(date(2027, 1, 2)))             # 1월 리포트는 없음 (12월은 ensure_monthly 가)
+
 
 class ReportViewTests(TestCase):
     def setUp(self):

@@ -743,6 +743,16 @@ def ensure_monthly(today: date | None = None) -> Report | None:
     return obj
 
 
+def refresh_current(today: date | None = None) -> Report | None:
+    """이번 달 리포트가 이미 있으면 오늘 자료로 다시 계산 (T-6, 사용자 결정 2026-12-18: 숫자만 매일, 없으면 만들지 않음).
+    AI 해설은 빠짐(옛 해설이 새 숫자와 어긋나므로) → 달이 끝난 뒤 ensure_monthly 가 한 달 치로 다시 만들 때 붙임"""
+    today = today or date.today()
+    obj = Report.objects.filter(month=month_str(today.replace(day=1))).first()
+    if obj is None or as_of(obj) >= today:
+        return None
+    return generate(obj.month, auto=True, today=today)
+
+
 def _pct(cur: int, prev: int):
     """이전 구간 대비 증감률(%). 이전이 0 이면 None"""
     return round((cur - prev) / prev * 100, 1) if prev else None
